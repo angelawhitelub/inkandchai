@@ -50,6 +50,7 @@ test('counts only stamps inside the window, one row per event', () => {
   const html = r.emailHtml({ ...s, since, until });
   assert.match(html, /Picked up/);
   assert.match(r.subject({ ...s, until }), /2 picked up · 1 delivered · 2 cancelled · 0 booked/);
+  assert.match(r.subject({ ...s, until }), /^📊 Daily shipment report · /);
   const out = r.csv(s.rows);
   assert.match(out, /IC-B/);
   assert.equal(out.split('\r\n').length, 6);

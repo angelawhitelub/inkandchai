@@ -177,7 +177,9 @@ function csv(rows) {
 
 function subject({ counts, until }) {
   const day = new Date(until).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short' });
-  return `🚚 ${day}: ${counts.picked.total} picked up · ${counts.delivered.total} delivered · ${counts.cancelled.total} cancelled · ${counts.booked.total} booked`;
+  // Fixed prefix so it stands out among the order mails and a Gmail filter
+  // can label it (owner, 29 Nov 2026: it was arriving but getting buried).
+  return `📊 Daily shipment report · ${day}: ${counts.picked.total} picked up · ${counts.delivered.total} delivered · ${counts.cancelled.total} cancelled · ${counts.booked.total} booked`;
 }
 
 module.exports = { courierGroup, stage, summarise, emailHtml, csv, subject, loadEvents, loadOpen, EVENTS, STAGE_ORDER };
