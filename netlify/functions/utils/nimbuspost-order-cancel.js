@@ -59,6 +59,41 @@ function classify(r) {
   return 'moving';
 }
 
+/**
+ * Cancel these NimbusPost order rows for good (scope "order"). Rows already
+ * cancelled are counted; anything past pickup (or an unknown state) is never
+ * cancelled, only reported as `moving`.
+ */
+async function cancelRows(call, rows, { reason = 'Order cancelled by the store', dryRun = false } = {}) {
+  const out = { cancelled: [], already: [], moving: [], failed: [] };
+  for (const r of rows || []) {
+    const item = { order_id: String(r.order_id), order_number: r.order_number || '', awb: String(r?.shipment?.awb || ''), status: rowStatus(r) };
+    const kind = classify(r);
+    if (kind === 'already') { out.already.push(item); continue; }
+    if (kind === 'moving') { out.moving.push(item); continue; }
+    if (dryRun) { (out.would_cancel = out.would_cancel || []).push(item); continue; }
+    try {
+      const res = await call(`/v2/orders/${encodeURIComponent(item.order_id)}/cancel`, {
+        method: 'POST', body: { scope: 'order', reason: String(reason).slice(0, 200) },
+      });
+      const d = res.data || {};
+      const code = String(d?.error?.code || '');
+      if (res.httpStatus === 200 && d.success === true && d.data?.cancelled !== false) {
+        out.cancelled.push(item);
+      } else if (/NOT_CANCELLABLE/i.test(code) || /picked up/i.test(JSON.stringify(d.error || ''))) {
+        out.moving.push({ ...item, error: d?.error?.message || code });
+      } else if (/already/i.test(JSON.stringify(d.error || d.message || ''))) {
+        out.already.push(item);
+      } else {
+        out.failed.push({ ...item, error: `HTTP ${res.httpStatus}: ${String(d?.error?.message || d?.message || res.raw || '').slice(0, 160)}` });
+      }
+    } catch (e) {
+      out.failed.push({ ...item, error: e.message });
+    }
+  }
+  return out;
+}
+
 async function rowsFor(call, { orderNumber, awb, siblings }) {
   const byId = new Map();
   const add = (rows) => { for (const r of rows || []) if (r && r.order_id) byId.set(String(r.order_id), r); };
@@ -101,32 +136,7 @@ async function cancelNimbusOrderForGood({ orderNumber, awb, reason = 'Order canc
   }
   if (!rows.length) return { handled: false, ok: false, ...empty, error: 'Not found in NimbusPost', message: '' };
 
-  const out = { ...empty };
-  for (const r of rows) {
-    const item = { order_id: String(r.order_id), order_number: r.order_number || '', awb: String(r?.shipment?.awb || ''), status: rowStatus(r) };
-    const kind = classify(r);
-    if (kind === 'already') { out.already.push(item); continue; }
-    if (kind === 'moving') { out.moving.push(item); continue; }
-    if (dryRun) { (out.would_cancel = out.would_cancel || []).push(item); continue; }
-    try {
-      const res = await call(`/v2/orders/${encodeURIComponent(item.order_id)}/cancel`, {
-        method: 'POST', body: { scope: 'order', reason: String(reason).slice(0, 200) },
-      });
-      const d = res.data || {};
-      const code = String(d?.error?.code || '');
-      if (res.httpStatus === 200 && d.success === true && d.data?.cancelled !== false) {
-        out.cancelled.push(item);
-      } else if (/NOT_CANCELLABLE/i.test(code) || /picked up/i.test(JSON.stringify(d.error || ''))) {
-        out.moving.push({ ...item, error: d?.error?.message || code });
-      } else if (/already/i.test(JSON.stringify(d.error || d.message || ''))) {
-        out.already.push(item);
-      } else {
-        out.failed.push({ ...item, error: `HTTP ${res.httpStatus}: ${String(d?.error?.message || d?.message || res.raw || '').slice(0, 160)}` });
-      }
-    } catch (e) {
-      out.failed.push({ ...item, error: e.message });
-    }
-  }
+  const out = await cancelRows(call, rows, { reason, dryRun });
 
   const label = (x) => `${x.order_number || x.order_id}${x.awb ? ` (AWB ${x.awb})` : ''}`;
   const parts = [];
@@ -170,4 +180,4 @@ function withNimbus(courier, np) {
   return { ...courier, action: worst, message: `${courier.message || ''} ${np.message}`.trim() };
 }
 
-module.exports = { cancelNimbusOrderForGood, withNimbus, classify, numberVariants, baseNumber };
+module.exports = { cancelNimbusOrderForGood, cancelRows, withNimbus, classify, numberVariants, baseNumber, rowStatus };

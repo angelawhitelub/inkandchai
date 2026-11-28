@@ -34,6 +34,7 @@ export const ENABLED_JOBS = new Set([
   'xpressbees-queue-cleanup-scheduled',
   'xpressbees-queue-sweep-scheduled',  // every 15 min: cancelled / shipped-elsewhere rows leave XB Pending
   'cancelled-parcels-scheduled',    // stops waiting parcels of cancelled orders, owner told of the rest
+  'nimbuspost-closed-sweep-scheduled', // hourly: NimbusPost orders of cancelled/refunded orders cancelled for good (scope order)
   'support-ticket-sla-scheduled',
   'auto-recover-carts',
   'daily-unshipped-report',

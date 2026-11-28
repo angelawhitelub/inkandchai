@@ -65,6 +65,11 @@
 
 # Shipments in the last 24 h (booked/picked up/delivered/cancelled/RTO) + open
 # parcels by stage, emailed to the owner at 21:00 IST. Read-only.
+# Hourly: NimbusPost orders still before pickup whose order is cancelled or
+# refunded here are cancelled for good (scope "order"). Owner rule 29 Nov 2026.
+[functions."nimbuspost-closed-sweep-scheduled"]
+  schedule = "0 * * * *"
+
 [functions."shipment-daily-report-scheduled"]
   schedule = "30 15 * * *"
 
