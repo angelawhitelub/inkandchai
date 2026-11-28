@@ -2085,19 +2085,14 @@ select,input,textarea{font-size:1rem;}
             </div>
           </div>
           <div class="form-row" id="prodGalleryUploadRow" style="display:none;margin-top:.6rem;">
-            <label>Choose what to update</label>
-            <select id="prodGalleryAction" onchange="changeCustomProductImageAction()">
-              <option value="main">Replace main cover only</option>
-              <option value="append">Add new gallery images</option>
-              <option value="all">Replace the complete image set</option>
-            </select>
+            <label>Book images</label>
             <div id="prodCurrentImages" style="display:flex;gap:.65rem;flex-wrap:wrap;margin-top:.6rem;"></div>
-            <p class="hint" id="prodImgOrderMsg" style="margin-top:.35rem;">Drag a picture onto another, or use its ◀ ▶ arrows, to change the order. The first one is the main cover.</p>
-            <label style="margin-top:.65rem;">Choose replacement image(s)</label>
-            <input id="prodGalleryImages" type="file" accept="image/png,image/jpeg,image/webp,image/avif,.avif" multiple onchange="previewEditProductImages(this.files)"/>
-            <p class="hint" id="prodGalleryActionHint" style="margin-top:.4rem;">Choose one image to replace only the main cover. Existing gallery images stay unchanged.</p>
-            <div id="prodGalleryPreview" style="display:flex;gap:.65rem;flex-wrap:wrap;margin-top:.6rem;"></div>
-            <button class="btn-green" id="prodGallerySaveBtn" type="button" onclick="saveCustomProductImages()" style="display:none;margin-top:.7rem;">Upload / Replace Images</button>
+            <p class="hint" id="prodImgOrderMsg" style="margin-top:.35rem;">Drag a picture onto another, or use ◀ ▶ and ★, to change the order. The first one is the main cover. Every change is saved straight away.</p>
+            <div id="prodImgDrop" class="np-img-drop" style="margin-top:.6rem;" onclick="if(event.target===this||event.target.dataset.pick)document.getElementById('prodGalleryImages').click()">
+              <input id="prodGalleryImages" type="file" accept="image/png,image/jpeg,image/webp,image/avif,.avif" multiple style="display:none;" onchange="previewEditProductImages(this.files)"/>
+              <span data-pick="1">➕ <u data-pick="1">Add images</u> — choose several at once, drop them here, or paste (⌘/Ctrl+V). They are added at the end; drag them where you want.</span>
+            </div>
+            <p class="hint" id="prodGalleryActionHint" style="margin-top:.4rem;">Up to 9 pictures in all (main cover + 8). To replace the cover: add the new picture, press its ★, then ✕ the old one.</p>
 
             <div style="margin-top:1rem;padding-top:.9rem;border-top:1px dashed var(--border);">
               <label>Add a video of the real book <span style="font-weight:400;color:var(--cream-dim);font-size:0.58rem;">(goes last, after every cover image)</span></label>
@@ -11186,10 +11181,6 @@ function selectProduct(slug) {
   renderCurrentProductImages(row);
   const galleryInput = document.getElementById('prodGalleryImages');
   if (galleryInput) galleryInput.value = '';
-  const galleryPreview = document.getElementById('prodGalleryPreview');
-  if (galleryPreview) galleryPreview.innerHTML = '';
-  const gallerySave = document.getElementById('prodGallerySaveBtn');
-  if (gallerySave) gallerySave.style.display = 'none';
   editProductImageDataUrls = [];
   // A transcoded clip is held in memory against the product that was open when
   // it was picked — carrying it to a different product would attach it to the
@@ -11837,16 +11828,9 @@ function customProductGallery(row = selectedProduct) {
 window.iacIsVideoUrl = (url) => /\.(mp4|webm|mov|m4v)(?=$|[?#])/i.test(String(url || ''));
 
 function renderCurrentProductImages(row = selectedProduct) {
-  const select = document.getElementById('prodGalleryAction');
   const host = document.getElementById('prodCurrentImages');
-  if (!select || !host || !row) return;
+  if (!host || !row) return;
   const gallery = customProductGallery(row);
-  select.innerHTML = `
-    <option value="main">Replace main cover only</option>
-    ${gallery.map((url, index) => `<option value="gallery:${index}">Replace gallery ${window.iacIsVideoUrl(url) ? 'video' : 'image'} ${index + 1} only</option>`).join('')}
-    <option value="append">Add new gallery images</option>
-    <option value="all">Replace the complete image set</option>`;
-  select.value = 'main';
   const images = [mergedProduct(row).image_url, ...gallery].filter(Boolean);
   host.innerHTML = images.map((url, index) => {
     const isVideo = window.iacIsVideoUrl(url);
@@ -11878,30 +11862,12 @@ function renderCurrentProductImages(row = selectedProduct) {
       style="position:relative;text-align:center;cursor:grab;border-radius:9px;">
     ${thumb}
     ${removeBtn}
-    ${images.length > 1 ? `<div style="display:flex;justify-content:center;gap:4px;margin-top:.25rem;">${arrow(-1, canLeft)}${arrow(1, canRight)}</div>` : ''}
+    ${images.length > 1 ? `<div style="display:flex;justify-content:center;gap:4px;margin-top:.25rem;">${arrow(-1, canLeft)}<button type="button" ${index > 0 && !isVideo ? '' : 'disabled'} title="Make this the main cover" aria-label="Make picture ${index + 1} the main cover"
+      onclick="moveProductImage(${index}, 0)"
+      style="width:22px;height:18px;padding:0;line-height:1;font-size:11px;border:1px solid var(--border);border-radius:5px;background:var(--bg3);color:var(--cream);cursor:${index > 0 && !isVideo ? 'pointer' : 'default'};opacity:${index > 0 && !isVideo ? 1 : .3};">★</button>${arrow(1, canRight)}</div>` : ''}
     <span style="display:block;margin-top:.2rem;font-size:.52rem;color:var(--cream-dim);">${index === 0 ? 'Main cover' : (isVideo ? `🎬 Video ${index}` : `Gallery ${index}`)}</span>
   </div>`;
   }).join('');
-  changeCustomProductImageAction(false);
-}
-
-function changeCustomProductImageAction(clearSelection = true) {
-  const action = document.getElementById('prodGalleryAction')?.value || 'main';
-  const hint = document.getElementById('prodGalleryActionHint');
-  const input = document.getElementById('prodGalleryImages');
-  const preview = document.getElementById('prodGalleryPreview');
-  const saveBtn = document.getElementById('prodGallerySaveBtn');
-  if (clearSelection) {
-    editProductImageDataUrls = [];
-    if (input) input.value = '';
-    if (preview) preview.innerHTML = '';
-    if (saveBtn) saveBtn.style.display = 'none';
-  }
-  if (!hint) return;
-  if (action === 'main') hint.textContent = 'Choose one image to replace only the main cover. Existing gallery images stay unchanged.';
-  else if (action.startsWith('gallery:')) hint.textContent = `Choose one image to replace only gallery image ${Number(action.split(':')[1]) + 1}. All other images stay unchanged.`;
-  else if (action === 'append') hint.textContent = 'Choose one or more images to add after the existing gallery images.';
-  else hint.textContent = 'Choose up to 9 images. The first becomes the main cover and the rest replace the complete gallery.';
 }
 
 function loadAplusEditor(row) {
@@ -13559,184 +13525,74 @@ async function saveAplusContent(isActive) {
   }
 }
 
+/**
+ * Products & Prices → Add images (owner, 29 Nov 2026): pick several at once,
+ * drop or paste. Each picture is uploaded and saved straight away at the END
+ * of the gallery (one per request, below the body-size limit), then dragged /
+ * ◀ ▶ / ★ into place like any other. A product with no cover takes the first
+ * one as its cover.
+ */
+let prodImgAdding = false;
 async function previewEditProductImages(fileList) {
+  const input = document.getElementById('prodGalleryImages');
   const files = Array.from(fileList || []);
-  const action = document.getElementById('prodGalleryAction')?.value || 'main';
-  const preview = document.getElementById('prodGalleryPreview');
-  const saveBtn = document.getElementById('prodGallerySaveBtn');
-  editProductImageDataUrls = [];
-  if (preview) preview.innerHTML = '';
-  if (saveBtn) saveBtn.style.display = 'none';
-  if (!files.length) return;
-  if ((action === 'main' || action.startsWith('gallery:')) && files.length !== 1) {
-    alert('Choose exactly one replacement image for this slot.');
-    document.getElementById('prodGalleryImages').value = '';
-    return;
-  }
-  const existingGalleryCount = customProductGallery().length;
-  if (action === 'append' && existingGalleryCount + files.length > 8) {
-    alert(`This product already has ${existingGalleryCount} gallery image${existingGalleryCount === 1 ? '' : 's'}. You can keep up to 8 gallery images total.`);
-    document.getElementById('prodGalleryImages').value = '';
-    return;
-  }
-  if (action === 'all' && files.length > 9) {
-    alert('Please select up to 9 book images.');
-    document.getElementById('prodGalleryImages').value = '';
-    return;
-  }
-  const invalid = files.find(file => !iacIsUploadImage(file) || file.size > 4 * 1024 * 1024);
-  if (invalid) {
-    alert(`${invalid.name}: use a JPG, PNG, WebP or AVIF image below 4 MB.`);
-    document.getElementById('prodGalleryImages').value = '';
-    return;
-  }
-  if (preview) preview.innerHTML = '<span class="hint">Processing images…</span>';
-  editProductImageDataUrls = await Promise.all(files.map(file => window.iacImageToWebp(file)));
-  if (preview) {
-    preview.innerHTML = editProductImageDataUrls.map((url, index) => `<div style="position:relative;">
-      <img src="${esc(url)}" alt="Book image ${index + 1} preview" style="width:70px;height:92px;object-fit:contain;background:rgba(0,0,0,.08);border:1px solid var(--border);border-radius:8px;"/>
-      ${action === 'all' && index === 0 ? '<span style="position:absolute;left:4px;bottom:4px;background:var(--gold);color:#fff;padding:1px 5px;border-radius:99px;font-size:.52rem;">Main</span>' : ''}
-    </div>`).join('');
-  }
-  if (saveBtn) {
-    saveBtn.textContent = action === 'main' ? 'Replace Main Cover'
-      : action.startsWith('gallery:') ? `Replace Gallery Image ${Number(action.split(':')[1]) + 1}`
-      : action === 'append' ? 'Add Gallery Images'
-      : 'Replace Complete Image Set';
-    saveBtn.style.display = '';
-  }
-}
-
-async function saveCustomProductImages() {
-  if (!selectedProduct) return;
-  if (!editProductImageDataUrls.length) {
-    alert('Choose one or more book images first.');
-    return;
-  }
+  if (input) input.value = '';
   const row = selectedProduct;
-  const p = mergedProduct(row);
-  const isCustom = String(row.shopify_id || '').startsWith('CUSTOM:');
-  const action = document.getElementById('prodGalleryAction')?.value || 'main';
-  const btn = document.getElementById('prodGallerySaveBtn');
-  const msg = document.getElementById('productSaveMsg');
-  const originalText = btn?.textContent || '';
-  if (btn) { btn.disabled = true; btn.textContent = 'Uploading…'; }
-  if (msg) msg.textContent = `Uploading ${editProductImageDataUrls.length} image${editProductImageDataUrls.length === 1 ? '' : 's'}…`;
+  if (!files.length || !row) return;
+  if (prodImgAdding || prodImgMoving) { alert('Still saving the last change — try again in a moment.'); return; }
+  const bad = files.find(file => !iacIsUploadImage(file) || file.size > 4 * 1024 * 1024);
+  if (bad) { alert(`${bad.name || 'Pasted image'}: use a JPG, PNG, WebP or AVIF image below 4 MB.`); return; }
+  const hasCover = !!mergedProduct(row).image_url;
+  const room = (hasCover ? 0 : 1) + 8 - customProductGallery(row).length;
+  if (room <= 0) { alert('This book already has 9 pictures (main cover + 8). Remove one first.'); return; }
+  if (files.length > room) alert(`Only ${room} more fit (main cover + 8). The first ${room} are added.`);
+  const take = files.slice(0, room);
+  const hint = document.getElementById('prodImgOrderMsg');
+  prodImgAdding = true;
+  let done = 0;
   try {
-    const basePayload = {
-      slug: row.slug,
-      title: p.title,
-      author: p.author,
-      category: p.category || 'Books',
-      price_inr: p.price_inr,
-      original_price_inr: p.original_price_inr,
-      publisher: row.publisher || '',
-      isbn: row.isbn || '',
-      description: row.description || '',
-      tags: row.tags || '',
-      seo_title: row.seo_title || '',
-      meta_description: row.meta_description || '',
-      is_active: row.is_active !== false,
-      scarcity: scarcityOf(row),
-      // Preserve existing stock on image-only saves (upsert replaces the row, so
-      // omitting this would reset the product to in-stock).
-      stock_qty: row.override?.stock_qty ?? null,
-    };
-
-    // Keep every request below the serverless body-size limit. Sending up to
-    // nine base64 images in one JSON body can be rejected before the function
-    // runs, which leaves the database unchanged with no useful error message.
-    // The first request replaces the cover and clears the old gallery; each
-    // following request appends one newly uploaded gallery image URL.
-    const saveImageBatch = async (payload) => {
-      const res = await adminFetch(isCustom
-        ? '/.netlify/functions/create-product-listing'
-        : '/.netlify/functions/update-product-override', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
-      return isCustom ? data : { ...data, product: data.override };
-    };
-
-    const pendingImages = editProductImageDataUrls.slice();
-    const existingGallery = customProductGallery(row);
-    let data;
-    if (action === 'main') {
-      data = await saveImageBatch({
-        ...basePayload,
-        image_data_url: pendingImages[0],
-      });
-    } else if (action.startsWith('gallery:')) {
-      const targetIndex = Number(action.split(':')[1]);
-      const nextGallery = existingGallery.slice();
-      nextGallery[targetIndex] = pendingImages[0];
-      data = await saveImageBatch({
-        ...basePayload,
-        image_url: p.image_url || '',
-        gallery_images: nextGallery,
-      });
-    } else if (action === 'append') {
-      let savedGallery = existingGallery.slice();
-      for (let index = 0; index < pendingImages.length; index += 1) {
-        if (msg) msg.textContent = `Uploading image ${index + 1} of ${pendingImages.length}…`;
-        data = await saveImageBatch({
-          ...basePayload,
-          image_url: p.image_url || '',
-          gallery_images: [...savedGallery, pendingImages[index]],
-        });
-        savedGallery = Array.isArray(data.product?.gallery_images) ? data.product.gallery_images : savedGallery;
-      }
-    } else {
-      data = await saveImageBatch({
-        ...basePayload,
-        image_data_url: pendingImages[0],
-        gallery_images: [],
-      });
-      let mainImageUrl = data.product?.image_url || p.image_url || '';
-      let savedGallery = [];
-      for (let index = 1; index < pendingImages.length; index += 1) {
-        if (msg) msg.textContent = `Uploading image ${index + 1} of ${pendingImages.length}…`;
-        data = await saveImageBatch({
-          ...basePayload,
-          image_url: mainImageUrl,
-          gallery_images: [...savedGallery, pendingImages[index]],
-        });
-        mainImageUrl = data.product?.image_url || mainImageUrl;
-        savedGallery = Array.isArray(data.product?.gallery_images) ? data.product.gallery_images : savedGallery;
-      }
+    for (const file of take) {
+      if (hint) { hint.textContent = `Uploading picture ${done + 1} of ${take.length}…`; hint.style.color = ''; }
+      const dataUrl = await window.iacImageToWebp(file);
+      if (!mergedProduct(row).image_url) await saveProductGallery(row, customProductGallery(row), dataUrl);
+      else await saveProductGallery(row, [...customProductGallery(row), dataUrl]);
+      done += 1;
+      renderCurrentProductImages(row);
     }
-    if (isCustom) {
-      row.image_url = data.product?.image_url || row.image_url || '';
-      row.gallery_images = data.product?.gallery_images || [];
-    } else {
-      row.override = { ...(row.override || {}), ...(data.product || {}) };
-    }
+    if (hint) { hint.textContent = `Added ${done} picture${done === 1 ? '' : 's'} at the end. Drag them, or use ◀ ▶ ★, to put them where you want.`; hint.style.color = '#5d9b55'; }
+  } catch (err) {
+    if (hint) { hint.textContent = `Added ${done} of ${take.length}. Could not upload the next one: ${err.message}`; hint.style.color = 'var(--red)'; }
+    alert('Could not upload: ' + err.message);
+  } finally {
+    prodImgAdding = false;
     const saved = mergedProduct(row);
     const imgEl = document.getElementById('prodImageUrl');
     const imgPrev = document.getElementById('prodImagePreview');
-    if (imgEl) imgEl.value = saved.image_url;
+    if (imgEl && saved.image_url) imgEl.value = saved.image_url;
     if (imgPrev && saved.image_url) { imgPrev.src = saved.image_url; imgPrev.style.display = 'block'; }
-    if (msg) msg.textContent = action === 'main' ? 'Main cover replaced. Existing gallery images were kept.'
-      : action.startsWith('gallery:') ? `Gallery image ${Number(action.split(':')[1]) + 1} replaced. All other images were kept.`
-      : action === 'append' ? `Added ${editProductImageDataUrls.length} gallery image${editProductImageDataUrls.length === 1 ? '' : 's'}.`
-      : `Saved ${editProductImageDataUrls.length} book image${editProductImageDataUrls.length === 1 ? '' : 's'}.`;
-    editProductImageDataUrls = [];
-    const input = document.getElementById('prodGalleryImages');
-    if (input) input.value = '';
-    const preview = document.getElementById('prodGalleryPreview');
-    if (preview) preview.innerHTML = '';
-    if (btn) btn.style.display = 'none';
     renderCurrentProductImages(row);
     renderProductList();
-  } catch (err) {
-    if (msg) msg.textContent = 'Could not upload images: ' + err.message;
-  } finally {
-    if (btn) { btn.disabled = false; btn.textContent = originalText; }
   }
 }
+(function prodWireImageDrop() {
+  const init = () => {
+    const drop = document.getElementById('prodImgDrop');
+    if (!drop || drop.dataset.wired) return;
+    drop.dataset.wired = '1';
+    drop.addEventListener('dragover', (e) => { if (prodImgDragFrom !== null) return; e.preventDefault(); drop.classList.add('over'); });
+    drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+    drop.addEventListener('drop', (e) => { if (prodImgDragFrom !== null) return; e.preventDefault(); drop.classList.remove('over'); previewEditProductImages(e.dataTransfer.files); });
+    document.addEventListener('paste', (e) => {
+      if (drop.offsetParent === null || !selectedProduct) return;
+      if (document.getElementById('iacSsoModal')) return;
+      const files = [...(e.clipboardData?.files || [])].filter(f => /^image\//.test(f.type));
+      if (!files.length) return;
+      e.preventDefault();
+      previewEditProductImages(files);
+    });
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
+})();
 
 // ── Product video: pick → keep or transcode → preview ───────────────────────
 let pendingProductVideo = null;
@@ -14287,6 +14143,13 @@ async function moveProductImage(from, to, row = selectedProduct) {
   try {
     if (hint) { hint.textContent = 'Saving the new image order…'; hint.style.color = ''; }
     await saveProductGallery(row, next.slice(1), next[0]);
+    // Keep the form's Cover Image URL box in step, or the next main Save would
+    // send the OLD cover back and undo this.
+    const cover = mergedProduct(row).image_url;
+    const imgEl = document.getElementById('prodImageUrl');
+    const imgPrev = document.getElementById('prodImagePreview');
+    if (imgEl && cover) imgEl.value = cover;
+    if (imgPrev && cover) { imgPrev.src = cover; imgPrev.style.display = 'block'; }
     if (hint) { hint.textContent = coverChanged ? 'Saved. New main cover set.' : 'Saved the new image order.'; hint.style.color = '#5d9b55'; }
     renderCurrentProductImages(row);
     renderProductList();
