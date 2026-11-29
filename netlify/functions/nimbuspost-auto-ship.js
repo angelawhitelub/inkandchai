@@ -1,0 +1,59 @@
+/**
+ * NimbusPost step of the owner's Auto-ship (in progress, 30 Nov 2026).
+ * For now only a read-only owner probe: GET ?probe=1 -> wallet, couriers,
+ * warehouses and the shape of orders waiting in New. Changes nothing.
+ */
+const { requireAdmin } = require('./utils/admin-auth');
+const v2 = require('./utils/nimbuspost-v2');
+
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'Content-Type, X-Admin-Key, X-Admin-Token',
+  'Content-Type': 'application/json',
+  'Cache-Control': 'no-store',
+};
+const json = (statusCode, body) => ({ statusCode, headers: CORS, body: JSON.stringify(body) });
+const keysOf = (o) => (o && typeof o === 'object' ? Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v && typeof v === 'object' ? (Array.isArray(v) ? `array(${v.length})` : Object.keys(v)) : typeof v])) : o);
+
+async function probe(call) {
+  const wallet = await call('/v2/wallet/balance');
+  const couriers = await call('/v2/couriers');
+  const wh = await call('/v2/warehouses');
+  const now = Date.now();
+  const rows = await v2.listOrders(call, { order_status: 'all', date_from: new Date(now - 3 * 86400e3).toISOString(), date_to: new Date(now).toISOString() }, { max: 600 });
+  const tabs = {};
+  for (const r of rows) { const k = `${r.status_tab || ''}|${r.order_status || ''}|${r.shipment && r.shipment.awb ? 'awb' : 'no awb'}`; tabs[k] = (tabs[k] || 0) + 1; }
+  const fresh = rows.find((r) => !(r.shipment && r.shipment.awb));
+  const whItems = (wh.data && wh.data.data && (wh.data.data.items || wh.data.data)) || [];
+  let quote = null;
+  if (fresh) {
+    const pickup = (Array.isArray(whItems) && whItems[0] && (whItems[0].pincode || whItems[0].pin_code)) || '';
+    const dest = (fresh.shipping_address && (fresh.shipping_address.pincode || fresh.shipping_address.pin_code)) || (fresh.consignee && fresh.consignee.pincode) || '';
+    if (pickup && dest) {
+      const q = await call('/v2/serviceability', { method: 'POST', body: { pickupPincode: String(pickup), deliveryPincode: String(dest), paymentMode: String(fresh.payment_mode || fresh.payment_type || 'cod').toLowerCase().includes('pre') ? 'prepaid' : 'cod', packages: [{ weight: 500 }], order_value: Number(fresh.order_amount || fresh.total_amount || 500) } });
+      const d = q.data && q.data.data;
+      quote = { http: q.httpStatus, available: (d && d.available || []).map((c) => ({ id: c.courierId, code: c.courierCode, name: c.courierName, type: c.courierType, totalPaise: c.result && c.result.totalPaise })), excluded: (d && d.excluded || []).slice(0, 30), raw: d ? undefined : q.raw };
+    }
+  }
+  return {
+    wallet: { http: wallet.httpStatus, data: wallet.data && wallet.data.data },
+    couriers: { http: couriers.httpStatus, items: ((couriers.data && couriers.data.data && couriers.data.data.items) || []).map((c) => ({ id: c.id, code: c.code, name: c.name, type: c.courierType, active: c.active, enabled: c.enabled, maxWeight: c.maxWeight })) },
+    warehouses: { http: wh.httpStatus, items: (Array.isArray(whItems) ? whItems : []).map((w) => ({ id: w.id || w.warehouse_id, name: w.name || w.warehouse_name, pincode: w.pincode || w.pin_code, default: w.is_default || w.default })) },
+    orders_3d: rows.length, tabs,
+    sample_keys: fresh ? keysOf(fresh) : null,
+    sample_shipping_keys: fresh ? keysOf(fresh.shipping_address || fresh.consignee) : null,
+    quote,
+  };
+}
+
+exports.handler = async (event = {}) => {
+  if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: CORS, body: '' };
+  const block = requireAdmin(event, CORS); if (block) return block;
+  if (!v2.configured()) return json(503, { error: 'NimbusPost v2 key not configured' });
+  try {
+    if (event.httpMethod === 'GET' && (event.queryStringParameters || {}).probe === '1') return json(200, await probe(v2.makeV2Caller()));
+    return json(400, { error: 'not built yet' });
+  } catch (e) {
+    return json(500, { error: e.message });
+  }
+};
