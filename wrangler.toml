@@ -88,7 +88,7 @@ crons = [
                    # return-tracking-scheduled, courier-status-sync-scheduled, rto-reship-offer-scheduled, nimbuspost-closed-sweep-scheduled
   "30 15 * * *",   # daily-unshipped-report, shipment-daily-report-scheduled, xpressbees-auto-ship (KV switch, default OFF)
   "*/2 * * * *",   # bot-order-followup-background
-  "*/15 * * * *",  # auto-push-replacements-scheduled, xpressbees-queue-sweep-scheduled
+  "*/15 * * * *",  # auto-push-replacements-scheduled, xpressbees-queue-sweep-scheduled, double-booking-sweep-scheduled
   "30 7-12 * * *", # phonepe-retry-refunds-scheduled, rto-auto-refund-scheduled
   "30 4 * * *",    # request-reviews-scheduled, not-picked-up-report-scheduled
   "30 14 * * *",   # whatsapp-broadcast-oneoff

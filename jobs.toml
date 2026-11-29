@@ -70,6 +70,12 @@
 [functions."nimbuspost-closed-sweep-scheduled"]
   schedule = "0 * * * *"
 
+# Every 15 min: a second booking of a live order (other AWB at XpressBees /
+# NimbusPost) is cancelled while it waits for pickup, only if the order's own
+# AWB is live. Owner, 30 Nov 2026.
+[functions."double-booking-sweep-scheduled"]
+  schedule = "*/15 * * * *"
+
 [functions."shipment-daily-report-scheduled"]
   schedule = "30 15 * * *"
 
