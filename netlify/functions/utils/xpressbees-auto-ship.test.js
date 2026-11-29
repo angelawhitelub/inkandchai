@@ -232,11 +232,23 @@ test('panel ship: never ships a row that is gone, already has an AWB, or is not 
   }
 });
 
-test('panel ship: a refusal or a timeout is an error, never a silent success', async () => {
+test('panel ship: a refusal or a timeout with no shipment behind it is an error', async () => {
   ps._reset();
   const rows = [{ id: 5, order_id: 'IC-A', fulfillment_status: 'new', awb_numbers: '' }];
-  await assert.rejects(ps.shipPendingRow(panel({ rows, ship: { httpStatus: 200, data: { status: false, message: 'Insufficient wallet balance' } } }).call, 'IC-A', 1), /Insufficient wallet balance/);
-  await assert.rejects(ps.shipPendingRow(panel({ rows, ship: { httpStatus: 599, data: null, raw: 'timed out' } }).call, 'IC-A', 1), /may have shipped/);
+  const noWait = { wait: async () => {} };
+  const withList = (p, recs) => { const base = p.call; return async (path, o) => (path.startsWith('/shipment/list') ? { httpStatus: 200, data: { data: { records: recs } } } : base(path, o)); };
+  const refused = panel({ rows, ship: { httpStatus: 200, data: { status: false, message: 'Insufficient wallet balance' } } });
+  await assert.rejects(ps.shipPendingRow(withList(refused, []), 'IC-A', 1, noWait), /Insufficient wallet balance/);
+  const slow = panel({ rows, ship: { httpStatus: 599, data: null, raw: 'timed out' } });
+  await assert.rejects(ps.shipPendingRow(withList(slow, []), 'IC-A', 1, noWait), /may still appear/);
+  // "Shipment not found" while XpressBees did create it: the AWB is recovered.
+  ps._reset();
+  const odd = panel({ rows, ship: { httpStatus: 200, data: { status: false, message: 'Shipment not found' } } });
+  const r = await ps.shipPendingRow(withList(odd, [{ order_number: 'IC-AB', awb_number: '1' }, { order_number: 'IC-A', awb_number: '143449611997394', courier_name: 'Surface Xpressbees 0.5 K.G', ship_status: 'booked' }]), 'IC-A', 1, noWait);
+  assert.equal(r.awb_number, '143449611997394'); assert.equal(r.recovered, true);
+  // a cancelled shipment is not taken as booked
+  ps._reset();
+  await assert.rejects(ps.shipPendingRow(withList(odd, [{ order_number: 'IC-A', awb_number: '9', ship_status: 'cancelled' }]), 'IC-A', 1, noWait), /Shipment not found/);
 });
 
 test('NimbusPost push: counts come from the push reply summary', async () => {
