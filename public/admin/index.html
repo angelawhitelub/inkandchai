@@ -1297,6 +1297,19 @@ select,input,textarea{font-size:1rem;}
     <h1>Tools</h1>
     <p class="subtitle">Exports, bulk updates, courier pushes and maintenance jobs. These act on the orders currently loaded and filtered on the Orders tab.</p>
 
+  <!-- COD blocklist (admin-cod-block). Orders > 10 copies lose COD by themselves. -->
+  <div style="border:1px solid rgba(224,140,60,0.45);background:var(--bg2);padding:0.9rem 1.1rem;margin:0.8rem 0 1rem;">
+    <strong style="font-size:0.72rem;letter-spacing:0.08em;text-transform:uppercase;color:#e08c3c;">🚫 COD blocklist</strong>
+    <p class="hint" style="margin:0.45rem 0 0.7rem;">These phones / emails get no Cash on Delivery and no partial COD — only online payment. Add one with <b>🚫 Block COD</b> on an order. Separately, <b>every order with more than 10 copies of a book, or more than 10 books in all, gets no COD</b> automatically, and customers whose COD parcel came back (RTO) are blocked as before.</p>
+    <div style="display:flex;gap:0.6rem;flex-wrap:wrap;align-items:flex-end;">
+      <label style="font-size:0.62rem;color:var(--cream-dim);display:flex;flex-direction:column;gap:0.25rem;">Phone<input type="text" id="codBlockPhone" maxlength="16" placeholder="10 digits"/></label>
+      <label style="font-size:0.62rem;color:var(--cream-dim);display:flex;flex-direction:column;gap:0.25rem;">Email<input type="text" id="codBlockEmail" maxlength="120"/></label>
+      <label style="font-size:0.62rem;color:var(--cream-dim);display:flex;flex-direction:column;gap:0.25rem;">Reason<input type="text" id="codBlockReason" maxlength="200" placeholder="bulk COD orders"/></label>
+      <button class="btn-outline" type="button" onclick="codBlockAddManual(this)">Block COD</button>
+    </div>
+    <div id="codBlockList" style="margin-top:0.6rem;font-size:0.72rem;color:var(--cream);"></div>
+  </div>
+
   <!-- XpressBees Auto-ship (xpressbees-auto-ship): 9 PM run, KV switch, default OFF. -->
   <div id="autoShipCard" style="border:1px solid rgba(228,0,43,0.45);background:var(--bg2);padding:0.9rem 1.1rem;margin:0.8rem 0 1rem;">
     <div style="display:flex;gap:0.8rem;align-items:center;flex-wrap:wrap;">
@@ -8839,6 +8852,10 @@ function _drawTable() {
           onmouseout="this.style.background='rgba(109,191,109,0.08)';">
           ✉ Resend confirmation
         </button>
+        <button class="owner-only" onclick="codBlockOrder('${esc(o.id)}', this)" title="Block Cash on Delivery (and partial COD) for this customer's phone and email from now on. They can still pay online. Tools → COD blocklist to undo."
+          style="display:block;margin-top:0.4rem;background:transparent;border:1px solid rgba(224,140,60,0.45);color:#e08c3c;padding:0.3rem 0.7rem;font-size:0.55rem;letter-spacing:0.18em;text-transform:uppercase;cursor:pointer;font-family:'Manrope',sans-serif;transition:all 0.2s;">
+          🚫 Block COD
+        </button>
         <button onclick="deleteOrder('${esc(o.id)}','${esc(o.razorpay_order_id||o.id)}')" title="Permanently delete this order"
           style="display:block;margin-top:0.4rem;background:transparent;border:1px solid rgba(224,80,80,0.35);color:#e05050;padding:0.3rem 0.7rem;font-size:0.55rem;letter-spacing:0.18em;text-transform:uppercase;cursor:pointer;font-family:'Manrope',sans-serif;transition:all 0.2s;"
           onmouseover="this.style.background='rgba(224,80,80,0.12)';this.style.borderColor='rgba(224,80,80,0.6)';"
@@ -12166,6 +12183,64 @@ async function loadDoubleBookings() {
   } finally {
     btn.disabled = false;
   }
+}
+
+// ── COD blocklist (admin-cod-block) ──────────────────────────────────────────
+let _codBlockEntries = null;
+async function codBlockCall(body) {
+  const res = await adminFetch('/.netlify/functions/admin-cod-block', body
+    ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
+  const d = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(d.error || ('HTTP ' + res.status));
+  _codBlockEntries = d.entries || [];
+  renderCodBlocklist();
+  return d;
+}
+function renderCodBlocklist() {
+  const box = document.getElementById('codBlockList');
+  if (!box) return;
+  const list = _codBlockEntries || [];
+  if (!list.length) { box.innerHTML = '<span style="color:var(--cream-dim);">Nobody blocked.</span>'; return; }
+  box.innerHTML = list.map(e => `<div style="display:flex;gap:0.6rem;align-items:center;flex-wrap:wrap;padding:0.35rem 0;border-top:1px solid var(--border);">
+    <b>${esc(e.name || '—')}</b><span>${esc(e.phone || '')}</span><span>${esc(e.email || '')}</span>
+    ${e.order_id ? `<span style="color:var(--cream-dim);">${esc(e.order_id)}</span>` : ''}
+    ${e.reason ? `<span style="color:var(--cream-dim);">${esc(e.reason)}</span>` : ''}
+    <span style="color:var(--cream-dim);">${esc(new Date(e.at).toLocaleDateString('en-IN'))}</span>
+    <span style="flex:1;"></span>
+    <button class="btn-outline" type="button" style="padding:0.3rem 0.8rem;font-size:0.56rem;" data-phone="${esc(e.phone || '')}" data-email="${esc(e.email || '')}" onclick="codUnblock(this)">Allow COD again</button>
+  </div>`).join('');
+}
+async function loadCodBlocklist() {
+  try { await codBlockCall(); } catch (e) { const b = document.getElementById('codBlockList'); if (b) b.textContent = 'Could not load: ' + e.message; }
+}
+async function codBlockOrder(id, btn) {
+  const o = allOrders.find(x => String(x.id) === String(id));
+  if (!o) { alert('Order not found in the current list — refresh and try again.'); return; }
+  const phone = String(o.customer_phone || '').replace(/\D/g, '').slice(-10);
+  const email = String(o.customer_email || '').trim().toLowerCase();
+  if (!phone && !email) { alert('This order has no phone or email to block.'); return; }
+  const reason = prompt(`Block Cash on Delivery for ${o.customer_name || 'this customer'}?\n\nPhone ${phone || '—'} · ${email || 'no email'}\nThey can still order with online payment. Reason (optional):`, 'Bulk COD orders');
+  if (reason === null) return;
+  if (btn) btn.disabled = true;
+  try {
+    await codBlockCall({ action: 'add', phone, email, name: o.customer_name || '', reason, order_id: o.razorpay_order_id || '' });
+    if (btn) { btn.textContent = '✅ COD blocked'; }
+  } catch (e) { alert('Could not block: ' + e.message); if (btn) btn.disabled = false; }
+}
+async function codBlockAddManual(btn) {
+  const phone = document.getElementById('codBlockPhone').value, email = document.getElementById('codBlockEmail').value;
+  btn.disabled = true;
+  try {
+    await codBlockCall({ action: 'add', phone, email, reason: document.getElementById('codBlockReason').value });
+    ['codBlockPhone', 'codBlockEmail', 'codBlockReason'].forEach(i => { document.getElementById(i).value = ''; });
+  } catch (e) { alert(e.message); }
+  finally { btn.disabled = false; }
+}
+async function codUnblock(btn) {
+  if (!confirm('Allow Cash on Delivery again for ' + (btn.dataset.phone || btn.dataset.email) + '?')) return;
+  btn.disabled = true;
+  try { await codBlockCall({ action: 'remove', phone: btn.dataset.phone, email: btn.dataset.email }); }
+  catch (e) { alert(e.message); btn.disabled = false; }
 }
 
 // ── XpressBees Auto-ship (xpressbees-auto-ship) ──────────────────────────────
@@ -21492,7 +21567,7 @@ function switchTab(tab, pushState = true) {
   // The cookie is deliberately unreadable to JavaScript, so its verified flag
   // is the only client-side signal that the remembered session is authenticated.
   const _authed = adminToken || adminKey || adminCookieSession;
-  if (tab === 'tools' && _authed) { gadsSuppressStatus(); loadShipHolidays(); loadAutoShip(true); }
+  if (tab === 'tools' && _authed) { gadsSuppressStatus(); loadShipHolidays(); loadAutoShip(true); loadCodBlocklist(); }
   if (tab === 'products' && _authed) { fetchProducts(); fetchRemovedListings(); fetchDeletedPages(); }
   if (tab === 'inventory' && _authed && adminRole === 'owner') loadInventory(false);
   if (tab === 'create' && _authed && !productRows.length) fetchProducts();

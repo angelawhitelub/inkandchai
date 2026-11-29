@@ -55,9 +55,74 @@ async function codBlockedForCustomer(supabase, { phone, email } = {}) {
   }
 }
 
+// ── Owner rules, 29 Nov 2026 ─────────────────────────────────────────────────
+// IC-20261127-LAYHA: 19 copies of one book on COD for ₹13,851, the latest of
+// several bulk COD orders from one number (x17, x19, x25 of a title). Owner:
+// "block this order from ordering further cod orders" and "if any qty is more
+// than 10 for any product or a order disable cod automatically".
+
+/** More than this many copies of one book, or in the whole order, = no COD. */
+const COD_MAX_COPIES = 10;
+
+/** Pure: the bulk rule. Cart lines carry `qty` (pricing.resolveCartPrices). */
+function bulkCod(cart) {
+  const lines = Array.isArray(cart) ? cart.filter(Boolean) : [];
+  const qtyOf = (i) => Math.max(1, Math.floor(Number(i.qty ?? i.quantity) || 1));
+  const big = lines.find((i) => qtyOf(i) > COD_MAX_COPIES);
+  const total = lines.reduce((n, i) => n + qtyOf(i), 0);
+  if (!big && total <= COD_MAX_COPIES) return { blocked: false, copies: total };
+  return { blocked: true, copies: total, title: big ? String(big.title || big.name || '') : '', line_qty: big ? qtyOf(big) : 0 };
+}
+
+const COD_BULK_MESSAGE =
+  `Cash on Delivery isn’t available for orders of more than ${COD_MAX_COPIES} copies of a book, or more than ${COD_MAX_COPIES} books in one order. `
+  + 'Please place this order with online payment (UPI / card / net-banking) — it’s quick and fully secure.';
+
+const COD_MANUAL_MESSAGE =
+  'Cash on Delivery isn’t available for this phone/email. '
+  + 'Please place this order with online payment (UPI / card / net-banking) — it’s quick and fully secure.';
+
+/** The owner's COD blocklist (admin-cod-block), KV catalog `cod-blocklist`. */
+const BLOCKLIST_KEY = 'cod-blocklist';
+async function readBlocklist(store) {
+  try {
+    const s = store || require('@netlify/blobs').getStore('catalog');
+    const v = await s.get(BLOCKLIST_KEY, { type: 'json' });
+    return Array.isArray(v && v.entries) ? v.entries : [];
+  } catch (e) {
+    console.error('[cod-risk] blocklist read failed (failing open):', e.message);
+    return [];
+  }
+}
+
+/** Pure: the blocklist entry matching this phone (last 10) or email, or null. */
+function blocklistMatch(entries, { phone, email } = {}) {
+  const l10 = last10(phone);
+  const em = String(email || '').trim().toLowerCase();
+  return (entries || []).find((e) => e && ((l10.length === 10 && e.phone === l10) || (em && e.email && e.email === em))) || null;
+}
+
+/**
+ * Every COD rule for one order, cheapest first: bulk copies, the owner's
+ * blocklist, a refused COD parcel before. { blocked, code, message, ... }.
+ * Fails open on any read error, like codBlockedForCustomer.
+ */
+async function codGate(supabase, { cart, phone, email } = {}, deps = {}) {
+  const bulk = bulkCod(cart);
+  if (bulk.blocked) return { blocked: true, code: 'cod_bulk', message: COD_BULK_MESSAGE, ...bulk };
+  const hit = blocklistMatch(await readBlocklist(deps.store), { phone, email });
+  if (hit) return { blocked: true, code: 'cod_blocked_manual', message: COD_MANUAL_MESSAGE };
+  const rto = await (deps.codBlockedForCustomer || codBlockedForCustomer)(supabase, { phone, email });
+  if (rto.blocked) return { blocked: true, code: 'cod_blocked_rto', message: COD_BLOCKED_MESSAGE, rtoCount: rto.rtoCount };
+  return { blocked: false };
+}
+
 // Shared customer-facing copy so every surface says the same thing.
 const COD_BLOCKED_MESSAGE =
   'Cash on Delivery isn’t available for this phone/email because a previous COD order came back undelivered. ' +
   'Please place this order with online payment (UPI / card / net-banking) — it’s quick and fully secure.';
 
-module.exports = { codBlockedForCustomer, COD_BLOCKED_MESSAGE, last10 };
+module.exports = {
+  codBlockedForCustomer, COD_BLOCKED_MESSAGE, last10,
+  codGate, bulkCod, blocklistMatch, readBlocklist, BLOCKLIST_KEY, COD_MAX_COPIES, COD_BULK_MESSAGE, COD_MANUAL_MESSAGE,
+};

@@ -19,6 +19,7 @@
  */
 
 const { createClient } = require('@supabase/supabase-js');
+const { codGate } = require('./utils/cod-risk');
 const { recordMarketingOptIn } = require('./utils/marketing-optin');
 const { resolveCartPrices, makeOrderId } = require('./utils/pricing');
 const { claimScratchCardForOrder, rewardCardBlock } = require('./utils/scratch-cards');
@@ -191,6 +192,12 @@ exports.handler = async (event) => {
   const subtotal    = priced.subtotal;
   const meta        = paymentMeta(cart);
   const isPartial   = payment_mode === 'partial_cod' || meta.mode === 'partial_cod';
+  // Partial COD collects cash at the door too: same rules as cod-order
+  // (bulk copies, owner's blocklist, a refused COD parcel before).
+  if (isPartial) {
+    const codRisk = await codGate(_supabaseForCoupon, { cart, phone: (customer || {}).phone, email: (customer || {}).email });
+    if (codRisk.blocked) return { statusCode: 403, headers: CORS, body: JSON.stringify({ error: codRisk.message, code: codRisk.code }) };
+  }
   // Partial COD is a COD order (free from ₹499); full prepaid is free above ₹399.
   const shipping    = orderShipping(cart, subtotal, isPartial ? 'cod' : 'prepaid');
   let couponInfo    = await resolveCouponDiscount(_supabaseForCoupon, cart, subtotal, coupon, { saleOnly: isPartial });

@@ -12,7 +12,7 @@
  */
 
 const { createClient } = require('@supabase/supabase-js');
-const { codBlockedForCustomer, COD_BLOCKED_MESSAGE } = require('./utils/cod-risk');
+const { codGate } = require('./utils/cod-risk');
 
 const CORS = {
   'Access-Control-Allow-Origin':  '*',
@@ -40,14 +40,16 @@ exports.handler = async (event) => {
 
   try {
     const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
-    const risk = await codBlockedForCustomer(supabase, { phone, email });
+    // Optional cart: the >10 copies rule; phone/email: blocklist + refused COD.
+    const risk = await codGate(supabase, { cart: Array.isArray(body.cart) ? body.cart : [], phone, email });
     return {
       statusCode: 200,
       headers: CORS,
       body: JSON.stringify({
         cod_blocked: !!risk.blocked,
         rto_count:   risk.rtoCount || 0,
-        message:     risk.blocked ? COD_BLOCKED_MESSAGE : '',
+        message:     risk.blocked ? risk.message : '',
+        code:        risk.code || '',
       }),
     };
   } catch (err) {

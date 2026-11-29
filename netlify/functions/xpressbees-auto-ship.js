@@ -228,6 +228,10 @@ async function step(job, io, deps = {}) {
         await io.saveBook(j.chunks, r);
         j.cursor += ids.length; j.chunks += 1;
         const failed = r.failed || [];
+        // Owner, 29 Nov: a booking refused for the pincode (the panel Ship can
+        // say so even when the price check did not) goes to NimbusPost too.
+        const late = failed.filter((f) => UNSERVICEABLE.has(f.kind)).map((f) => String(f.order_id));
+        if (late.length) { j.np_ids = [...new Set([...(j.np_ids || []), ...late])]; a.late_unserviceable = (a.late_unserviceable || 0) + late.length; }
         const stop = failed.some((f) => f.kind === 'wallet') ? 'wallet' : failed.some((f) => f.kind === 'auth') ? 'auth' : '';
         if (stop) j.stop_reason = stop;
         if (!stop && j.cursor < j.order_ids.length) return { job: j };
@@ -255,6 +259,18 @@ const rs = (n) => '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN');
 const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const RED = (s) => `<b style="color:#b42318">${s}</b>`;
 
+/** Pure: why bookings failed, grouped, e.g. "10 pincode not served (→ NimbusPost), 6 address". */
+function failReasons(failed) {
+  const groups = new Map();
+  for (const f of failed || []) {
+    const key = UNSERVICEABLE.has(f.kind) ? 'XpressBees does not deliver there (→ NimbusPost)'
+      : f.kind === 'other' ? String(f.error || 'unknown').replace(/^XpressBees (panel Ship|booking) failed:\s*/i, '').slice(0, 80)
+      : (f.title || f.kind || 'unknown');
+    groups.set(key, (groups.get(key) || 0) + 1);
+  }
+  return [...groups.entries()].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${n} ${esc(k)}`).join('; ');
+}
+
 /** Pure: one line per step, for the email and the admin card. */
 function summaryLines(job) {
   const a = job.auto || {};
@@ -278,11 +294,11 @@ function summaryLines(job) {
   else {
     const stop = { wallet: 'stopped, the wallet ran out', auth: 'stopped, could not sign in to XpressBees', error: `stopped on an error: ${esc(job.error || '')}` }[job.stop_reason];
     const viaPanel = (job.booked || []).filter((b) => b.via === 'panel').length;
-    out.push(`4. Booked <b>${(job.booked || []).length}</b>${viaPanel ? ` (${viaPanel} shipped from the panel's Pending, where the Sales Channel had put them)` : ''}${(job.failed || []).length ? `, ${(job.failed || []).length} failed` : ''}${(job.not_attempted || []).length ? `, ${job.not_attempted.length} not sent` : ''}${stop ? ` — ${RED(stop)}` : ''}.`);
+    out.push(`4. Booked <b>${(job.booked || []).length}</b>${viaPanel ? ` (${viaPanel} shipped from the panel's Pending, where the Sales Channel had put them)` : ''}${(job.failed || []).length ? `, ${(job.failed || []).length} failed — ${failReasons(job.failed)}` : ''}${(job.not_attempted || []).length ? `, ${job.not_attempted.length} not sent` : ''}${stop ? ` — ${RED(stop)}` : ''}.`);
   }
   if (dry) out.push(`5. NimbusPost: would push ${n.would_push || 0} unserviceable order(s).`);
   else if (!(job.np_ids || []).length) out.push('5. NimbusPost: nothing to push.');
-  else out.push(`5. NimbusPost: pushed <b>${n.pushed || 0}</b> of ${(job.np_ids || []).length} unserviceable order(s)${n.skipped ? `, ${n.skipped} were already there` : ''}${(n.not_pushed || []).length ? `, ${n.not_pushed.length} held back (${esc(n.not_pushed.slice(0, 5).join('; '))})` : ''}${(n.errors || []).length ? ` — ${RED('errors')}: ${esc(n.errors.slice(0, 3).join('; '))}` : ''}.`);
+  else out.push(`5. NimbusPost: pushed <b>${n.pushed || 0}</b> of ${(job.np_ids || []).length} unserviceable order(s)${a.late_unserviceable ? ` (${a.late_unserviceable} found at booking)` : ''}${n.skipped ? `, ${n.skipped} were already there` : ''}${(n.not_pushed || []).length ? `, ${n.not_pushed.length} held back (${esc(n.not_pushed.slice(0, 5).join('; '))})` : ''}${(n.errors || []).length ? ` — ${RED('errors')}: ${esc(n.errors.slice(0, 3).join('; '))}` : ''}.`);
   return out;
 }
 
@@ -381,4 +397,4 @@ exports.handler = async (event = {}) => {
   }
 };
 
-exports.lib = { step, clear, candidates, fund, pushNp, tally, slim, finished, summaryLines, summaryHtml, readSwitch, SURFACE_05, BUFFER };
+exports.lib = { failReasons, step, clear, candidates, fund, pushNp, tally, slim, finished, summaryLines, summaryHtml, readSwitch, SURFACE_05, BUFFER };

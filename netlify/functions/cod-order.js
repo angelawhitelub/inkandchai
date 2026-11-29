@@ -16,7 +16,7 @@ const { recordAdClick } = require('./utils/ad-click');
 const { autoPushOrderToShiprocket } = require('./utils/shiprocket');
 const { nimbusAutoPushOn, pushUnlessPreorder } = require('./utils/nimbus-push-once');
 const { resolveCartPrices, makeOrderId, cartHasNoCod } = require('./utils/pricing');
-const { codBlockedForCustomer, COD_BLOCKED_MESSAGE } = require('./utils/cod-risk');
+const { codGate } = require('./utils/cod-risk');
 const { pincodeRejection } = require('./utils/pincode-valid');
 const { findShippingRestriction } = require('./utils/shipping-restrictions');
 const { orderShipping } = require('./utils/free-delivery');
@@ -162,11 +162,13 @@ exports.handler = async (event, context) => {
   // RTO risk guard: customers who previously refused a COD parcel (it went RTO)
   // can't use COD again — steer them to prepaid. Enforced here so a bypassed UI
   // still can't place a COD order. Fails open on any DB error.
-  const codRisk = await codBlockedForCustomer(_sbForPrice, { phone: customer.phone, email: customer.email });
+  // Also: more than 10 copies (of a book or in all) and the owner's COD
+  // blocklist (utils/cod-risk codGate, owner rules 29 Nov 2026).
+  const codRisk = await codGate(_sbForPrice, { cart, phone: customer.phone, email: customer.email });
   if (codRisk.blocked) {
     return { statusCode: 403, headers: CORS, body: JSON.stringify({
-      error: COD_BLOCKED_MESSAGE,
-      code: 'cod_blocked_rto',
+      error: codRisk.message,
+      code: codRisk.code,
     }) };
   }
 

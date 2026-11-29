@@ -247,3 +247,20 @@ test('NimbusPost push: counts come from the push reply summary', async () => {
   const r = await auto.pushNp(['IC-A', 'IC-B', 'IC-C', 'IC-D', 'IC-X', 'IC-Y'], { dryRun: false }, { npHandler });
   assert.deepEqual(r, { pushed: 3, skipped: 1, not_pushed: ['IC-Y: has AWB'], errors: ['IC-X: bad'] });
 });
+
+test('a booking refused for the pincode joins the NimbusPost push; reasons are grouped', async () => {
+  const book = (list) => ({
+    booked: list.filter((id) => id !== 'O5' && id !== 'O6').map((id) => ({ order_id: id, awb: 'A' + id })),
+    failed: [
+      ...list.filter((id) => id === 'O5').map((id) => ({ order_id: id, kind: 'pincode', title: 'XpressBees does not deliver to this pincode' })),
+      ...list.filter((id) => id === 'O6').map((id) => ({ order_id: id, kind: 'other', error: 'XpressBees panel Ship failed: Shipment not found' })),
+    ],
+    skipped: [],
+  });
+  const h = harness({ ids: ids40, quote, book });
+  const job = await h.run();
+  assert.equal(h.log.at(-1), 'np O3,O35,O5 dry=false');
+  assert.equal(job.auto.late_unserviceable, 1);
+  assert.equal(auto.failReasons([{ kind: 'pincode' }, { kind: 'pincode' }, { kind: 'other', error: 'XpressBees panel Ship failed: Shipment not found' }, { kind: 'address', title: 'Bad address' }]),
+    '2 XpressBees does not deliver there (→ NimbusPost); 1 Shipment not found; 1 Bad address');
+});

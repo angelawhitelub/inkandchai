@@ -579,7 +579,12 @@ async function confirmDraftOrder(deps, phone, decision) {
   let pushedId = '';
   let pushNote = '';
   if (row.payment_mode !== 'prepaid' && deps.pushOrder) {
-    const hold = priceNeeded ? 'no price yet — a title is not in the catalogue' : autoPushHold(pricing);
+    let hold = priceNeeded ? 'no price yet — a title is not in the catalogue' : autoPushHold(pricing);
+    // The owner's COD blocklist (admin 🚫 Block COD): never auto-pushed as COD.
+    if (!hold) {
+      const { readBlocklist, blocklistMatch } = require('./cod-risk');
+      if (blocklistMatch(await (deps.readBlocklist || readBlocklist)(), { phone: row.customer_phone })) hold = 'this number is on the COD blocklist — ask for prepaid';
+    }
     if (hold) pushNote = `⚠️ Not pushed automatically: ${hold}. Check it, then Book Requests → Push to Orders.`;
     else {
       try {
