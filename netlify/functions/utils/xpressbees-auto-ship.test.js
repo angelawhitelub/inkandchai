@@ -1,0 +1,190 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const w = require('./xpressbees-wallet');
+const auto = require('../xpressbees-auto-ship').lib;
+
+// ── recharge amount ─────────────────────────────────────────────────────────
+
+test('enough in the wallet: no recharge', () => {
+  assert.deepEqual(w.rechargeAmount({ freight: 1000, balance: 1500 }), { amount: 0, need: 0, reason: 'enough' });
+  assert.equal(w.rechargeAmount({ freight: 1300, balance: 1500 }).amount, 0);   // exactly freight + ₹200
+});
+
+test('a shortfall is topped up with the ₹200 buffer, at least the ₹1,000 remittance minimum', () => {
+  assert.deepEqual(w.rechargeAmount({ freight: 5000, balance: 1000, due: 20000 }), { amount: 4200, need: 4200, reason: 'shortfall' });
+  assert.deepEqual(w.rechargeAmount({ freight: 1000, balance: 1000, due: 20000 }), { amount: 1000, need: 200, reason: 'shortfall' });
+  assert.equal(w.rechargeAmount({ freight: 1000.4, balance: 0 }).amount, 1201);   // rounded up, no due known
+});
+
+test('never more than the COD remittance due, and nothing when the due is under ₹1,000', () => {
+  assert.deepEqual(w.rechargeAmount({ freight: 9000, balance: 0, due: 3500.7 }), { amount: 3500, need: 9200, reason: 'capped_by_remittance' });
+  assert.deepEqual(w.rechargeAmount({ freight: 9000, balance: 0, due: 800 }), { amount: 0, need: 9200, reason: 'remittance_too_low' });
+});
+
+test('wallet calls read the panel answers', async () => {
+  const call = async (path, opts = {}) => ({
+    '/wallet/headerbalance': { httpStatus: 200, data: { data: { balance: '512.50' } } },
+    '/billing/total-remittance-due': { httpStatus: 200, data: { data: { amount: '18000' } } },
+    '/recharge/remittance/preview': { httpStatus: 200, data: { status: true, data: { amounts: { walletCreditAmount: '1000.00' } } } },
+    '/recharge/remittance': { httpStatus: 200, data: { status: true, data: 'Wallet recharged' } },
+  }[path]);
+  assert.equal(await w.balance(call), 512.5);
+  assert.equal(await w.remittanceDue(call), 18000);
+  const pv = await w.rechargePreview(call, 1000);
+  assert.equal(pv.ok, true); assert.equal(pv.credit, 1000);
+  assert.deepEqual(await w.recharge(call, 1000), { ok: true, message: 'Wallet recharged' });
+  await assert.rejects(w.balance(async () => ({ httpStatus: 500, data: null, raw: 'down' })), /Could not read the XpressBees wallet/);
+});
+
+// ── fund ────────────────────────────────────────────────────────────────────
+
+function fakeWallet({ balance = 100, due = 10000, previewOk = true, rechargeOk = true, after = null } = {}) {
+  const calls = [];
+  let reads = 0;
+  return {
+    calls,
+    w: {
+      ...w,
+      balance: async () => { calls.push('balance'); reads += 1; return reads > 1 && after != null ? after : balance; },
+      remittanceDue: async () => { calls.push('due'); return due; },
+      rechargePreview: async (_c, amt) => { calls.push(`preview ${amt}`); return { ok: previewOk, credit: amt, message: previewOk ? '' : 'no' }; },
+      recharge: async (_c, amt) => { calls.push(`recharge ${amt}`); return { ok: rechargeOk, message: rechargeOk ? 'done' : 'timed out after 45s' }; },
+    },
+  };
+}
+
+test('fund: a dry run previews the recharge and never recharges', async () => {
+  const f = fakeWallet();
+  const out = await auto.fund({ freight: 2000, dryRun: true }, { wallet: f.w, call: () => {} });
+  assert.deepEqual(f.calls, ['balance', 'due', 'preview 2100']);
+  assert.equal(out.amount, 2100); assert.equal(out.recharged, undefined);
+});
+
+test('fund: a real run recharges once; a timeout that still landed counts as recharged', async () => {
+  const f = fakeWallet({ rechargeOk: false, after: 2200 });
+  const out = await auto.fund({ freight: 2000, dryRun: false }, { wallet: f.w, call: () => {} });
+  assert.deepEqual(f.calls, ['balance', 'due', 'preview 2100', 'recharge 2100', 'balance']);
+  assert.equal(out.recharged, true); assert.equal(out.error, undefined);
+  const g = fakeWallet({ rechargeOk: false, after: 100 });
+  const bad = await auto.fund({ freight: 2000, dryRun: false }, { wallet: g.w, call: () => {} });
+  assert.equal(bad.recharged, false); assert.match(bad.error, /Recharge from COD remittance failed/);
+});
+
+test('fund: a refused preview stops before any recharge', async () => {
+  const f = fakeWallet({ previewOk: false });
+  const out = await auto.fund({ freight: 2000, dryRun: false }, { wallet: f.w, call: () => {} });
+  assert.ok(!f.calls.some((c) => c.startsWith('recharge')));
+  assert.match(out.error, /refused the recharge preview/);
+});
+
+// ── the whole run, step by step ─────────────────────────────────────────────
+
+function harness({ dryRun = false, ids, quote, book, fundOut } = {}) {
+  const log = [];
+  const store = { p: [], r: [] };
+  const io = {
+    processOrders: async (list, opts) => {
+      log.push(`${opts.dry_run ? 'price' : 'book'} ${list.join(',')} @${opts.courier_id}`);
+      return opts.dry_run ? quote(list) : book(list);
+    },
+    save: async () => {},
+    savePreview: async (n, r) => { store.p[n] = r; },
+    loadPreviews: async () => store.p.filter(Boolean),
+    saveBook: async (n, r) => { store.r[n] = r; },
+  };
+  const deps = {
+    clear: async ({ dryRun: d }) => { log.push(`clear dry=${d}`); return { ok: true, dry_run: d, cleared: 2, to_cancel: 2 }; },
+    candidates: async () => { log.push('list'); return { ids, held: [{ order_id: 'H1', kind: 'preorder', reason: 'pre-order' }] }; },
+    fund: async ({ freight, dryRun: d }) => { log.push(`fund ${freight} dry=${d}`); return fundOut || { amount: 1000, recharged: !d, balance: 0, freight, buffer: 200, dry_run: d }; },
+    pushNp: async (list, { dryRun: d }) => { log.push(`np ${list.join(',')} dry=${d}`); return d ? { would_push: list.length } : { pushed: list.length }; },
+  };
+  return {
+    log, store,
+    async run() {
+      let job = { mode: 'auto', phase: 'clear', dry_run: dryRun, order_ids: [], cursor: 0, chunks: 0, attempts: 0, auto: {} };
+      for (let i = 0; i < 200; i++) {
+        const out = await auto.step(job, io, deps);
+        job = out.job;
+        if (out.done) return job;
+      }
+      throw new Error('run never ended');
+    },
+  };
+}
+
+const ids40 = Array.from({ length: 40 }, (_, i) => `O${i + 1}`);
+const quote = (list) => ({
+  booked: list.filter((id) => !['O3', 'O7', 'O35'].includes(id)).map((id) => ({ order_id: id, courier_charges: 50 })),
+  failed: [
+    ...list.filter((id) => id === 'O3').map((id) => ({ order_id: id, kind: 'pincode', title: 'XpressBees does not deliver to this pincode' })),
+    ...list.filter((id) => id === 'O35').map((id) => ({ order_id: id, kind: 'no_service' })),
+    ...list.filter((id) => id === 'O7').map((id) => ({ order_id: id, kind: 'phone', title: 'Bad phone' })),
+  ],
+  skipped: [],
+});
+const bookAll = (list) => ({ booked: list.map((id) => ({ order_id: id, awb: 'A' + id, courier_charges: 50 })), failed: [], skipped: [] });
+
+test('real run: clear → list → price (Surface 0.5 kg) → fund → book → NimbusPost, in that order', async () => {
+  const h = harness({ ids: ids40, quote, book: bookAll });
+  const job = await h.run();
+  const kinds = h.log.map((l) => l.split(' ')[0]);
+  assert.deepEqual(kinds, ['clear', 'list', 'price', 'price', 'fund', 'book', 'book', 'book', 'book', 'np']);
+  assert.ok(h.log.filter((l) => l.startsWith('price') || l.startsWith('book')).every((l) => l.endsWith('@1')));
+  assert.equal(h.log[4], 'fund 1850 dry=false');                 // 37 serviceable × ₹50
+  assert.equal(job.order_ids.length, 37);
+  assert.ok(!job.order_ids.includes('O3') && !job.order_ids.includes('O7') && !job.order_ids.includes('O35'));
+  assert.equal(h.log.at(-1), 'np O3,O35 dry=false');               // unserviceable only; the bad phone is the owner's
+  assert.equal(job.auto.serviceable, 37); assert.equal(job.auto.unserviceable, 2); assert.equal(job.auto.other_failed, 1);
+  assert.equal(job.auto.np.pushed, 2);
+});
+
+test('dry run: clears nothing, books nothing, pushes nothing', async () => {
+  const h = harness({ dryRun: true, ids: ids40, quote, book: () => { throw new Error('must not book'); } });
+  const job = await h.run();
+  assert.deepEqual(h.log.map((l) => l.split(' ')[0]), ['clear', 'list', 'price', 'price', 'fund', 'np']);
+  assert.ok(h.log.includes('clear dry=true')); assert.ok(h.log.includes('fund 1850 dry=true'));
+  assert.equal(h.log.at(-1), 'np O3,O35 dry=true');
+  assert.equal(job.auto.np.would_push, 2);
+  const lines = auto.summaryLines({ ...job, booked: [] });
+  assert.match(lines[3], /dry run, nothing booked/);
+  assert.match(lines[4], /would push 2/);
+});
+
+test('an empty wallet stops the booking, the NimbusPost push still runs', async () => {
+  let n = 0;
+  const book = (list) => (++n === 2
+    ? { booked: [], failed: list.map((id) => ({ order_id: id, kind: 'wallet' })), skipped: [] }
+    : bookAll(list));
+  const h = harness({ ids: ids40, quote, book });
+  const job = await h.run();
+  assert.equal(job.stop_reason, 'wallet');
+  assert.equal(h.log.filter((l) => l.startsWith('book')).length, 2);
+  assert.equal(h.log.at(-1), 'np O3,O35 dry=false');
+});
+
+test('nothing to ship: the run ends after the list, no wallet call', async () => {
+  const h = harness({ ids: [], quote, book: bookAll });
+  const job = await h.run();
+  assert.deepEqual(h.log, ['clear dry=false', 'list']);
+  assert.equal(job.phase, 'done');
+});
+
+test('an interrupted recharge is never retried', async () => {
+  const h = harness({ ids: ['O1'], quote, book: bookAll });
+  const job = { mode: 'auto', phase: 'fund', dry_run: false, fund_started: true, book_ids: ['O1'], np_ids: [], auto: { freight: 50 } };
+  const deps = { fund: async () => { throw new Error('must not recharge again'); } };
+  const out = await auto.step(job, {}, deps);
+  assert.equal(out.job.auto.fund.interrupted, true);
+  assert.equal(out.job.phase, 'book');                              // still books what the wallet covers
+  assert.ok(h);
+});
+
+test('tally keeps unserviceable apart from address/phone problems', () => {
+  const t = auto.tally([
+    { booked: [{ order_id: 'A', courier_charges: 41.5 }, { order_id: 'B', courier_charges: 41.5 }], failed: [{ order_id: 'C', kind: 'pincode' }], skipped: [{ order_id: 'D' }] },
+    { booked: [], failed: [{ order_id: 'E', kind: 'address', title: 'Bad address' }, { order_id: 'F', kind: 'no_service' }], skipped: [] },
+  ]);
+  assert.deepEqual(t.book_ids, ['A', 'B']);
+  assert.deepEqual(t.np_ids, ['C', 'F']);
+  assert.equal(t.counts.freight, 83); assert.equal(t.counts.other_failed, 1); assert.equal(t.counts.already, 1);
+});

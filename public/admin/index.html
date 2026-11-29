@@ -1297,6 +1297,25 @@ select,input,textarea{font-size:1rem;}
     <h1>Tools</h1>
     <p class="subtitle">Exports, bulk updates, courier pushes and maintenance jobs. These act on the orders currently loaded and filtered on the Orders tab.</p>
 
+  <!-- XpressBees Auto-ship (xpressbees-auto-ship): 9 PM run, KV switch, default OFF. -->
+  <div id="autoShipCard" style="border:1px solid rgba(228,0,43,0.45);background:var(--bg2);padding:0.9rem 1.1rem;margin:0.8rem 0 1rem;">
+    <div style="display:flex;gap:0.8rem;align-items:center;flex-wrap:wrap;">
+      <strong style="font-size:0.72rem;letter-spacing:0.08em;text-transform:uppercase;color:#ff6a5e;">🐝 XpressBees Auto-ship · 9:00 PM daily</strong>
+      <span style="flex:1;"></span>
+      <label style="display:inline-flex;align-items:center;gap:0.5rem;font-size:0.74rem;cursor:pointer;user-select:none;border:1px solid var(--border);border-radius:999px;padding:0.35rem 0.8rem;" id="autoShipSwitchBox">
+        <input type="checkbox" id="autoShipToggle" onchange="autoShipToggle(this)" style="accent-color:#6dbf6d;width:1rem;height:1rem;cursor:pointer;"/>
+        <span>Auto-ship: <strong id="autoShipState">…</strong></span>
+      </label>
+    </div>
+    <p class="hint" style="margin:0.45rem 0 0.7rem;">Every night at 9:00 PM: <b>1</b> removes cancelled / shipped-elsewhere rows from the XpressBees panel's Pending, <b>2</b> prices every unshipped order of the last 30 days on Surface Xpressbees 0.5 kg (same holds as the 🐝 Book button), <b>3</b> if the wallet is short of that freight + ₹200, recharges the difference <b>from COD remittance</b> (at least ₹1,000, never more than the remittance due), <b>4</b> books them — customers get the shipped WhatsApp + email, <b>5</b> pushes the orders XpressBees cannot serve to the NimbusPost panel. You get one email with every step. Address / phone problems are left for you.</p>
+    <div style="display:flex;gap:0.6rem;flex-wrap:wrap;align-items:center;">
+      <button class="btn-outline" type="button" id="autoShipDryBtn" onclick="autoShipStart(true)" title="Runs every step as a check only: no panel rows removed, no recharge, nothing booked or pushed, nobody messaged.">🔍 Dry run now (changes nothing)</button>
+      <button class="btn-outline" type="button" id="autoShipRunBtn" onclick="autoShipStart(false)" style="border-color:rgba(228,0,43,0.55);color:#ff6a5e;" title="Runs the real thing now instead of waiting for 9 PM: recharges, books and notifies customers.">▶ Run for real now</button>
+      <button class="btn-outline" type="button" onclick="loadAutoShip(true)" style="padding:0.3rem 0.8rem;font-size:0.56rem;">↻</button>
+    </div>
+    <div id="autoShipStatus" style="margin-top:0.7rem;font-size:0.72rem;color:var(--cream);line-height:1.6;"></div>
+  </div>
+
   <!-- Shipping holidays: days dispatch is closed. Product pages skip them. -->
   <div style="border:1px solid var(--border);background:var(--bg2);padding:0.9rem 1.1rem;margin:0.8rem 0 1rem;">
     <strong style="font-size:0.72rem;letter-spacing:0.08em;text-transform:uppercase;color:var(--gold);">🚚 Shipping holidays</strong>
@@ -12149,6 +12168,71 @@ async function loadDoubleBookings() {
   }
 }
 
+// ── XpressBees Auto-ship (xpressbees-auto-ship) ──────────────────────────────
+// The run itself is server-side (worker/xb-booking-job.js, mode 'auto'); this
+// card flips the KV switch, starts a dry or real run and shows the last result.
+// Step lines come from the server already HTML-escaped.
+const AUTO_SHIP = '/.netlify/functions/xpressbees-auto-ship';
+let _autoShipTimer = null;
+async function autoShipCall(body) {
+  const res = await adminFetch(AUTO_SHIP, body
+    ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+    : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"action":"status"}' });
+  const d = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(d.error || ('HTTP ' + res.status));
+  return d;
+}
+function renderAutoShip(d) {
+  const t = document.getElementById('autoShipToggle');
+  const st = document.getElementById('autoShipState');
+  const box = document.getElementById('autoShipStatus');
+  if (!t || !st || !box) return;
+  t.checked = !!d.on;
+  st.textContent = d.on ? 'ON' : 'OFF';
+  st.style.color = d.on ? '#6dbf6d' : '#e06060';
+  document.getElementById('autoShipSwitchBox').style.borderColor = d.on ? 'rgba(109,191,109,.55)' : '';
+  const when = (ms) => new Date(ms).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  const job = d.job;
+  const running = job && job.state === 'running';
+  ['autoShipDryBtn', 'autoShipRunBtn'].forEach(id => { const b = document.getElementById(id); if (b) b.disabled = !!running; });
+  let html = '';
+  if (running) {
+    const phase = { clear: 'Clearing the XpressBees panel', list: 'Finding orders', preview: `Pricing ${job.pcursor} of ${job.checking}`, fund: 'Checking the wallet', book: `Booking ${job.cursor} of ${job.booking}`, np: 'Pushing to NimbusPost' }[job.phase] || job.phase;
+    html = `<div><span class="spinner"></span><b>${job.dry_run ? 'Dry run' : 'Running'}</b> (${esc(job.by || '')}, started ${esc(when(job.started_at))}) — ${esc(phase)}…</div>`
+      + (job.last_error ? `<div style="color:var(--red);">Retrying after: ${esc(job.last_error)}</div>` : '')
+      + '<div style="color:var(--cream-dim);">It runs on the server; you can close this page.</div>';
+    clearTimeout(_autoShipTimer);
+    _autoShipTimer = setTimeout(() => { if (document.getElementById('autoShipCard')?.offsetParent) loadAutoShip(true); }, 3000);
+  } else {
+    const last = d.last;
+    if (!last) html = '<span style="color:var(--cream-dim);">No run yet.</span>';
+    else html = `<div style="color:var(--cream-dim);">Last ${last.dry_run ? '<b>dry run</b>' : 'run'}: ${esc(when(last.at))}${last.by ? ' · ' + esc(last.by === 'schedule' ? '9 PM schedule' : 'started here') : ''}</div>`
+      + (last.lines || []).map(l => `<div>${l}</div>`).join('');
+  }
+  box.innerHTML = html;
+}
+async function loadAutoShip() {
+  try { renderAutoShip(await autoShipCall()); }
+  catch (e) { const b = document.getElementById('autoShipStatus'); if (b) b.innerHTML = '<span style="color:var(--red);">Could not read Auto-ship: ' + esc(e.message) + '</span>'; }
+}
+async function autoShipToggle(box) {
+  const on = !!box.checked;
+  const msg = on
+    ? 'Turn Auto-ship ON?\n\nEvery night at 9:00 PM it will, without asking:\n• remove cancelled rows from the XpressBees panel\n• recharge the XpressBees wallet from your COD remittance if it is short (at least ₹1,000, up to the remittance due)\n• book every serviceable unshipped order on XpressBees and send customers the shipped WhatsApp + email\n• push the orders XpressBees cannot serve to NimbusPost'
+    : 'Turn Auto-ship OFF?\n\nNothing runs at 9 PM until you turn it back on.';
+  if (!confirm(msg)) { box.checked = !on; return; }
+  box.disabled = true;
+  try { await autoShipCall({ action: 'set', on }); await loadAutoShip(); }
+  catch (e) { box.checked = !on; alert('Could not change it: ' + e.message); }
+  finally { box.disabled = false; }
+}
+async function autoShipStart(dry) {
+  if (!dry && !confirm('Run Auto-ship for real NOW?\n\nIt removes cancelled panel rows, may recharge the wallet from COD remittance, books every serviceable order on XpressBees (customers are notified) and pushes the rest to NimbusPost.')) return;
+  try { await autoShipCall({ action: 'start', dry_run: !!dry }); }
+  catch (e) { alert('Could not start: ' + e.message); }
+  loadAutoShip();
+}
+
 // ── Shipping holidays (admin-ship-holidays) ──────────────────────────────────
 function shipHolidayDay(iso) {
   const [y, m, d] = String(iso).split('-').map(Number);
@@ -18497,7 +18581,9 @@ async function xbBookOpen() {
   xbbModal(XBB_H('Book on XpressBees (API)') + '<p style="color:var(--cream-dim);"><span class="spinner"></span>Checking for a run in progress…</p>');
   let job = null;
   try { job = (await xbbCall({ action: 'job_status' })).job; } catch (e) { /* no runner: the chooser still works and says so on start */ }
-  // A finished price check older than 6 hours is stale; start fresh.
+  // A finished price check older than 6 hours is stale; start fresh. A finished
+  // Auto-ship run lives on the Tools card, not here.
+  if (job && job.mode === 'auto' && job.state !== 'running') job = null;
   if (job && !(job.state === 'done' && job.mode === 'preview' && Date.now() - (job.finished_at || 0) > 6 * 3600e3)) { xbbWatch(); return; }
   xbbChooser();
 }
@@ -18560,6 +18646,14 @@ async function xbbWatch() {
   }
   if (!document.getElementById('xbBookModal')) return;
   if (!job) { xbbChooser(); return; }
+  if (job.mode === 'auto') {
+    if (job.state !== 'running') { xbbChooser(); return; }
+    xbbModal(XBB_H('XpressBees Auto-ship is running') +
+      '<p style="color:var(--cream-dim);"><span class="spinner"></span>' + (job.dry_run ? 'A dry run' : 'The Auto-ship run') + ' is using the XpressBees runner (step: ' + dlEsc(job.phase || '') + '). Book again when it has finished — see Tools → XpressBees Auto-ship.</p>' +
+      '<div style="display:flex;justify-content:flex-end;margin-top:0.8rem;"><button class="btn-outline" onclick="xbbClose()">Close</button></div>');
+    xbbPollTimer = setTimeout(xbbWatch, 4000);
+    return;
+  }
   if (job.state === 'running') {
     const book = job.mode === 'book';
     const total = job.order_ids.length;
@@ -21395,7 +21489,7 @@ function switchTab(tab, pushState = true) {
   // The cookie is deliberately unreadable to JavaScript, so its verified flag
   // is the only client-side signal that the remembered session is authenticated.
   const _authed = adminToken || adminKey || adminCookieSession;
-  if (tab === 'tools' && _authed) { gadsSuppressStatus(); loadShipHolidays(); }
+  if (tab === 'tools' && _authed) { gadsSuppressStatus(); loadShipHolidays(); loadAutoShip(true); }
   if (tab === 'products' && _authed) { fetchProducts(); fetchRemovedListings(); fetchDeletedPages(); }
   if (tab === 'inventory' && _authed && adminRole === 'owner') loadInventory(false);
   if (tab === 'create' && _authed && !productRows.length) fetchProducts();

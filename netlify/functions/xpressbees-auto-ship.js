@@ -1,0 +1,361 @@
+/**
+ * XpressBees Auto-ship (owner, 29 Nov 2026): "automatically ships orders on a
+ * specific time. First check serviceable pincodes of xb, then the amount it
+ * needs to ship those orders, then attempt recharge from cod remittance, then
+ * ship" -- and "it should clear cancelled orders first from panel".
+ *
+ * One run, held by the XbBookingJob Durable Object (mode 'auto'; one job at a
+ * time, shared with the manual "Book on XpressBees (API)" button), in phases,
+ * each phase its own alarm (step() below):
+ *   clear    xpressbees-queue-cleanup runCleanup: cancelled / refunded /
+ *            shipped-elsewhere rows leave the XpressBees panel's Pending.
+ *   list     the same order set as the button (listCandidates, 30 days, holds
+ *            for pre-orders / handling time / fresh orders respected).
+ *   preview  every order priced on Surface Xpressbees 0.5 kg (the button's
+ *            recommended service), 30 per alarm, books nothing. Quotes are
+ *            saved 12 h, so the booking reuses them.
+ *   fund     wallet balance vs that freight + ₹200 buffer; a shortfall is
+ *            recharged FROM THE COD REMITTANCE (no card, no bank). At least
+ *            ₹1,000 (the panel's remittance minimum), never more than the
+ *            remittance due, no other cap (owner). Interrupted part-way, it is
+ *            never retried: a second recharge is worse than a short wallet.
+ *   book     the priced orders, 12 per alarm; stops when the wallet runs out.
+ *   np       orders XpressBees cannot serve (it does not deliver to the pincode,
+ *            or Surface 0.5 kg is not offered there) are pushed to NimbusPost
+ *            (owner chose auto-push), 25 per alarm, with xb_unserviceable.
+ * Then one email to the owner with every step, and the result in KV
+ * `auto-ship:last` for the admin card.
+ *
+ * Schedule: 21:00 IST ("30 15 * * *"), only while the admin switch is ON (KV
+ * catalog `auto-ship`, default OFF). A dry run does every read (cleanup plan,
+ * prices, balance, remittance due, recharge preview) and moves no money,
+ * cancels nothing, books nothing, pushes nothing, emails nobody.
+ *
+ * HTTP (owner): GET or { action:'status' } -> { on, last, job };
+ * { action:'set', on }; { action:'start', dry_run } -- dry_run defaults TRUE.
+ */
+const { createClient } = require('@supabase/supabase-js');
+const { requireAdmin } = require('./utils/admin-auth');
+const wallet = require('./utils/xpressbees-wallet');
+
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'Content-Type, X-Admin-Key, X-Admin-Token',
+  'Content-Type': 'application/json',
+  'Cache-Control': 'no-store',
+};
+const json = (statusCode, body) => ({ statusCode, headers: CORS, body: JSON.stringify(body) });
+const KEY = 'auto-ship';
+const KEY_LAST = 'auto-ship:last';
+const BUFFER = 200;
+const SURFACE_05 = '1';              // XpressBees courier id of Surface Xpressbees 0.5 kg
+const DAYS = 30;
+const CHUNK = { preview: 30, book: 12, np: 25 };
+const UNSERVICEABLE = new Set(['pincode', 'no_service']);
+const kv = () => require('@netlify/blobs').getStore('catalog');
+
+async function readSwitch(store = kv()) {
+  const v = await store.get(KEY, { type: 'json' }).catch(() => null);
+  return { on: !!(v && v.on), at: (v && v.at) || null };
+}
+
+// ── what each phase does ────────────────────────────────────────────────────
+
+async function clear({ dryRun }, deps = {}) {
+  try {
+    const run = deps.runCleanup || require('./xpressbees-queue-cleanup-scheduled').runCleanup;
+    const r = await run({}, { dryRun });
+    return { ok: r.ok !== false, dry_run: !!dryRun, to_cancel: Number(r.to_cancel) || 0, cleared: (r.cancelled || []).length, failed: Array.isArray(r.failed) ? r.failed.length : (Number(r.failed) || 0), error: r.error || '' };
+  } catch (e) {
+    return { ok: false, error: String(e.message || e) };
+  }
+}
+
+async function candidates(deps = {}) {
+  const ship = require('./xpressbees-ship');
+  const db = deps.db || createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
+  const c = await (deps.listCandidates || ship.listCandidates)(db, DAYS);
+  return {
+    ids: [...new Set(c.ready.map((r) => String(r.order_id)))].slice(0, 1000),
+    held: c.held.map((h) => ({ order_id: h.order_id, kind: h.kind, reason: h.reason })),
+  };
+}
+
+/** Keep only what the run needs from a price-check chunk. */
+function slim(r) {
+  return {
+    booked: (r.booked || []).map((b) => ({ order_id: b.order_id, courier_charges: Number(b.courier_charges) || 0 })),
+    failed: (r.failed || []).map((f) => ({ order_id: f.order_id, kind: f.kind || 'other', title: f.title || '', error: String(f.error || '').slice(0, 160) })),
+    skipped: (r.skipped || []).map((s) => ({ order_id: s.order_id, kind: s.kind || '', reason: String(s.reason || '').slice(0, 160) })),
+  };
+}
+
+/** Pure: the price-check chunks -> what to book, what goes to NimbusPost, the rest. */
+function tally(chunks) {
+  const book = [], np = [], other = [];
+  let freight = 0, skipped = 0;
+  for (const r of chunks || []) {
+    for (const b of r.booked || []) { book.push(String(b.order_id)); freight += Number(b.courier_charges) || 0; }
+    for (const f of r.failed || []) (UNSERVICEABLE.has(f.kind) ? np : other).push(f);
+    skipped += (r.skipped || []).length;
+  }
+  return {
+    book_ids: [...new Set(book)],
+    np_ids: [...new Set(np.map((f) => String(f.order_id)))],
+    counts: {
+      serviceable: new Set(book).size, freight: Math.round(freight * 100) / 100,
+      unserviceable: new Set(np.map((f) => f.order_id)).size, other_failed: other.length, already: skipped,
+      other: other.slice(0, 100).map((f) => ({ order_id: f.order_id, kind: f.kind, title: f.title, error: f.error })),
+    },
+  };
+}
+
+/** Wallet check and, if short, a recharge from COD remittance. Never throws. */
+async function fund({ freight, dryRun }, deps = {}) {
+  const out = { freight: Math.round(Number(freight) || 0), buffer: BUFFER, dry_run: !!dryRun };
+  const w = deps.wallet || wallet;
+  try {
+    const call = deps.call || require('./admin-xpressbees-labels').lib.makeCaller({});
+    out.balance = await w.balance(call);
+    out.due = await w.remittanceDue(call);
+    Object.assign(out, w.rechargeAmount({ freight, balance: out.balance, due: out.due, buffer: BUFFER }));
+    if (!out.amount) return out;
+    const pv = await w.rechargePreview(call, out.amount);
+    out.preview_ok = pv.ok;
+    out.credit = pv.credit;
+    out.preview_message = pv.message;
+    if (!pv.ok) { out.error = `XpressBees refused the recharge preview: ${pv.message || 'no reason given'}`; return out; }
+    if (dryRun) return out;
+    const r = await w.recharge(call, out.amount);
+    out.recharge_message = r.message;
+    out.balance_after = await w.balance(call).catch(() => null);
+    // A timed-out call can still have gone through: the balance says.
+    out.recharged = r.ok || (out.balance_after != null && out.balance_after >= out.balance + out.amount * 0.9);
+    if (!out.recharged) out.error = `Recharge from COD remittance failed: ${r.message || 'no reason given'}`;
+    return out;
+  } catch (e) {
+    out.error = String(e.message || e);
+    return out;
+  }
+}
+
+async function pushNp(ids, { dryRun }, deps = {}) {
+  if (dryRun) return { would_push: ids.length };
+  const handler = deps.npHandler || require('./nimbuspost-order-push').handler;
+  const res = await handler({
+    httpMethod: 'POST', path: '/.netlify/functions/nimbuspost-order-push',
+    headers: { 'content-type': 'application/json', 'x-admin-key': process.env.ADMIN_SECRET || '' },
+    body: JSON.stringify({ order_ids: ids, xb_unserviceable: true }),
+  }).catch((e) => ({ statusCode: 500, body: JSON.stringify({ error: e.message }) }));
+  let d = {};
+  try { d = JSON.parse(res.body || '{}') || {}; } catch { /* below */ }
+  if (res.statusCode !== 200) return { pushed: 0, errors: [d.error || `HTTP ${res.statusCode}`] };
+  return {
+    pushed: Number(d.pushed) || 0, skipped: Number(d.skipped) || 0,
+    not_pushed: [...(d.booked_elsewhere || []), ...(d.held_preorders || [])].map(String),
+    errors: (d.errors || []).map((e) => (typeof e === 'string' ? e : JSON.stringify(e))),
+  };
+}
+
+function mergeNp(a = {}, b = {}) {
+  return {
+    would_push: (a.would_push || 0) + (b.would_push || 0),
+    pushed: (a.pushed || 0) + (b.pushed || 0), skipped: (a.skipped || 0) + (b.skipped || 0),
+    not_pushed: [...(a.not_pushed || []), ...(b.not_pushed || [])].slice(0, 100),
+    errors: [...(a.errors || []), ...(b.errors || [])].slice(0, 30),
+  };
+}
+
+/**
+ * One alarm's worth of the run. `io` is the Durable Object's side: storage
+ * for the chunk results and the booking call. Returns { job, done }.
+ */
+async function step(job, io, deps = {}) {
+  const dryRun = !!job.dry_run;
+  const j = { ...job, auto: { ...(job.auto || {}) }, attempts: 0, last_error: '' };
+  const a = j.auto;
+  switch (job.phase) {
+    case 'clear':
+      a.clear = await (deps.clear || clear)({ dryRun });
+      j.phase = 'list';
+      return { job: j };
+    case 'list': {
+      const c = await (deps.candidates || candidates)();
+      Object.assign(j, { preview_ids: c.ids, held: c.held, pcursor: 0, pchunks: 0 });
+      a.checked = c.ids.length;
+      j.phase = c.ids.length ? 'preview' : 'done';
+      return { job: j, done: !c.ids.length };
+    }
+    case 'preview': {
+      const ids = j.preview_ids.slice(j.pcursor, j.pcursor + CHUNK.preview);
+      if (ids.length) {
+        const r = await io.processOrders(ids, { dry_run: true, courier_id: SURFACE_05 });
+        await io.savePreview(j.pchunks, slim(r));
+        j.pcursor += ids.length; j.pchunks += 1;
+        if ((r.failed || []).some((f) => f.kind === 'auth')) { j.stop_reason = 'auth'; j.phase = 'done'; return { job: j, done: true }; }
+        if (j.pcursor < j.preview_ids.length) return { job: j };
+      }
+      const t = tally(await io.loadPreviews());
+      Object.assign(a, t.counts);
+      j.book_ids = t.book_ids; j.np_ids = t.np_ids;
+      j.phase = 'fund';
+      return { job: j };
+    }
+    case 'fund':
+      if (job.fund_started && !a.fund) {
+        a.fund = { error: 'The recharge step was interrupted and is not retried, so the wallet is never recharged twice. Check the XpressBees wallet.', interrupted: true };
+      } else if (j.book_ids.length) {
+        await io.save({ ...j, fund_started: true });
+        a.fund = await (deps.fund || fund)({ freight: a.freight, dryRun });
+      } else {
+        a.fund = { freight: 0, amount: 0, reason: 'nothing_to_book' };
+      }
+      j.fund_started = true;
+      if (dryRun || !j.book_ids.length) { j.phase = 'np'; j.ncursor = 0; return { job: j }; }
+      Object.assign(j, { phase: 'book', order_ids: j.book_ids, cursor: 0, chunks: 0 });
+      return { job: j };
+    case 'book': {
+      const ids = j.order_ids.slice(j.cursor, j.cursor + CHUNK.book);
+      if (ids.length) {
+        const r = await io.processOrders(ids, { dry_run: false, courier_id: SURFACE_05 });
+        await io.saveBook(j.chunks, r);
+        j.cursor += ids.length; j.chunks += 1;
+        const failed = r.failed || [];
+        const stop = failed.some((f) => f.kind === 'wallet') ? 'wallet' : failed.some((f) => f.kind === 'auth') ? 'auth' : '';
+        if (stop) j.stop_reason = stop;
+        if (!stop && j.cursor < j.order_ids.length) return { job: j };
+      }
+      j.phase = 'np'; j.ncursor = 0;
+      return { job: j };
+    }
+    case 'np': {
+      const all = j.np_ids || [];
+      const ids = dryRun ? all : all.slice(j.ncursor || 0, (j.ncursor || 0) + CHUNK.np);
+      if (ids.length) a.np = mergeNp(a.np, await (deps.pushNp || pushNp)(ids, { dryRun }));
+      j.ncursor = (j.ncursor || 0) + ids.length;
+      if (ids.length && j.ncursor < all.length) return { job: j };
+      j.phase = 'done';
+      return { job: j, done: true };
+    }
+    default:
+      return { job: { ...j, phase: 'done' }, done: true };
+  }
+}
+
+// ── the owner's email ───────────────────────────────────────────────────────
+
+const rs = (n) => '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN');
+const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const RED = (s) => `<b style="color:#b42318">${s}</b>`;
+
+/** Pure: one line per step, for the email and the admin card. */
+function summaryLines(job) {
+  const a = job.auto || {};
+  const c = a.clear || {}, f = a.fund || {}, n = a.np || {};
+  const dry = !!job.dry_run;
+  const out = [];
+  if (!a.clear) out.push('1. Panel clean-up: not reached.');
+  else if (!c.ok) out.push(`1. Panel clean-up: ${RED('failed')} (${esc(c.error)}) — carried on.`);
+  else out.push(`1. Panel clean-up: ${dry ? `would remove ${c.to_cancel}` : `removed ${c.cleared}`} cancelled / shipped-elsewhere row(s) from XpressBees Pending${c.failed ? `, ${c.failed} could not be removed` : ''}.`);
+  out.push(`2. Checked ${a.checked || 0} order(s) on Surface 0.5 kg: <b>${a.serviceable || 0}</b> serviceable (${rs(a.freight)} freight), ${a.unserviceable || 0} not serviceable, ${a.other_failed || 0} with another problem${a.already ? `, ${a.already} already booked` : ''}${(job.held || []).length ? `, ${job.held.length} held (pre-order / handling time / just placed)` : ''}.`);
+  if (!a.fund) out.push('3. Wallet: not reached.');
+  else if (f.reason === 'nothing_to_book') out.push('3. Wallet: nothing to book, not checked.');
+  else if (f.interrupted) out.push(`3. Wallet: ${RED(esc(f.error))}`);
+  else if (f.balance == null) out.push(`3. Wallet: ${RED(esc(f.error || 'could not be read'))}${dry ? '' : ' — booked until the wallet ran out'}.`);
+  else if (!f.amount) out.push(`3. Wallet ${rs(f.balance)} for ${rs(f.freight)} + ${rs(f.buffer)} buffer: ${f.reason === 'remittance_too_low' ? RED(`short by ${rs(f.need)}, but the COD remittance due (${rs(f.due)}) is under the ₹1,000 minimum — no recharge`) : 'enough, no recharge'}.`);
+  else {
+    const verb = dry ? (f.preview_ok ? 'would recharge' : RED('XpressBees refused the preview for')) : (f.recharged ? '<b>recharged</b>' : RED('could NOT recharge'));
+    out.push(`3. Wallet ${rs(f.balance)}, needed ${rs(f.freight)} + ${rs(f.buffer)} buffer → ${verb} ${rs(f.amount)} from COD remittance${f.due != null ? ` (due ${rs(f.due)})` : ''}${f.credit != null && Math.round(f.credit) !== Math.round(f.amount) ? `, ${rs(f.credit)} credited` : ''}${f.reason === 'capped_by_remittance' ? ' — all the remittance due, less than needed' : ''}${f.balance_after != null ? `; balance now ${rs(f.balance_after)}` : ''}${f.error ? ` — ${esc(f.error)}` : ''}.`);
+  }
+  if (dry) out.push('4. Booking: dry run, nothing booked.');
+  else {
+    const stop = { wallet: 'stopped, the wallet ran out', auth: 'stopped, could not sign in to XpressBees', error: `stopped on an error: ${esc(job.error || '')}` }[job.stop_reason];
+    out.push(`4. Booked <b>${(job.booked || []).length}</b>${(job.failed || []).length ? `, ${(job.failed || []).length} failed` : ''}${(job.not_attempted || []).length ? `, ${job.not_attempted.length} not sent` : ''}${stop ? ` — ${RED(stop)}` : ''}.`);
+  }
+  if (dry) out.push(`5. NimbusPost: would push ${n.would_push || 0} unserviceable order(s).`);
+  else if (!(job.np_ids || []).length) out.push('5. NimbusPost: nothing to push.');
+  else out.push(`5. NimbusPost: pushed <b>${n.pushed || 0}</b> of ${(job.np_ids || []).length} unserviceable order(s)${n.skipped ? `, ${n.skipped} were already there` : ''}${(n.not_pushed || []).length ? `, ${n.not_pushed.length} held back (${esc(n.not_pushed.slice(0, 5).join('; '))})` : ''}${(n.errors || []).length ? ` — ${RED('errors')}: ${esc(n.errors.slice(0, 3).join('; '))}` : ''}.`);
+  return out;
+}
+
+function summaryHtml(job) {
+  const a = job.auto || {};
+  const other = a.other || [];
+  return `<p><b>${job.dry_run ? 'Auto-ship DRY RUN' : 'Auto-ship'}</b> — ${esc(new Date(job.started_at || Date.now()).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }))} IST</p>`
+    + `<div style="font-size:14px;line-height:1.55">${summaryLines(job).map((l) => `<div>${l}</div>`).join('')}</div>`
+    + (other.length ? `<p><b>Not booked, needs you</b> (address / phone / other):<br>${other.slice(0, 60).map((o) => `${esc(o.order_id)} — ${esc(o.title || o.kind)}`).join('<br>')}</p>` : '')
+    + '<hr style="border:0;border-top:1px solid #eee;margin:14px 0">';
+}
+
+/** Called by the Durable Object when the run ends. */
+async function finished(job, deps = {}) {
+  const brief = {
+    at: new Date().toISOString(), dry_run: !!job.dry_run, by: job.by || '',
+    lines: summaryLines(job), booked: (job.booked || []).length,
+    recharged: job.auto && job.auto.fund && job.auto.fund.recharged ? job.auto.fund.amount : 0,
+    np_pushed: (job.auto && job.auto.np && job.auto.np.pushed) || 0,
+  };
+  await (deps.store || kv()).setJSON(KEY_LAST, brief).catch(() => {});
+  if (job.dry_run) return { skipped: 'dry run' };
+  const ship = deps.ship || require('./xpressbees-ship');
+  const subject = `Auto-ship: ${brief.booked} booked`
+    + (brief.recharged ? `, ${rs(brief.recharged)} recharged` : '')
+    + (brief.np_pushed ? `, ${brief.np_pushed} to NimbusPost` : '')
+    + (job.stop_reason ? ' — stopped' : '');
+  return ship.jobFinished({ ...job, mode: 'book' }, { ...deps, preface: summaryHtml(job), subject });
+}
+
+// ── HTTP + cron ─────────────────────────────────────────────────────────────
+
+function start({ dryRun, by }, deps = {}) {
+  const ship = deps.ship || require('./xpressbees-ship');
+  return ship.jobCall({ action: 'start', job: { mode: 'auto', dry_run: !!dryRun, order_ids: [], by } });
+}
+
+exports.handler = async (event = {}) => {
+  if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: CORS, body: '' };
+  const fromCron = !!(event.headers && event.headers['x-cloudflare-cron']);
+  if (fromCron) {
+    const sw = await readSwitch();
+    if (!sw.on) { console.log('[auto-ship] switch is OFF, nothing done'); return json(200, { on: false }); }
+    try {
+      const { status, data } = await start({ dryRun: false, by: 'schedule' });
+      if (status === 200) return json(200, data);
+      throw new Error(data.error || `HTTP ${status}`);
+    } catch (e) {
+      console.error('[auto-ship] could not start:', e.message);
+      try {
+        await require('./utils/email').sendEmail({ to: process.env.STORE_OWNER_EMAIL, subject: 'Auto-ship did NOT run',
+          html: `<p>The 9 PM XpressBees auto-ship could not start: ${esc(e.message)}</p><p>Usually another XpressBees price check or booking was still running. Nothing was recharged or booked.</p>` });
+      } catch { /* logged above */ }
+      return json(500, { error: e.message });
+    }
+  }
+  const block = requireAdmin(event, CORS); if (block) return block;
+  let body = {};
+  try { body = JSON.parse(event.body || '{}') || {}; } catch { return json(400, { error: 'Invalid JSON' }); }
+  try {
+    if (event.httpMethod === 'GET' || !body.action || body.action === 'status') {
+      const sw = await readSwitch();
+      const last = await kv().get(KEY_LAST, { type: 'json' }).catch(() => null);
+      let job = null;
+      try { const { data } = await require('./xpressbees-ship').jobCall({ action: 'status' }); job = data.job && data.job.mode === 'auto' ? data.job : null; } catch { /* runner unavailable */ }
+      if (job) job = { state: job.state, phase: job.phase, dry_run: job.dry_run, by: job.by, started_at: job.started_at, finished_at: job.finished_at, last_error: job.last_error, lines: summaryLines(job), pcursor: job.pcursor || 0, checking: (job.preview_ids || []).length, cursor: job.cursor || 0, booking: job.phase === 'book' ? (job.order_ids || []).length : 0 };
+      return json(200, { ...sw, last, job });
+    }
+    if (body.action === 'set') {
+      const on = body.on === true;
+      await kv().setJSON(KEY, { on, at: new Date().toISOString() });
+      return json(200, { on });
+    }
+    if (body.action === 'start') {
+      const { status, data } = await start({ dryRun: body.dry_run !== false, by: 'admin' });
+      return json(status, status === 200 ? { started: true, dry_run: body.dry_run !== false } : data);
+    }
+    return json(400, { error: 'Unknown action' });
+  } catch (e) {
+    return json(500, { error: e.message });
+  }
+};
+
+exports.lib = { step, clear, candidates, fund, pushNp, tally, slim, finished, summaryLines, summaryHtml, readSwitch, SURFACE_05, BUFFER };

@@ -73,6 +73,13 @@
 [functions."shipment-daily-report-scheduled"]
   schedule = "30 15 * * *"
 
+# 21:00 IST XpressBees Auto-ship: clear cancelled panel rows, price every
+# unshipped order, recharge the wallet from COD remittance if short, book, push
+# what XpressBees cannot serve to NimbusPost. Does nothing unless the admin
+# switch (KV catalog auto-ship) is ON. Owner request 29 Nov 2026.
+[functions."xpressbees-auto-ship"]
+  schedule = "30 15 * * *"
+
 # auto-mark-delivered is NOT scheduled. Delivered status comes from the
 # NimbusPost webhook (nimbuspost-webhook.js maps 14 "delivered" spellings).
 # The handler is kept and can still be run manually with an X-Admin-Key POST if

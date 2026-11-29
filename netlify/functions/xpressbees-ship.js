@@ -503,7 +503,8 @@ async function jobFinished(job, deps = {}) {
   const stop = { wallet: 'Stopped: the XpressBees wallet ran out. Recharge it and run the button again for the rest.',
     auth: 'Stopped: could not sign in to XpressBees (check XPRESSBEES_EMAIL / XPRESSBEES_PASSWORD).',
     error: `Stopped on an error: ${escHtml(job.error || '')}` }[job.stop_reason] || '';
-  const html = `<p><b>XpressBees booking finished</b> — started ${escHtml(new Date(job.started_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }))} IST.</p>`
+  // Auto-ship (xpressbees-auto-ship.js) puts its step-by-step summary first.
+  const html = (deps.preface || '') + `<p><b>XpressBees booking finished</b> — started ${escHtml(new Date(job.started_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }))} IST.</p>`
     + `<p>✅ Booked <b>${booked.length}</b> (${rs(freight)} freight) · ❌ Failed <b>${failed.length}</b> · ⏭ Not sent <b>${skipped.length + notAttempted.length}</b></p>`
     + (stop ? `<p style="color:#b42318;"><b>${stop}</b></p>` : '')
     + (notSaved.length ? `<p style="color:#b42318;"><b>${notSaved.length} booked at XpressBees but NOT saved on the order</b> — put these AWBs on by hand: ${notSaved.map(b => escHtml(b.order_id + ' → ' + b.awb)).join(', ')}</p>` : '')
@@ -514,7 +515,7 @@ async function jobFinished(job, deps = {}) {
         b.notified && (b.notified.whatsapp || b.notified.email) ? 'yes' : (b.notified && b.notified.skipped ? 'already' : 'NO')]))) : '')
     + (skipped.length || notAttempted.length ? '<h3>Not sent</h3>' + table(['Order', 'Why'], skipped.map(s => row([escHtml(s.order_id), escHtml(s.reason || s.kind || '')])).concat(notAttempted.map(id => row([escHtml(id), 'not attempted'])))) : '');
   try {
-    await sendEmail({ to, subject: `XpressBees booking: ${booked.length} booked, ${failed.length} failed${stop ? ' — stopped' : ''}`, html });
+    await sendEmail({ to, subject: deps.subject || `XpressBees booking: ${booked.length} booked, ${failed.length} failed${stop ? ' — stopped' : ''}`, html });
     return { sent: true };
   } catch (e) {
     console.error('[xpressbees-ship] job email:', e.message);
@@ -642,4 +643,6 @@ module.exports.buildOrder    = buildOrder;
 module.exports.chooseCourier = chooseCourier;
 module.exports.processOrders = processOrders;
 module.exports.jobFinished   = jobFinished;
+module.exports.jobCall       = jobCall;
+module.exports.listCandidates = listCandidates;
 module.exports.quoteSig      = quoteSig;
