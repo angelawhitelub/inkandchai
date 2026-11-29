@@ -351,7 +351,8 @@ exports.handler = async (event = {}) => {
       const call = require('./admin-xpressbees-labels').lib.makeCaller({});
       const pick = (r, keys) => Object.fromEntries(keys.filter((k) => r && r[k] !== undefined).map((k) => [k, r[k]]));
       const recs = (o) => { const d = o.data && o.data.data; return (d && (d.records || d.data)) || (Array.isArray(d) ? d : []); };
-      const o = await call(`/order/list?search=${encodeURIComponent(String(body.order_number || ''))}&limit=10`);
+      const qs = String(body.qs || `search=${encodeURIComponent(String(body.order_number || ''))}&limit=10`).replace(/[^\w=&%.,:-]/g, '');
+      const o = await call(`${body.bucket ? '/order/list/bucket' : '/order/list'}?${qs}`);
       const c = await call('/courier/list');
       const w = await call('/warehouse/list?limit=100&page=1');
       return json(200, {
