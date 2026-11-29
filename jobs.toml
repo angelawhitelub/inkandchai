@@ -70,6 +70,10 @@
 [functions."nimbuspost-closed-sweep-scheduled"]
   schedule = "0 * * * *"
 
+# RTO parcels delivered back -> their books onto the /admin/pick/ shelf, once.
+[functions."rto-restock-scheduled"]
+  schedule = "0 * * * *"
+
 # Every 15 min: a second booking of a live order (other AWB at XpressBees /
 # NimbusPost) is cancelled while it waits for pickup, only if the order's own
 # AWB is live. Owner, 30 Nov 2026.

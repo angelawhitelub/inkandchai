@@ -457,12 +457,28 @@ function npLines(job) {
   return out;
 }
 
+const TD = (c) => `<td style="padding:4px 8px;border-bottom:1px solid #eee;">${c}</td>`;
+/** The NimbusPost bookings and what was left there, as tables for the email. */
+function npTables(a) {
+  const b = a.npb || { booked: [], failed: [] };
+  const none = (a.npq && a.npq.none) || [];
+  let h = '';
+  if (b.booked.length) h += `<h3>NimbusPost booked (${b.booked.length})</h3><table style="border-collapse:collapse;font-size:13px;">`
+    + `<tr>${['Order', 'AWB', 'Courier', 'Charge', 'Customer told'].map((x) => TD(`<b>${x}</b>`)).join('')}</tr>`
+    + b.booked.map((x) => `<tr>${[esc(x.order_id), esc(x.awb), esc(x.courier), x.price != null ? rs(x.price) : '', x.saved ? (x.notified ? 'yes' : RED('NO')) : RED('AWB not saved')].map(TD).join('')}</tr>`).join('') + '</table>';
+  const failed = b.failed.filter((x) => x.kind !== 'not_sent');
+  if (failed.length) h += `<h3>NimbusPost not booked (${failed.length})</h3>` + failed.map((x) => `${esc(x.order_id)} — ${esc(String(x.error || x.kind).slice(0, 200))}`).join('<br>');
+  if (none.length) h += `<p><b>Left in NimbusPost New, no Delhivery DT / DTDC / Ekart / Shadowfax there</b> (ship by hand): ${esc(none.join(', '))}</p>`;
+  return h;
+}
+
 function summaryHtml(job) {
   const a = job.auto || {};
   const other = a.other || [];
   return `<p><b>${job.dry_run ? 'Auto-ship DRY RUN' : 'Auto-ship'}</b> — ${esc(new Date(job.started_at || Date.now()).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }))} IST</p>`
     + `<div style="font-size:14px;line-height:1.55">${summaryLines(job).map((l) => `<div>${l}</div>`).join('')}</div>`
     + (other.length ? `<p><b>Not booked, needs you</b> (address / phone / other):<br>${other.slice(0, 60).map((o) => `${esc(o.order_id)} — ${esc(o.title || o.kind)}`).join('<br>')}</p>` : '')
+    + npTables(a)
     + '<hr style="border:0;border-top:1px solid #eee;margin:14px 0">';
 }
 
@@ -473,14 +489,18 @@ async function finished(job, deps = {}) {
     lines: summaryLines(job), booked: (job.booked || []).length,
     recharged: job.auto && job.auto.fund && job.auto.fund.recharged ? job.auto.fund.amount : 0,
     np_pushed: (job.auto && job.auto.np && job.auto.np.pushed) || 0,
+    np_booked: (job.auto && job.auto.npb && job.auto.npb.booked.length) || 0,
+    np_recharged: job.auto && job.auto.npf && job.auto.npf.recharged ? job.auto.npf.amount : 0,
   };
   await (deps.store || kv()).setJSON(KEY_LAST, brief).catch(() => {});
   if (job.dry_run) return { skipped: 'dry run' };
   const ship = deps.ship || require('./xpressbees-ship');
-  const subject = `Auto-ship: ${brief.booked} booked`
-    + (brief.recharged ? `, ${rs(brief.recharged)} recharged` : '')
-    + (brief.np_pushed ? `, ${brief.np_pushed} to NimbusPost` : '')
-    + (job.stop_reason ? ' — stopped' : '');
+  const subject = `Auto-ship summary: XpressBees ${brief.booked} booked`
+    + (brief.recharged ? ` (${rs(brief.recharged)} recharged)` : '')
+    + `, NimbusPost ${brief.np_booked} booked`
+    + (brief.np_recharged ? ` (${rs(brief.np_recharged)} recharged)` : '')
+    + (brief.np_pushed ? `, ${brief.np_pushed} pushed to NimbusPost` : '')
+    + (job.stop_reason || (job.auto && job.auto.np_error) ? ' — check it' : '');
   return ship.jobFinished({ ...job, mode: 'book' }, { ...deps, preface: summaryHtml(job), subject });
 }
 

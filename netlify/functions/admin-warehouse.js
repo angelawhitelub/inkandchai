@@ -19,6 +19,8 @@
  *   POST { action:'printed', orders:[{order_id, lines}], deduct:true }
  *   POST { action:'undo' }                  undo the last 'printed'
  *   POST { action:'reprint', order_ids:[] | all:true } let printed orders show again
+ *   GET  ?action=rto                        RTO parcels back with us (utils/rto-restock)
+ *   POST { action:'rto_add', order_id }     put a recorded return's books on the shelf
  */
 
 const { createClient } = require('@supabase/supabase-js');
@@ -138,6 +140,7 @@ async function handle(event, deps = {}) {
 
   try {
     if (event.httpMethod === 'GET') {
+      if (q.action === 'rto') return json(200, { ok: true, ...(await require('./utils/rto-restock').list(s)) });
       const inv = await readInv(s);
       if (q.action === 'match') {
         const done = await readDone(s);
@@ -172,6 +175,12 @@ async function handle(event, deps = {}) {
       const r = wp.applyToInventory(await readInv(s), items, { mode: body.mode === 'set' ? 'set' : 'add' });
       await writeInv(s, r.inventory);
       return json(200, { ok: true, changed: r.changed, books: Object.values(r.inventory).reduce((n, i) => n + i.qty, 0) });
+    }
+
+    // An RTO return recorded but not put on the shelf (the first run's baseline).
+    if (action === 'rto_add') {
+      const r = await require('./utils/rto-restock').stockOne(s, String(body.order_id || '').trim());
+      return json(200, { ok: true, already: !!r.already, books: r.books, entry: r.entry });
     }
 
     if (action === 'remove') {

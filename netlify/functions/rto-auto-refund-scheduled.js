@@ -225,6 +225,12 @@ async function runAutoRefund(deps, opts = {}) {
       summary.skipped.push({ ...item, reason: claimErr ? `claim failed: ${claimErr.message}` : 'changed since it was read' });
       continue;
     }
+    // Back with us, proven: stamp it before the refund moves the status on, so
+    // the RTO restock (utils/rto-restock) still finds the parcel's books.
+    if (!order.rto_back_at) {
+      await supabase.from('orders').update({ rto_back_at: new Date(now).toISOString() })
+        .eq('id', order.id).is('rto_back_at', null).then(() => {}, () => {});
+    }
 
     let res, out = {};
     try {

@@ -42,6 +42,7 @@ export const ENABLED_JOBS = new Set([
   'shipment-daily-report-scheduled',
   'not-picked-up-report-scheduled',
   'return-tracking-scheduled',
+  'rto-restock-scheduled',          // hourly: RTO parcels delivered back -> books onto the /admin/pick/ shelf, once
   'xpressbees-labels-send-scheduled',
   'nimbuspost-labels-send-scheduled',
   'stock-delay-notify-scheduled',
