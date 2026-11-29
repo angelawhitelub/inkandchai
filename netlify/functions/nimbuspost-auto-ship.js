@@ -57,6 +57,22 @@ exports.handler = async (event = {}) => {
   if (!v2.configured()) return json(503, { error: 'NimbusPost v2 key not configured' });
   try {
     if (event.httpMethod === 'GET' && (event.queryStringParameters || {}).probe === '1') return json(200, await probe(v2.makeV2Caller()));
+    // Read-only: the price check for one order exactly as Auto-ship sends it, with NimbusPost's reasons.
+    const qn = String((event.queryStringParameters || {}).quote || '').trim().toUpperCase();
+    if (event.httpMethod === 'GET' && qn) {
+      const np = require('./utils/np-auto-ship');
+      const call = v2.makeV2Caller();
+      const rows = await v2.listOrders(call, { order_number: qn }, { max: 10, pageSize: 10 });
+      const r = rows.find((x) => np.slimNp(x).order_id === qn);
+      if (!r) return json(404, { error: 'not in NimbusPost', rows: rows.length });
+      const s = np.slimNp(r);
+      const pickup = await np.pickupPincode(call);
+      const body = { pickupPincode: pickup, deliveryPincode: s.pin, paymentMode: s.pay, order_value: s.value, packages: [{ weight: s.g, length: s.l, width: s.w, height: s.h }], courierType: 'surface' };
+      const q = await call('/v2/serviceability', { method: 'POST', body });
+      const d = q.data && q.data.data;
+      return json(200, { slim: { ...s, pin: s.pin ? s.pin.slice(0, 3) + '***' : '' }, package: r.package, http: q.httpStatus,
+        available: (d && d.available || []).map((c) => c.courierName), excluded: (d && d.excluded || []).filter((c) => /delhivery surface dt$|dtdc surface$|^ekart$/i.test(String(c.courierName || c.name || ''))), raw: d ? undefined : q.raw });
+    }
     return json(400, { error: 'not built yet' });
   } catch (e) {
     return json(500, { error: e.message });
