@@ -30,7 +30,7 @@ const KEY_LOG = 'warehouse:rto-returns';
 const KEY_INV = 'warehouse:inventory';
 const DAYS = 60;
 const RECHECK_MS = 3 * 3600e3;
-const MAX_XB = 40;
+const MAX_XB = 100;
 const KEEP = 1500;
 
 /** Pure: the books of an RTO parcel, for the shelf. */
@@ -87,7 +87,9 @@ async function run(deps) {
     else if (o.tracking_id && !(log.checked[o.razorpay_order_id] && now - log.checked[o.razorpay_order_id] < RECHECK_MS)) ask.push(o);
     else out.waiting += 1;
   }
-  const xbAsk = ask.filter((o) => rto.courierFor(o.tracking_id) === 'xpressbees').slice(0, MAX_XB);
+  // Never-asked first, then the longest since asked, so every parcel takes its turn.
+  const lastAsked = (o) => log.checked[o.razorpay_order_id] || 0;
+  const xbAsk = ask.filter((o) => rto.courierFor(o.tracking_id) === 'xpressbees').sort((a, b) => lastAsked(a) - lastAsked(b)).slice(0, MAX_XB);
   const npAsk = ask.filter((o) => rto.courierFor(o.tracking_id) === 'nimbuspost');
   out.waiting += ask.length - xbAsk.length - npAsk.length;
   let npRows = new Map();

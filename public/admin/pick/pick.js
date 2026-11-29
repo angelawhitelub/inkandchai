@@ -299,16 +299,21 @@
     if (!box) return;
     try {
       const r = await api('admin-warehouse', { query: { action: 'rto' } });
-      const rows = r.rows || [];
+      const all = r.rows || [];
+      const rows = all.filter((e) => !e.baseline || e.stocked_at);
+      const earlier = all.filter((e) => e.baseline && !e.stocked_at);
       const when = (t) => t ? new Date(t).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
       box.innerHTML = `<div class="sec-head"><h3>RTO returns <span class="muted small">(${r.total || 0})</span></h3></div>
         <p class="small muted">Parcels the courier has delivered back to us. Their books go on the shelf by themselves, once, within the hour.${r.baseline_at ? ' Returns already back on ' + esc(when(r.baseline_at)) + ', when this started, were only recorded — add them if they are on the shelf.' : ''}</p>
-        ${rows.length ? `<div class="card shelf-rows">${rows.slice(0, 80).map((e) => `<div class="order" data-rto="${esc(e.order_id)}" style="grid-template-columns:1fr auto">
+        ${rows.length ? `<div class="card shelf-rows">${rows.slice(0, 80).map(rtoRow).join('')}</div>`
+          : '<div class="card empty small">No RTO parcel has come back since this started.</div>'}
+        ${earlier.length ? `<details class="card" style="margin-top:10px"><summary>Already back before this started — recorded, not on the shelf (${earlier.length})</summary>
+          <div class="shelf-rows">${earlier.slice(0, 150).map(rtoRow).join('')}</div></details>` : ''}`;
+      function rtoRow(e) { return `<div class="order" data-rto="${esc(e.order_id)}" style="grid-template-columns:1fr auto">
           <div><div class="row" style="justify-content:space-between"><span class="id">${esc(e.order_id)}</span><span class="small muted">${esc(e.courier || '')}</span></div>
           <ul>${(e.books || []).map((b) => `<li>${b.qty} × ${esc(b.title)}</li>`).join('') || '<li class="muted">no books listed</li>'}</ul>
           <div class="small muted">back ${esc(when(e.back_seen_at))}${e.stocked_at ? ' · on the shelf ' + esc(when(e.stocked_at)) : ''}</div></div>
-          <div>${e.stocked_at ? '<span class="small" style="color:var(--green,#2f7d32)">✓ added</span>' : (e.books || []).length ? '<button class="btn sm" data-rto-add>Add to shelf</button>' : ''}</div></div>`).join('')}</div>`
-          : '<div class="card empty small">No RTO parcel has come back since this started.</div>'}`;
+          <div>${e.stocked_at ? '<span class="small" style="color:var(--green,#2f7d32)">✓ added</span>' : (e.books || []).length ? '<button class="btn sm" data-rto-add>Add to shelf</button>' : ''}</div></div>`; }
       box.querySelectorAll('[data-rto-add]').forEach((btn) => {
         btn.onclick = () => busy(btn, async () => {
           const id = btn.closest('[data-rto]').dataset.rto;
