@@ -27,7 +27,7 @@ async function probe(call) {
   const whItems = (wh.data && wh.data.data && (wh.data.data.items || wh.data.data)) || [];
   let quote = null;
   if (fresh) {
-    const pickup = (Array.isArray(whItems) && whItems[0] && (whItems[0].pincode || whItems[0].pin_code)) || '';
+    const w0 = Array.isArray(whItems) && whItems[0] || {}; const pickup = w0.pincode || w0.pin_code || (w0.address && (w0.address.pincode || w0.address.pin_code)) || '';
     const dest = (fresh.shipping_address && (fresh.shipping_address.pincode || fresh.shipping_address.pin_code)) || (fresh.consignee && fresh.consignee.pincode) || '';
     if (pickup && dest) {
       const q = await call('/v2/serviceability', { method: 'POST', body: { pickupPincode: String(pickup), deliveryPincode: String(dest), paymentMode: String(fresh.payment_mode || fresh.payment_type || 'cod').toLowerCase().includes('pre') ? 'prepaid' : 'cod', packages: [{ weight: 500 }], order_value: Number(fresh.order_amount || fresh.total_amount || 500) } });
@@ -35,7 +35,12 @@ async function probe(call) {
       quote = { http: q.httpStatus, available: (d && d.available || []).map((c) => ({ id: c.courierId, code: c.courierCode, name: c.courierName, type: c.courierType, totalPaise: c.result && c.result.totalPaise })), excluded: (d && d.excluded || []).slice(0, 30), raw: d ? undefined : q.raw };
     }
   }
+  const avail = await call('/finance/api/v1/remittance/recharge/available');
+  const summary = await call('/finance/api/v1/remittance/summary');
   return {
+    remit_available: { http: avail.httpStatus, data: avail.data, raw: avail.data ? undefined : avail.raw },
+    remit_summary: { http: summary.httpStatus, data: summary.data, raw: summary.data ? undefined : summary.raw },
+    warehouse_keys: Array.isArray(whItems) && whItems[0] ? keysOf(whItems[0]) : null,
     wallet: { http: wallet.httpStatus, data: wallet.data && wallet.data.data },
     couriers: { http: couriers.httpStatus, items: ((couriers.data && couriers.data.data && couriers.data.data.items) || []).map((c) => ({ id: c.id, code: c.code, name: c.name, type: c.courierType, active: c.active, enabled: c.enabled, maxWeight: c.maxWeight })) },
     warehouses: { http: wh.httpStatus, items: (Array.isArray(whItems) ? whItems : []).map((w) => ({ id: w.id || w.warehouse_id, name: w.name || w.warehouse_name, pincode: w.pincode || w.pin_code, default: w.is_default || w.default })) },
