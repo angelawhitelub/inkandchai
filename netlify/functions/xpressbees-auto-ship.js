@@ -426,7 +426,7 @@ function summaryLines(job) {
   return out;
 }
 
-const NP_NAMES = { dt: 'Delhivery Surface DT', dtdc: 'DTDC Surface', ekart: 'Ekart' };
+const NP_NAMES = { dt: 'Delhivery Surface DT', dtdc: 'DTDC Surface', ekart: 'Ekart', sfx: 'Shadowfax' };
 const byCourier = (counts) => Object.entries(counts || {}).map(([k, n]) => `${NP_NAMES[k] || k} ${n}`).join(', ');
 
 /** Pure: lines 6-8, the NimbusPost half. */
@@ -437,7 +437,7 @@ function npLines(job) {
   const out = [];
   if (!l) { out.push(`6. NimbusPost shipping: ${a.np_error ? RED(esc(a.np_error)) : 'not reached'}.`); return out; }
   const skip = [l.not_ready && `${l.not_ready} not ours / already shipped / held / cancelled`, l.duplicate && `${l.duplicate} duplicate copies`, l.blocked && `${l.blocked} blocked by the booking guard (${esc((l.blocked_eg || []).join('; '))})`].filter(Boolean).join(', ');
-  out.push(`6. NimbusPost: ${l.new_in_np} order(s) waiting in New, <b>${l.ready}</b> ready to ship${skip ? ` (left: ${skip})` : ''}${q ? `; priced ${q.shippable}: ${byCourier(q.first)}${q.none.length ? `, ${RED(`${q.none.length} not served by DT/DTDC/Ekart`)} (${esc(q.none.slice(0, 8).join(', '))})` : ''}${q.errors.length ? `, ${q.errors.length} price check failed` : ''} — ${rs(q.freight)} with GST` : ''}.`);
+  out.push(`6. NimbusPost: ${l.new_in_np} order(s) waiting in New, <b>${l.ready}</b> ready to ship${skip ? ` (left: ${skip})` : ''}${q ? `; priced ${q.shippable}: ${byCourier(q.first)}${q.none.length ? `, ${RED(`${q.none.length} not served by DT/DTDC/Ekart/Shadowfax`)} (${esc(q.none.slice(0, 8).join(', '))})` : ''}${q.errors.length ? `, ${q.errors.length} price check failed` : ''} — ${rs(q.freight)} with GST` : ''}.`);
   if (!f) { if (a.np_error) out.push(`7. NimbusPost: ${RED(esc(a.np_error))}`); return out; }
   if (f.balance == null) out.push(`7. NimbusPost wallet: ${RED(esc(f.error || 'could not be read'))}.`);
   else if (f.interrupted) out.push(`7. NimbusPost wallet: ${RED(esc(f.error))}`);
