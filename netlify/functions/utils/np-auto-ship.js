@@ -1,0 +1,256 @@
+/**
+ * NimbusPost half of the owner's Auto-ship (30 Nov 2026): "after xb shipping
+ * and np order pushed the same shall be done with np. the program shall
+ * recharge with the amount required via cod remittance then should first
+ * attempt to ship via delhivery surface dt, then with dtdc surface and lastly
+ * with ekart."
+ *
+ *   list   NimbusPost orders waiting in New (no AWB) whose order is ours, still
+ *          unshipped, not held (pre-order / handling time / cancel asked) and
+ *          passes the booking guard (no AWB anywhere, XpressBees panel not
+ *          booked). One NimbusPost copy per order.
+ *   quote  POST /v2/serviceability per order: which of Delhivery Surface DT,
+ *          DTDC Surface, Ekart serve it, and the price (GST-exclusive, so
+ *          +18% for the wallet).
+ *   fund   GET /v2/wallet/balance; if short, recharge the shortfall + buffer
+ *          from COD remittance: POST /finance/api/v1/remittance/recharge
+ *          {amount} (the panel's own "Recharge from COD remittance" call; our
+ *          API key is accepted). Never retried once started.
+ *   book   POST /v2/shipments/book {order_id, courier_id} in that order of
+ *          couriers, the next one only when one refuses. The AWB is saved on
+ *          our order (status shipped) and the customer gets the shipped
+ *          WhatsApp + email, like every booking path.
+ *
+ * NimbusPost allows 60 calls a minute per key: calls are spaced GAP_MS apart.
+ */
+const v2 = require('./nimbuspost-v2');
+const { baseNumber } = require('./nimbuspost-order-cancel');
+
+const PREFERRED = [
+  { key: 'dt', id: '6a0d96ef27ad772d357b22cc', code: 'delhivery-218', name: 'Delhivery Surface DT' },
+  { key: 'dtdc', id: '6a0d96ef27ad772d357b22c0', code: 'dtdc-surface-new-80', name: 'DTDC Surface' },
+  { key: 'ekart', id: '6a0d96ef27ad772d357b22b8', code: 'ekart-15', name: 'Ekart' },
+];
+const GST = 0.18;
+const BUFFER = 200;
+const GAP_MS = 1100;
+const DAYS = 10;
+const UNSHIPPED = ['paid', 'confirmed', 'cod_pending', 'partial_cod_pending', 'replacement_pending'];
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : null; };
+const errText = (out) => String((out && out.data && out.data.error && (out.data.error.detail || out.data.error.title || out.data.error.code))
+  || (out && out.data && out.data.message) || (out && out.raw) || '').slice(0, 200);
+
+/** Pure: the preferred couriers this quote offers, in the owner's order. */
+function rankCouriers(available) {
+  const out = [];
+  for (const p of PREFERRED) {
+    const c = (available || []).find((x) => x && (x.courierId === p.id || x.courierCode === p.code || x.courierName === p.name));
+    if (c) out.push({ key: p.key, id: c.courierId || p.id, name: c.courierName || p.name, paise: num(c.result && c.result.totalPaise) });
+  }
+  return out;
+}
+
+/** Pure: grams from a NimbusPost package weight (kg under 30, else grams). */
+function grams(w) {
+  const n = num(w);
+  if (!n || n <= 0) return 500;
+  return n < 30 ? Math.round(n * 1000) : Math.round(n);
+}
+
+/** Pure: the compact row kept in the job for one NimbusPost order. */
+function slimNp(r) {
+  const s = r.shipping_address || {};
+  const p = r.package || {};
+  return {
+    np_id: String(r.order_id), number: String(r.order_number || ''), order_id: baseNumber(r.order_number),
+    pin: String(s.pincode || ''), pay: /pre/i.test(String(r.payment_mode || '')) ? 'prepaid' : 'cod',
+    value: num(r.total_amount) || num(r.order_collectable_amount) || 500,
+    g: grams(p.chargeable_weight || p.weight), l: num(p.length) || 10, w: num(p.width) || 10, h: num(p.height) || 5,
+  };
+}
+
+async function pickupPincode(call) {
+  const out = await call('/v2/warehouses');
+  const d = out.data && out.data.data;
+  const items = (d && (d.items || d)) || [];
+  const list = Array.isArray(items) ? items : [];
+  const w = list.find((x) => x && x.is_primary) || list.find((x) => x && /active/i.test(String(x.status || ''))) || list[0];
+  const pin = w && w.address && w.address.pincode;
+  if (!pin) throw new Error(`Could not read the NimbusPost pickup warehouse (HTTP ${out.httpStatus}).`);
+  return String(pin);
+}
+
+/**
+ * NimbusPost New orders that are ours and ready. deps.listCandidates(supabase,
+ * days) -> { ready:[{order_id}], held } (xpressbees-ship), deps.guard(order) ->
+ * null | {reason} (booking-guard, courier 'nimbuspost').
+ */
+async function listShippable({ call, supabase }, deps = {}) {
+  const now = deps.now || Date.now();
+  const rows = await (deps.listOrders || v2.listOrders)(call, {
+    order_status: 'all', date_from: new Date(now - DAYS * 86400e3).toISOString(), date_to: new Date(now).toISOString(),
+  }, { max: 3000 });
+  const fresh = rows.filter((r) => r && r.order_id && String(r.status_tab || '').toLowerCase() === 'new' && !(r.shipment && r.shipment.awb));
+  const { ready } = await deps.listCandidates(supabase, 30);
+  const readySet = new Set((ready || []).map((o) => String(o.order_id).toUpperCase()));
+  const byNumber = new Map();
+  const skipped = { not_ready: [], duplicate: [], blocked: [] };
+  for (const r of fresh) {
+    const s = slimNp(r);
+    if (!readySet.has(s.order_id)) { skipped.not_ready.push(s.number); continue; }
+    if (byNumber.has(s.order_id)) { skipped.duplicate.push(s.number); continue; }
+    byNumber.set(s.order_id, s);
+  }
+  const ids = [...byNumber.keys()];
+  const orders = [];
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data, error } = await supabase.from('orders').select('*').in('razorpay_order_id', ids.slice(i, i + 200));
+    if (error) throw new Error(`orders lookup failed: ${error.message}`);
+    orders.push(...(data || []));
+  }
+  const byId = new Map(orders.map((o) => [String(o.razorpay_order_id).toUpperCase(), o]));
+  const guard = deps.guard ? await deps.guard() : () => null;
+  const list = [];
+  for (const [id, s] of byNumber) {
+    const o = byId.get(id);
+    if (!o) { skipped.not_ready.push(s.number); continue; }
+    const block = guard(o);
+    if (block) { skipped.blocked.push(`${s.number}: ${block.reason || block.kind}`); continue; }
+    list.push(s);
+  }
+  return { new_in_np: fresh.length, list, skipped };
+}
+
+/** Quote a chunk; each row gets .couriers (ranked) or .none. */
+async function quoteChunk(call, rows, { pickup }, deps = {}) {
+  const wait = deps.sleep || sleep;
+  const out = [];
+  for (const r of rows) {
+    const q = await call('/v2/serviceability', { method: 'POST', body: {
+      pickupPincode: pickup, deliveryPincode: r.pin, paymentMode: r.pay, order_value: r.value,
+      packages: [{ weight: r.g, length: r.l, width: r.w, height: r.h }], courierType: 'surface',
+    } });
+    const d = q.data && q.data.data;
+    if (q.httpStatus !== 200 || !d) out.push({ ...r, error: errText(q) || `HTTP ${q.httpStatus}` });
+    else {
+      const couriers = rankCouriers(d.available);
+      out.push(couriers.length ? { ...r, couriers } : { ...r, none: true });
+    }
+    await wait(GAP_MS);
+  }
+  return out;
+}
+
+/** Pure: rupees to keep in the wallet for these quotes (cheapest preferred is the first, priced as quoted). */
+function freightOf(quoted) {
+  const paise = (quoted || []).reduce((s, r) => s + ((r.couriers && r.couriers[0] && r.couriers[0].paise) || 0), 0);
+  return Math.ceil((paise / 100) * (1 + GST));
+}
+
+async function walletBalance(call) {
+  const out = await call('/v2/wallet/balance');
+  const d = out.data && out.data.data;
+  const b = d ? num(d.usable_balance ?? d.effectiveSpendable ?? d.total_balance) : null;
+  if (out.httpStatus !== 200 || b == null) throw new Error(`Could not read the NimbusPost wallet (HTTP ${out.httpStatus}): ${errText(out)}`);
+  return b;
+}
+
+async function remittanceAvailable(call) {
+  const out = await call('/finance/api/v1/remittance/recharge/available');
+  const d = out.data && out.data.data;
+  return out.httpStatus === 200 && d ? num(d.availableAmount) : null;
+}
+
+/**
+ * Recharge the shortfall + BUFFER from COD remittance. { amount, recharged,
+ * balance, balance_after, available, reason, error }. dryRun = work it out only.
+ * `started` (set by the caller before the call) means a previous attempt may
+ * have gone through: never recharge again, just re-read the balance.
+ */
+async function fundNp(call, { freight, dryRun, interrupted = false, uuid }, deps = {}) {
+  const out = { freight, buffer: BUFFER };
+  try { out.balance = await walletBalance(call); } catch (e) { return { ...out, error: e.message }; }
+  if (interrupted) return { ...out, interrupted: true, error: 'An earlier recharge attempt was interrupted; not repeated. Check the NimbusPost wallet.' };
+  const need = Math.ceil(freight + BUFFER - out.balance);
+  if (need <= 0) return { ...out, amount: 0, reason: 'enough' };
+  out.need = need;
+  out.available = await remittanceAvailable(call).catch(() => null);
+  let amount = need;
+  if (out.available != null && amount > out.available) { amount = Math.floor(out.available); out.reason = 'capped_by_remittance'; }
+  if (amount <= 0) return { ...out, amount: 0, reason: 'no_remittance' };
+  out.amount = amount;
+  if (dryRun) return { ...out, reason: out.reason || 'shortfall' };
+  const send = async (amt) => call('/finance/api/v1/remittance/recharge', {
+    method: 'POST', body: { amount: String(amt) }, ms: 45000,
+    headers: { 'Idempotency-Key': uuid || (globalThis.crypto && crypto.randomUUID ? crypto.randomUUID() : String(Date.now())) },
+  });
+  let r = await send(amount);
+  const code = r.data && r.data.error && r.data.error.code;
+  const det = (r.data && r.data.error && r.data.error.details) || {};
+  if (code === 'RECHARGE_BELOW_MINIMUM' && num(det.minimumPaise)) {
+    const min = Math.ceil(det.minimumPaise / 100);
+    if (out.available == null || min <= out.available) { amount = min; out.amount = min; out.raised_to_minimum = true; r = await send(min); }
+  }
+  out.recharged = r.httpStatus >= 200 && r.httpStatus < 300 && r.data && r.data.success === true;
+  if (out.recharged) {
+    out.credit = num(r.data.data && r.data.data.creditedAmount);
+    out.remittance_number = (r.data.data && r.data.data.remittanceNumber) || '';
+  } else out.error = errText(r) || `HTTP ${r.httpStatus}`;
+  out.balance_after = await walletBalance(call).catch(() => null);
+  out.reason = out.reason || 'shortfall';
+  return out;
+}
+
+/** Book a chunk: preferred couriers in order, next only on refusal. Saves + notifies. */
+async function bookChunk({ call, supabase }, rows, deps = {}) {
+  const wait = deps.sleep || sleep;
+  const save = deps.saveAwb || saveAwb;
+  const booked = [], failed = [];
+  let stop = '';
+  for (const r of rows) {
+    if (stop) { failed.push({ order_id: r.order_id, kind: 'not_sent', error: 'not sent after the wallet ran out' }); continue; }
+    const tried = [];
+    let done = null;
+    for (const c of r.couriers || []) {
+      const out = await call('/v2/shipments/book', { method: 'POST', body: { order_id: r.np_id, courier_id: c.id }, ms: 45000 });
+      await wait(GAP_MS);
+      const d = out.data && out.data.data;
+      if (out.httpStatus >= 200 && out.httpStatus < 300 && d && d.awb) { done = { c, d }; break; }
+      const why = errText(out) || `HTTP ${out.httpStatus}`;
+      tried.push(`${c.name}: ${why}`);
+      if (/insufficient|wallet|balance/i.test(why)) { stop = 'wallet'; break; }
+    }
+    if (!done) { failed.push({ order_id: r.order_id, np_id: r.np_id, kind: stop || 'refused', error: tried.join(' | ') || 'no courier' }); continue; }
+    const awb = String(done.d.awb);
+    const name = done.d.courier_name || done.c.name;
+    const saved = await save(supabase, { order_id: r.order_id, awb, courier: name, tracking_url: done.d.tracking_url || '' }, deps)
+      .catch((e) => ({ ok: false, error: e.message }));
+    booked.push({ order_id: r.order_id, np_id: r.np_id, awb, courier: name, key: done.c.key, price: num(done.d.price && done.d.price.total), fallback: tried.length, saved: !!saved.ok, notified: !!saved.notified, save_error: saved.ok ? undefined : saved.error });
+  }
+  return { booked, failed, stop };
+}
+
+/** AWB onto our order (only while unshipped, no AWB) + the customer's shipped message. */
+async function saveAwb(supabase, { order_id: orderId, awb, courier, tracking_url: trackingUrl }, deps = {}) {
+  const { buildTrackingUrl } = require('./tracking-url');
+  const { data: rows, error: e1 } = await supabase.from('orders').select('*').eq('razorpay_order_id', orderId).limit(1);
+  if (e1) return { ok: false, error: e1.message };
+  const o = rows && rows[0];
+  if (!o) return { ok: false, error: 'order not found' };
+  const now = new Date().toISOString();
+  const update = {
+    status: 'shipped', tracking_id: awb, courier_name: courier,
+    tracking_url: trackingUrl || buildTrackingUrl({ courier, awb, orderNumber: o.razorpay_order_id }),
+    ...(o.shipped_at ? {} : { shipped_at: now }), awb_assigned_at: now,
+  };
+  const { data, error } = await supabase.from('orders').update(update).eq('id', o.id).in('status', UNSHIPPED).is('tracking_id', null).select('id');
+  if (error) return { ok: false, error: error.message };
+  if (!data || !data.length) return { ok: false, error: 'order changed meanwhile; AWB not saved (check it)' };
+  const send = deps.sendShippedNotification || require('./shipped-notification').sendShippedNotification;
+  const n = await send({ ...o, ...update }, { awb, courier, trackingUrl: update.tracking_url }).catch((e) => ({ error: e.message }));
+  return { ok: true, notified: !!n && !n.error };
+}
+
+module.exports = { PREFERRED, GST, BUFFER, rankCouriers, grams, slimNp, pickupPincode, listShippable, quoteChunk, freightOf, walletBalance, remittanceAvailable, fundNp, bookChunk, saveAwb };

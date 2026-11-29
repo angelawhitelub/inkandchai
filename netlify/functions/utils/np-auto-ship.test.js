@@ -1,0 +1,168 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const np = require('./np-auto-ship');
+const auto = require('../xpressbees-auto-ship').lib;
+
+const [DT, DTDC, EKART] = np.PREFERRED;
+const avail = (...cs) => cs.map((c, i) => ({ courierId: c.id, courierName: c.name, result: { totalPaise: 5000 + i * 1000 } }));
+
+test('couriers are tried Delhivery Surface DT, then DTDC Surface, then Ekart; others ignored', () => {
+  const r = np.rankCouriers([{ courierId: 'x', courierName: 'Shadowfax' }, ...avail(EKART, DTDC, DT)]);
+  assert.deepEqual(r.map((c) => c.key), ['dt', 'dtdc', 'ekart']);
+  assert.deepEqual(np.rankCouriers([{ courierCode: 'ekart-15', courierName: 'Ekart' }]).map((c) => c.key), ['ekart']);
+  assert.deepEqual(np.rankCouriers([{ courierName: 'Shadowfax' }]), []);
+  assert.equal(np.grams(0.5), 500);
+  assert.equal(np.grams(750), 750);
+  assert.equal(np.grams(null), 500);
+  assert.equal(np.freightOf([{ couriers: [{ paise: 10000 }] }, { couriers: [{ paise: 5000 }] }]), 177);   // ₹150 + 18% GST
+});
+
+function fakeCall(routes) {
+  const calls = [];
+  const call = async (path, opts = {}) => {
+    calls.push({ path, method: opts.method || 'GET', body: opts.body, headers: opts.headers });
+    const h = routes[`${opts.method || 'GET'} ${path.split('?')[0]}`];
+    return typeof h === 'function' ? h(opts, calls) : (h || { httpStatus: 404, data: null, raw: 'no route' });
+  };
+  return { call, calls };
+}
+const ok = (data) => ({ httpStatus: 200, data: { success: true, data } });
+
+test('fund: enough means no recharge; a shortfall recharges it + ₹200 from COD remittance', async () => {
+  let bal = 300;
+  const f = fakeCall({
+    'GET /v2/wallet/balance': () => ok({ usable_balance: bal }),
+    'GET /finance/api/v1/remittance/recharge/available': ok({ availableAmount: '76655.00' }),
+    'POST /finance/api/v1/remittance/recharge': (o) => { bal += Number(o.body.amount); return ok({ creditedAmount: o.body.amount, remittanceNumber: 'R1' }); },
+  });
+  const enough = await np.fundNp(f.call, { freight: 50, dryRun: false });
+  assert.equal(enough.amount, 0);
+  assert.equal(f.calls.filter((c) => c.method === 'POST').length, 0);
+  const dry = await np.fundNp(f.call, { freight: 5000, dryRun: true });
+  assert.equal(dry.amount, 4900);
+  assert.equal(f.calls.filter((c) => c.method === 'POST').length, 0);           // dry run never recharges
+  const real = await np.fundNp(f.call, { freight: 5000, dryRun: false, uuid: 'k1' });
+  assert.equal(real.recharged, true);
+  assert.equal(real.amount, 4900);
+  assert.equal(real.balance_after, 5200);
+  const post = f.calls.find((c) => c.method === 'POST');
+  assert.deepEqual(post.body, { amount: '4900' });
+  assert.equal(post.headers['Idempotency-Key'], 'k1');
+  const again = await np.fundNp(f.call, { freight: 99999, dryRun: false, interrupted: true });
+  assert.equal(again.interrupted, true);
+  assert.equal(f.calls.filter((c) => c.method === 'POST').length, 1);           // never repeated
+});
+
+test('fund: capped by the remittance available; raised to NimbusPost\'s minimum when refused below it', async () => {
+  const f = fakeCall({
+    'GET /v2/wallet/balance': ok({ usable_balance: 0 }),
+    'GET /finance/api/v1/remittance/recharge/available': ok({ availableAmount: '3000' }),
+    'POST /finance/api/v1/remittance/recharge': (o) => (Number(o.body.amount) < 500
+      ? { httpStatus: 422, data: { success: false, error: { code: 'RECHARGE_BELOW_MINIMUM', details: { minimumPaise: 50000 } } } }
+      : ok({ creditedAmount: o.body.amount })),
+  });
+  const capped = await np.fundNp(f.call, { freight: 9000, dryRun: true });
+  assert.equal(capped.amount, 3000);
+  assert.equal(capped.reason, 'capped_by_remittance');
+  const min = await np.fundNp(f.call, { freight: 100, dryRun: false });
+  assert.equal(min.amount, 500);
+  assert.equal(min.raised_to_minimum, true);
+  assert.equal(min.recharged, true);
+});
+
+test('book: a refusal moves on to the next courier; the AWB is saved; an empty wallet stops the rest', async () => {
+  const f = fakeCall({
+    'POST /v2/shipments/book': (o) => {
+      if (o.body.order_id === 'np3') return { httpStatus: 402, data: { success: false, error: { detail: 'Insufficient wallet balance' } } };
+      if (o.body.courier_id === DT.id) return { httpStatus: 422, data: { success: false, error: { detail: 'Pincode not serviceable' } } };
+      return ok({ awb: 'AWB-' + o.body.order_id, courier_name: 'DTDC Surface', price: { total: 61 } });
+    },
+  });
+  const saved = [];
+  const rows = [
+    { np_id: 'np1', order_id: 'IC-1', couriers: np.rankCouriers(avail(DT, DTDC)) },
+    { np_id: 'np3', order_id: 'IC-3', couriers: np.rankCouriers(avail(DT)) },
+    { np_id: 'np4', order_id: 'IC-4', couriers: np.rankCouriers(avail(DTDC)) },
+  ];
+  const r = await np.bookChunk({ call: f.call, supabase: null }, rows, { sleep: async () => {}, saveAwb: async (s, x) => { saved.push(x); return { ok: true, notified: true }; } });
+  assert.deepEqual(r.booked.map((b) => [b.order_id, b.key, b.fallback]), [['IC-1', 'dtdc', 1]]);
+  assert.deepEqual(saved, [{ order_id: 'IC-1', awb: 'AWB-np1', courier: 'DTDC Surface', tracking_url: '' }]);
+  assert.equal(r.stop, 'wallet');
+  assert.deepEqual(r.failed.map((x) => [x.order_id, x.kind]), [['IC-3', 'wallet'], ['IC-4', 'not_sent']]);
+  assert.equal(f.calls.filter((c) => c.body && c.body.order_id === 'np4').length, 0);
+});
+
+test('list: only our unshipped, not-held orders, one NimbusPost copy each, booking guard honoured', async () => {
+  const row = (id, num, extra = {}) => ({ order_id: id, order_number: num, status_tab: 'new', payment_mode: 'COD', total_amount: 499, shipping_address: { pincode: 110001 }, package: { weight: 0.5 }, ...extra });
+  const rows = [row('a', 'IC-1'), row('b', 'IC-1-c'), row('c', 'IC-2'), row('d', 'IC-3'), row('e', 'IC-4', { shipment: { awb: 'X' } }), row('f', 'IC-5', { status_tab: 'ready_to_ship' }), row('g', 'IC-6')];
+  const supabase = { from: () => ({ select: () => ({ in: async (_c, ids) => ({ data: ids.map((x) => ({ razorpay_order_id: x, id: x })), error: null }) }) }) };
+  const r = await np.listShippable({ call: null, supabase }, {
+    listOrders: async () => rows,
+    listCandidates: async () => ({ ready: ['IC-1', 'IC-3', 'IC-4', 'IC-5', 'IC-6'].map((order_id) => ({ order_id })) }),
+    guard: async () => (o) => (o.razorpay_order_id === 'IC-6' ? { reason: 'booked on the XpressBees panel' } : null),
+  });
+  assert.deepEqual(r.list.map((x) => [x.np_id, x.order_id, x.pay, x.g, x.pin]), [['a', 'IC-1', 'cod', 500, '110001'], ['d', 'IC-3', 'cod', 500, '110001']]);
+  assert.deepEqual(r.skipped.duplicate, ['IC-1-c']);
+  assert.deepEqual(r.skipped.not_ready, ['IC-2']);
+  assert.equal(r.skipped.blocked.length, 1);
+  assert.equal(r.new_in_np, 5);
+});
+
+function npStub(log, { fail, wallet = 'ok' } = {}) {
+  return {
+    ...np,
+    ctx: () => ({ call: null, supabase: null }),
+    listDeps: {},
+    listShippable: async () => { log.push('np list'); if (fail) throw new Error('NimbusPost down'); return { new_in_np: 3, list: [{ np_id: 'n1', order_id: 'IC-1' }, { np_id: 'n2', order_id: 'IC-2' }, { np_id: 'n3', order_id: 'IC-3' }], skipped: { not_ready: [], duplicate: [], blocked: [] } }; },
+    pickupPincode: async () => '110006',
+    quoteChunk: async (_c, rows) => { log.push(`np quote ${rows.length}`); return rows.map((r) => (r.order_id === 'IC-3' ? { ...r, none: true } : { ...r, couriers: np.rankCouriers(avail(DT, EKART)) })); },
+    fundNp: async (_c, { freight, dryRun, interrupted }) => { log.push(`np fund ${freight} dry=${dryRun} int=${interrupted}`); return { freight, buffer: 200, balance: 100, amount: freight + 100, recharged: !dryRun, balance_after: freight + 200 }; },
+    bookChunk: async (_c, rows) => { log.push(`np book ${rows[0].order_id}`); return wallet === 'stop' && rows[0].order_id === 'IC-1' ? { booked: [], failed: [{ order_id: 'IC-1', kind: 'wallet' }], stop: 'wallet' } : { booked: rows.map((r) => ({ order_id: r.order_id, awb: 'A', key: 'dt', saved: true, notified: true, fallback: 0 })), failed: [], stop: '' }; },
+  };
+}
+
+async function runAuto({ dryRun = false, np: stub, recheck = false }) {
+  const log = [];
+  let job = { mode: 'auto', phase: 'clear', dry_run: dryRun, order_ids: [], cursor: 0, chunks: 0, attempts: 0, auto: {}, started_at: 1 };
+  const io = { processOrders: async (l) => ({ booked: [], failed: recheck ? [{ order_id: l[0], kind: 'other', error: 'XpressBees panel Ship failed: Shipment not found' }] : [], skipped: [] }), save: async () => {}, savePreview: async () => {}, loadPreviews: async () => [{ booked: [{ order_id: 'X1', price: 40 }], failed: [], skipped: [] }], saveBook: async () => {} };
+  const deps = {
+    clear: async () => ({ ok: true }), candidates: async () => ({ ids: ['X1'], held: [] }),
+    fund: async () => ({ amount: 0, reason: 'enough', balance: 999 }), pushNp: async (l) => ({ pushed: l.length }),
+    recover: async (ids) => { log.push(`verify ${ids}`); return { results: [] }; },
+    np: stub(log), sleep: async () => {},
+  };
+  const delays = [];
+  for (let i = 0; i < 100; i++) {
+    const out = await auto.step(job, io, deps);
+    job = out.job;
+    delays.push([job.phase, out.delay || 0]);
+    if (out.done) return { job, log, delays };
+  }
+  throw new Error('never ended');
+}
+
+test('auto-ship goes on to NimbusPost: list, price, recharge, book DT first', async () => {
+  const { job, log } = await runAuto({ np: (l) => npStub(l) });
+  assert.deepEqual(log, ['np list', 'np quote 3', 'np fund 118 dry=false int=false', 'np book IC-1', 'np book IC-2']);
+  assert.equal(job.auto.npb.booked.length, 2);
+  const lines = auto.summaryLines(job);
+  assert.ok(lines.some((l) => /NimbusPost: 3 order\(s\) waiting in New, <b>3<\/b> ready/.test(l) && /not served by DT\/DTDC\/Ekart/.test(l)), lines.join('\n'));
+  assert.ok(lines.some((l) => /NimbusPost booked <b>2<\/b> \(Delhivery Surface DT 2\)/.test(l)), lines.join('\n'));
+  assert.ok(lines.some((l) => /<b>recharged<\/b> ₹218 from COD remittance/.test(l)), lines.join('\n'));
+});
+
+test('dry run prices and works out the recharge but books nothing on NimbusPost', async () => {
+  const { job, log } = await runAuto({ dryRun: true, np: (l) => npStub(l) });
+  assert.deepEqual(log, ['np list', 'np quote 3', 'np fund 118 dry=true int=false']);
+  assert.ok(auto.summaryLines(job).some((l) => /would recharge/.test(l)));
+});
+
+test('an empty NimbusPost wallet stops its booking; a NimbusPost failure never loses the late-AWB re-check', async () => {
+  const stop = await runAuto({ np: (l) => npStub(l, { wallet: 'stop' }) });
+  assert.deepEqual(stop.log.filter((x) => x.startsWith('np book')), ['np book IC-1']);
+  assert.match(auto.summaryLines(stop.job).join('\n'), /stopped, the NimbusPost wallet ran out \(1 not sent\)/);
+  const down = await runAuto({ np: (l) => npStub(l, { fail: true }), recheck: true });
+  assert.deepEqual(down.log, ['np list', 'verify X1']);
+  assert.match(down.job.auto.np_error, /NimbusPost down/);
+  assert.match(auto.summaryLines(down.job).join('\n'), /NimbusPost shipping: .*NimbusPost down/);
+});

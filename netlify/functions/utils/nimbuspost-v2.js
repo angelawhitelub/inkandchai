@@ -19,7 +19,7 @@ class NpV2Error extends Error {
 
 const configured = () => !!(process.env.NIMBUSPOST_V2_API_KEY && process.env.NIMBUSPOST_V2_API_SECRET);
 
-async function v2Fetch(path, { method = 'GET', body, ms = 30000, fetchImpl = fetch } = {}) {
+async function v2Fetch(path, { method = 'GET', body, ms = 30000, fetchImpl = fetch, headers: extra = {} } = {}) {
   const key = process.env.NIMBUSPOST_V2_API_KEY;
   const secret = process.env.NIMBUSPOST_V2_API_SECRET;
   if (!key || !secret) {
@@ -33,6 +33,7 @@ async function v2Fetch(path, { method = 'GET', body, ms = 30000, fetchImpl = fet
       headers: {
         Accept: 'application/json', 'User-Agent': UA, 'x-api-key': key, 'x-api-secret': secret,
         ...(body ? { 'Content-Type': 'application/json' } : {}),
+        ...extra,
       },
       body: body ? JSON.stringify(body) : undefined,
       signal: ctrl.signal,

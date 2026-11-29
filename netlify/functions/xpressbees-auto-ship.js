@@ -53,9 +53,10 @@ const KEY_LAST = 'auto-ship:last';
 const BUFFER = 200;
 const SURFACE_05 = '1';              // XpressBees courier id of Surface Xpressbees 0.5 kg
 const DAYS = 30;
-const CHUNK = { preview: 30, book: 12, np: 25 };
+const CHUNK = { preview: 30, book: 12, np: 25, npq: 20, npb: 12 };   // npq/npb: NimbusPost allows 60 calls a minute
 const UNSERVICEABLE = new Set(['pincode', 'no_service']);
 const VERIFY_DELAY = 3 * 60 * 1000;   // XpressBees showed late AWBs within minutes
+const NP_WAIT = 2 * 60 * 1000;        // pushed orders reach NimbusPost's New tab
 
 async function recover(ids) {
   return require('./admin-xb-reconcile').lib.recover(ids, { days: 10 });
@@ -195,8 +196,9 @@ async function step(job, io, deps = {}) {
       const c = await (deps.candidates || candidates)();
       Object.assign(j, { preview_ids: c.ids, held: c.held, pcursor: 0, pchunks: 0 });
       a.checked = c.ids.length;
-      j.phase = c.ids.length ? 'preview' : 'done';
-      return { job: j, done: !c.ids.length };
+      if (!c.ids.length) { j.phase = 'np'; j.ncursor = 0; return { job: j }; }
+      j.phase = 'preview';
+      return { job: j };
     }
     case 'preview': {
       const ids = j.preview_ids.slice(j.pcursor, j.pcursor + CHUNK.preview);
@@ -246,6 +248,7 @@ async function step(job, io, deps = {}) {
         if (stop) j.stop_reason = stop;
         if (!stop && j.cursor < j.order_ids.length) return { job: j };
       }
+      j.book_done_at = Date.now();
       j.phase = 'np'; j.ncursor = 0;
       return { job: j };
     }
@@ -255,9 +258,22 @@ async function step(job, io, deps = {}) {
       if (ids.length) a.np = mergeNp(a.np, await (deps.pushNp || pushNp)(ids, { dryRun }));
       j.ncursor = (j.ncursor || 0) + ids.length;
       if (ids.length && j.ncursor < all.length) return { job: j };
-      if ((j.recheck_ids || []).length && !dryRun) { j.phase = 'verify'; return { job: j, delay: VERIFY_DELAY }; }
-      j.phase = 'done';
-      return { job: j, done: true };
+      // Then ship what waits in NimbusPost (owner, 30 Nov). Orders pushed just
+      // now take a minute or two to show in its New tab.
+      j.phase = 'np_list';
+      return { job: j, delay: !dryRun && (a.np && a.np.pushed) ? NP_WAIT : 0 };
+    }
+    case 'np_list':
+    case 'np_quote':
+    case 'np_fund':
+    case 'np_book': {
+      try {
+        const r = await npStep(j, io, deps);
+        if (r) return r;
+      } catch (e) {
+        a.np_error = `${j.phase}: ${String(e && e.message || e).slice(0, 200)}`;
+      }
+      return afterNp(j);
     }
     case 'verify': {
       const r = await (deps.recover || recover)(j.recheck_ids || []);
@@ -269,6 +285,94 @@ async function step(job, io, deps = {}) {
     default:
       return { job: { ...j, phase: 'done' }, done: true };
   }
+}
+
+// ── NimbusPost: list → quote → fund → book (utils/np-auto-ship) ──────────────
+
+function npDeps(deps) {
+  if (deps.np) return deps.np;
+  const lib = require('./utils/np-auto-ship');
+  const v2 = require('./utils/nimbuspost-v2');
+  const { createClient } = require('@supabase/supabase-js');
+  const { bookingGuard } = require('./utils/booking-guard');
+  return {
+    ...lib,
+    ctx: () => ({ call: v2.makeV2Caller(), supabase: createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY) }),
+    listDeps: { listCandidates: require('./xpressbees-ship').listCandidates, guard: () => bookingGuard({ courier: 'nimbuspost' }) },
+  };
+}
+
+/** One NimbusPost step; null = this part is over (afterNp). */
+async function npStep(j, io, deps) {
+  const np = npDeps(deps);
+  const a = j.auto;
+  const dryRun = !!j.dry_run;
+  const cx = np.ctx();
+  switch (j.phase) {
+    case 'np_list': {
+      const r = await np.listShippable(cx, np.listDeps);
+      j.npq = r.list; j.npr = []; j.nqcursor = 0;
+      a.npl = {
+        new_in_np: r.new_in_np, ready: r.list.length,
+        not_ready: r.skipped.not_ready.length, duplicate: r.skipped.duplicate.length,
+        blocked: r.skipped.blocked.length, blocked_eg: r.skipped.blocked.slice(0, 5),
+      };
+      if (!r.list.length) return null;
+      j.np_pickup = await np.pickupPincode(cx.call);
+      j.phase = 'np_quote';
+      return { job: j };
+    }
+    case 'np_quote': {
+      const rows = (j.npq || []).slice(j.nqcursor, j.nqcursor + CHUNK.npq);
+      const q = await np.quoteChunk(cx.call, rows, { pickup: j.np_pickup });
+      j.npr = [...(j.npr || []), ...q.map((x) => ({ np_id: x.np_id, order_id: x.order_id, couriers: x.couriers, none: x.none, error: x.error }))];
+      j.nqcursor += rows.length;
+      if (j.nqcursor < (j.npq || []).length) return { job: j };
+      const ok = j.npr.filter((x) => x.couriers && x.couriers.length);
+      const first = {};
+      for (const x of ok) first[x.couriers[0].key] = (first[x.couriers[0].key] || 0) + 1;
+      a.npq = { quoted: j.npr.length, shippable: ok.length, first, none: j.npr.filter((x) => x.none).map((x) => x.order_id), errors: j.npr.filter((x) => x.error).map((x) => `${x.order_id}: ${x.error}`).slice(0, 10), freight: np.freightOf(ok) };
+      j.npq = undefined;
+      if (!ok.length) return null;
+      j.phase = 'np_fund';
+      return { job: j };
+    }
+    case 'np_fund': {
+      const interrupted = !!j.np_fund_started;
+      if (!dryRun && !interrupted) { j.np_fund_started = Date.now(); await io.save(j); }
+      a.npf = await np.fundNp(cx.call, { freight: a.npq.freight, dryRun, interrupted, uuid: `autoship-${j.started_at || ''}-np` });
+      if (dryRun) return null;
+      j.npb_ids = j.npr.filter((x) => x.couriers && x.couriers.length).map((x) => x.order_id);
+      j.nbcursor = 0; a.npb = { booked: [], failed: [] };
+      j.phase = 'np_book';
+      return { job: j };
+    }
+    case 'np_book': {
+      const byId = new Map((j.npr || []).map((x) => [x.order_id, x]));
+      const ids = (j.npb_ids || []).slice(j.nbcursor, j.nbcursor + CHUNK.npb);
+      for (const id of ids) {
+        const r = await np.bookChunk(cx, [byId.get(id)], { sleep: deps.sleep });
+        a.npb.booked.push(...r.booked); a.npb.failed.push(...r.failed);
+        j.nbcursor += 1;
+        await io.save(j);                       // a retry never books a row twice
+        if (r.stop) { a.npb.stop = r.stop; a.npb.not_sent = (j.npb_ids || []).length - j.nbcursor; return null; }
+      }
+      if (j.nbcursor < (j.npb_ids || []).length) return { job: j };
+      return null;
+    }
+    default:
+      return null;
+  }
+}
+
+/** After NimbusPost: the late-AWB re-check (3 min after XpressBees booking), then done. */
+function afterNp(j) {
+  if ((j.recheck_ids || []).length && !j.dry_run) {
+    j.phase = 'verify';
+    return { job: j, delay: Math.max(0, (j.book_done_at || Date.now()) + VERIFY_DELAY - Date.now()) };
+  }
+  j.phase = 'done';
+  return { job: j, done: true };
 }
 
 // ── the owner's email ───────────────────────────────────────────────────────
@@ -317,7 +421,39 @@ function summaryLines(job) {
   if (dry) out.push(`5. NimbusPost: would push ${n.would_push || 0} unserviceable order(s).`);
   else if (!(job.np_ids || []).length) out.push('5. NimbusPost: nothing to push.');
   else out.push(`5. NimbusPost: pushed <b>${n.pushed || 0}</b> of ${(job.np_ids || []).length} unserviceable order(s)${a.late_unserviceable ? ` (${a.late_unserviceable} found at booking)` : ''}${n.skipped ? `, ${n.skipped} were already there` : ''}${(n.not_pushed || []).length ? `, ${n.not_pushed.length} held back (${esc(n.not_pushed.slice(0, 5).join('; '))})` : ''}${(n.errors || []).length ? ` — ${RED('errors')}: ${esc(n.errors.slice(0, 3).join('; '))}` : ''}.`);
-  if (a.recheck) out.push(`6. Re-checked ${a.recheck} order(s) whose panel Ship answered an error: <b>${(a.recovered || []).length}</b> had shipped after all — AWB saved, customer told${(a.recovered || []).length < a.recheck ? `; ${a.recheck - (a.recovered || []).length} really not shipped` : ''}.`);
+  out.push(...npLines(job));
+  if (a.recheck) out.push(`9. Re-checked ${a.recheck} order(s) whose panel Ship answered an error: <b>${(a.recovered || []).length}</b> had shipped after all — AWB saved, customer told${(a.recovered || []).length < a.recheck ? `; ${a.recheck - (a.recovered || []).length} really not shipped` : ''}.`);
+  return out;
+}
+
+const NP_NAMES = { dt: 'Delhivery Surface DT', dtdc: 'DTDC Surface', ekart: 'Ekart' };
+const byCourier = (counts) => Object.entries(counts || {}).map(([k, n]) => `${NP_NAMES[k] || k} ${n}`).join(', ');
+
+/** Pure: lines 6-8, the NimbusPost half. */
+function npLines(job) {
+  const a = job.auto || {};
+  const dry = !!job.dry_run;
+  const l = a.npl, q = a.npq, f = a.npf, b = a.npb;
+  const out = [];
+  if (!l) { out.push(`6. NimbusPost shipping: ${a.np_error ? RED(esc(a.np_error)) : 'not reached'}.`); return out; }
+  const skip = [l.not_ready && `${l.not_ready} not ours / already shipped / held / cancelled`, l.duplicate && `${l.duplicate} duplicate copies`, l.blocked && `${l.blocked} blocked by the booking guard (${esc((l.blocked_eg || []).join('; '))})`].filter(Boolean).join(', ');
+  out.push(`6. NimbusPost: ${l.new_in_np} order(s) waiting in New, <b>${l.ready}</b> ready to ship${skip ? ` (left: ${skip})` : ''}${q ? `; priced ${q.shippable}: ${byCourier(q.first)}${q.none.length ? `, ${RED(`${q.none.length} not served by DT/DTDC/Ekart`)} (${esc(q.none.slice(0, 8).join(', '))})` : ''}${q.errors.length ? `, ${q.errors.length} price check failed` : ''} — ${rs(q.freight)} with GST` : ''}.`);
+  if (!f) { if (a.np_error) out.push(`7. NimbusPost: ${RED(esc(a.np_error))}`); return out; }
+  if (f.balance == null) out.push(`7. NimbusPost wallet: ${RED(esc(f.error || 'could not be read'))}.`);
+  else if (f.interrupted) out.push(`7. NimbusPost wallet: ${RED(esc(f.error))}`);
+  else if (!f.amount) out.push(`7. NimbusPost wallet ${rs(f.balance)} for ${rs(f.freight)} + ${rs(f.buffer)} buffer: ${f.reason === 'no_remittance' ? RED('short, and no COD remittance to recharge from') : 'enough, no recharge'}.`);
+  else {
+    const verb = dry ? 'would recharge' : (f.recharged ? '<b>recharged</b>' : RED('could NOT recharge'));
+    out.push(`7. NimbusPost wallet ${rs(f.balance)}, needed ${rs(f.freight)} + ${rs(f.buffer)} buffer → ${verb} ${rs(f.amount)} from COD remittance${f.available != null ? ` (available ${rs(f.available)})` : ''}${f.raised_to_minimum ? ' — raised to NimbusPost\'s minimum' : ''}${f.reason === 'capped_by_remittance' ? ' — all the remittance available, less than needed' : ''}${f.balance_after != null ? `; balance now ${rs(f.balance_after)}` : ''}${f.error ? ` — ${esc(f.error)}` : ''}.`);
+  }
+  if (dry) { out.push('8. NimbusPost booking: dry run, nothing booked.'); return out; }
+  if (!b) { if (a.np_error) out.push(`8. NimbusPost booking: ${RED(esc(a.np_error))}`); return out; }
+  const keys = {};
+  for (const x of b.booked) keys[x.key] = (keys[x.key] || 0) + 1;
+  const unsaved = b.booked.filter((x) => !x.saved);
+  const reasons = new Map();
+  for (const x of b.failed.filter((y) => y.kind !== 'not_sent')) { const k = String(x.error || x.kind).replace(/^.*?: /, '').slice(0, 70); reasons.set(k, (reasons.get(k) || 0) + 1); }
+  out.push(`8. NimbusPost booked <b>${b.booked.length}</b> (${byCourier(keys) || '—'})${b.booked.some((x) => x.fallback) ? `, ${b.booked.filter((x) => x.fallback).length} on a later choice after a refusal` : ''}${unsaved.length ? ` — ${RED(`${unsaved.length} AWB(s) not saved here`)}: ${esc(unsaved.slice(0, 5).map((x) => `${x.order_id} ${x.awb}`).join(', '))}` : ''}${reasons.size ? `; ${[...reasons].reduce((s, [, n]) => s + n, 0)} failed — ${esc([...reasons].map(([k, n]) => `${n} ${k}`).join('; '))}` : ''}${b.stop ? ` — ${RED(`stopped, the NimbusPost wallet ran out (${b.not_sent || 0} not sent)`)}` : ''}${a.np_error ? ` — ${RED(esc(a.np_error))}` : ''}.`);
   return out;
 }
 
@@ -416,4 +552,4 @@ exports.handler = async (event = {}) => {
   }
 };
 
-exports.lib = { VERIFY_DELAY, failReasons, step, clear, candidates, fund, pushNp, tally, slim, finished, summaryLines, summaryHtml, readSwitch, SURFACE_05, BUFFER };
+exports.lib = { VERIFY_DELAY, NP_WAIT, npLines, failReasons, step, clear, candidates, fund, pushNp, tally, slim, finished, summaryLines, summaryHtml, readSwitch, SURFACE_05, BUFFER };
