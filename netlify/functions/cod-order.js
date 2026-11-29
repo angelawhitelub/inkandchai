@@ -164,7 +164,7 @@ exports.handler = async (event, context) => {
   // still can't place a COD order. Fails open on any DB error.
   // Also: more than 10 copies (of a book or in all) and the owner's COD
   // blocklist (utils/cod-risk codGate, owner rules 29 Nov 2026).
-  const codRisk = await codGate(_sbForPrice, { cart, phone: customer.phone, email: customer.email });
+  const codRisk = await codGate(_sbForPrice, { cart, phone: customer.phone, email: customer.email, ip: require('./utils/order-ip').clientIp(event.headers) });
   if (codRisk.blocked) {
     return { statusCode: 403, headers: CORS, body: JSON.stringify({
       error: codRisk.message,
@@ -283,6 +283,8 @@ exports.handler = async (event, context) => {
     const { error } = await supabase.from('orders').insert(orderRow);
     // Google Ads click or not, for the retraction feed. Never affects the order.
     if (!error) await recordAdClick(supabase, orderRow.razorpay_order_id, body.ad_click);
+    // The shopper's IP, for the owner's COD IP block (utils/order-ip).
+    if (!error) await require('./utils/order-ip').recordOrderIp(orderId, event, { phone: customer.phone });
     // Marketing consent, if the customer ticked the box. Never blocks the order.
     if (customer && customer.whatsapp_optin) {
       await recordMarketingOptIn(supabase, customer.phone, 'checkout_cod');

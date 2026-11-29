@@ -82,6 +82,10 @@ const COD_MANUAL_MESSAGE =
   'Cash on Delivery isn’t available for this phone/email. '
   + 'Please place this order with online payment (UPI / card / net-banking) — it’s quick and fully secure.';
 
+const COD_IP_MESSAGE =
+  'Cash on Delivery isn’t available for this order. '
+  + 'Please place it with online payment (UPI / card / net-banking) — it’s quick and fully secure.';
+
 /** The owner's COD blocklist (admin-cod-block), KV catalog `cod-blocklist`. */
 const BLOCKLIST_KEY = 'cod-blocklist';
 async function readBlocklist(store) {
@@ -95,11 +99,23 @@ async function readBlocklist(store) {
   }
 }
 
-/** Pure: the blocklist entry matching this phone (last 10) or email, or null. */
-function blocklistMatch(entries, { phone, email } = {}) {
+// An IP block lasts this long: mobile networks share and re-use addresses
+// (CGNAT), so an old one may belong to someone else by now.
+const IP_BLOCK_DAYS = 30;
+
+/** Pure: is this entry's IP block on `ip` still in force? */
+function ipHit(e, ip, now = Date.now()) {
+  if (!ip || !e || !Array.isArray(e.ips)) return false;
+  return e.ips.some((x) => x && x.ip === ip && now - Date.parse(x.at || 0) < IP_BLOCK_DAYS * 86400e3);
+}
+
+/** Pure: the blocklist entry matching this phone (last 10), email or (recent) IP, or null. */
+function blocklistMatch(entries, { phone, email, ip } = {}, now = Date.now()) {
   const l10 = last10(phone);
   const em = String(email || '').trim().toLowerCase();
-  return (entries || []).find((e) => e && ((l10.length === 10 && e.phone === l10) || (em && e.email && e.email === em))) || null;
+  const addr = String(ip || '').trim().toLowerCase();
+  return (entries || []).find((e) => e && ((l10.length === 10 && e.phone === l10) || (em && e.email && e.email === em))) 
+    || (addr && (entries || []).find((e) => ipHit(e, addr, now))) || null;
 }
 
 /**
@@ -107,11 +123,13 @@ function blocklistMatch(entries, { phone, email } = {}) {
  * blocklist, a refused COD parcel before. { blocked, code, message, ... }.
  * Fails open on any read error, like codBlockedForCustomer.
  */
-async function codGate(supabase, { cart, phone, email } = {}, deps = {}) {
+async function codGate(supabase, { cart, phone, email, ip } = {}, deps = {}) {
   const bulk = bulkCod(cart);
   if (bulk.blocked) return { blocked: true, code: 'cod_bulk', message: COD_BULK_MESSAGE, ...bulk };
-  const hit = blocklistMatch(await readBlocklist(deps.store), { phone, email });
+  const entries = await readBlocklist(deps.store);
+  const hit = blocklistMatch(entries, { phone, email });
   if (hit) return { blocked: true, code: 'cod_blocked_manual', message: COD_MANUAL_MESSAGE };
+  if (blocklistMatch(entries, { ip }, deps.now)) return { blocked: true, code: 'cod_blocked_ip', message: COD_IP_MESSAGE };
   const rto = await (deps.codBlockedForCustomer || codBlockedForCustomer)(supabase, { phone, email });
   if (rto.blocked) return { blocked: true, code: 'cod_blocked_rto', message: COD_BLOCKED_MESSAGE, rtoCount: rto.rtoCount };
   return { blocked: false };
@@ -125,4 +143,5 @@ const COD_BLOCKED_MESSAGE =
 module.exports = {
   codBlockedForCustomer, COD_BLOCKED_MESSAGE, last10,
   codGate, bulkCod, blocklistMatch, readBlocklist, BLOCKLIST_KEY, COD_MAX_COPIES, COD_BULK_MESSAGE, COD_MANUAL_MESSAGE,
+  COD_IP_MESSAGE, IP_BLOCK_DAYS, ipHit,
 };

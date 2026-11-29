@@ -1300,13 +1300,19 @@ select,input,textarea{font-size:1rem;}
   <!-- COD blocklist (admin-cod-block). Orders > 10 copies lose COD by themselves. -->
   <div style="border:1px solid rgba(224,140,60,0.45);background:var(--bg2);padding:0.9rem 1.1rem;margin:0.8rem 0 1rem;">
     <strong style="font-size:0.72rem;letter-spacing:0.08em;text-transform:uppercase;color:#e08c3c;">🚫 COD blocklist</strong>
-    <p class="hint" style="margin:0.45rem 0 0.7rem;">These phones / emails get no Cash on Delivery and no partial COD — only online payment. Add one with <b>🚫 Block COD</b> on an order. Separately, <b>every order with more than 10 copies of a book, or more than 10 books in all, gets no COD</b> automatically, and customers whose COD parcel came back (RTO) are blocked as before.</p>
+    <p class="hint" style="margin:0.45rem 0 0.7rem;">These phones / emails get no Cash on Delivery and no partial COD — only online payment. Add one with <b>🚫 Block COD</b> on an order — that also blocks the <b>IP address</b> the order was placed from (recorded on website orders since 29 Nov), for 30 days, because mobile networks share and re-use IPs. Separately, <b>every order with more than 10 copies of a book, or more than 10 books in all, gets no COD</b> automatically, and customers whose COD parcel came back (RTO) are blocked as before.</p>
     <div style="display:flex;gap:0.6rem;flex-wrap:wrap;align-items:flex-end;">
       <label style="font-size:0.62rem;color:var(--cream-dim);display:flex;flex-direction:column;gap:0.25rem;">Phone<input type="text" id="codBlockPhone" maxlength="16" placeholder="10 digits"/></label>
       <label style="font-size:0.62rem;color:var(--cream-dim);display:flex;flex-direction:column;gap:0.25rem;">Email<input type="text" id="codBlockEmail" maxlength="120"/></label>
+      <label style="font-size:0.62rem;color:var(--cream-dim);display:flex;flex-direction:column;gap:0.25rem;">IP address<input type="text" id="codBlockIp" maxlength="45" placeholder="optional"/></label>
       <label style="font-size:0.62rem;color:var(--cream-dim);display:flex;flex-direction:column;gap:0.25rem;">Reason<input type="text" id="codBlockReason" maxlength="200" placeholder="bulk COD orders"/></label>
       <button class="btn-outline" type="button" onclick="codBlockAddManual(this)">Block COD</button>
     </div>
+    <div style="display:flex;gap:0.6rem;flex-wrap:wrap;align-items:flex-end;margin-top:0.6rem;">
+      <label style="font-size:0.62rem;color:var(--cream-dim);display:flex;flex-direction:column;gap:0.25rem;">Orders from the same IP<input type="text" id="codIpLookup" maxlength="60" placeholder="order no. or IP"/></label>
+      <button class="btn-outline" type="button" onclick="codIpLookup(this)">Look up</button>
+    </div>
+    <div id="codIpLookupOut" style="margin-top:0.4rem;font-size:0.7rem;color:var(--cream);"></div>
     <div id="codBlockList" style="margin-top:0.6rem;font-size:0.72rem;color:var(--cream);"></div>
   </div>
 
@@ -8852,7 +8858,7 @@ function _drawTable() {
           onmouseout="this.style.background='rgba(109,191,109,0.08)';">
           ✉ Resend confirmation
         </button>
-        <button class="owner-only" onclick="codBlockOrder('${esc(o.id)}', this)" title="Block Cash on Delivery (and partial COD) for this customer's phone and email from now on. They can still pay online. Tools → COD blocklist to undo."
+        <button class="owner-only" onclick="codBlockOrder('${esc(o.id)}', this)" title="Block Cash on Delivery (and partial COD) for this customer's phone and email from now on, and for the IP address the order came from (30 days). They can still pay online. Tools → COD blocklist to undo."
           style="display:block;margin-top:0.4rem;background:transparent;border:1px solid rgba(224,140,60,0.45);color:#e08c3c;padding:0.3rem 0.7rem;font-size:0.55rem;letter-spacing:0.18em;text-transform:uppercase;cursor:pointer;font-family:'Manrope',sans-serif;transition:all 0.2s;">
           🚫 Block COD
         </button>
@@ -12203,11 +12209,12 @@ function renderCodBlocklist() {
   if (!list.length) { box.innerHTML = '<span style="color:var(--cream-dim);">Nobody blocked.</span>'; return; }
   box.innerHTML = list.map(e => `<div style="display:flex;gap:0.6rem;align-items:center;flex-wrap:wrap;padding:0.35rem 0;border-top:1px solid var(--border);">
     <b>${esc(e.name || '—')}</b><span>${esc(e.phone || '')}</span><span>${esc(e.email || '')}</span>
+    ${(e.ips || []).map(x => { const live = Date.now() - Date.parse(x.at) < 30 * 86400e3; return `<span title="${live ? 'COD blocked from this IP until ' + esc(new Date(Date.parse(x.at) + 30 * 86400e3).toLocaleDateString('en-IN')) : 'IP block expired (30 days)'}" style="color:${live ? '#e08c3c' : 'var(--cream-dim)'};">IP ${esc(x.ip)}${live ? '' : ' (expired)'}</span>`; }).join('')}
     ${e.order_id ? `<span style="color:var(--cream-dim);">${esc(e.order_id)}</span>` : ''}
     ${e.reason ? `<span style="color:var(--cream-dim);">${esc(e.reason)}</span>` : ''}
     <span style="color:var(--cream-dim);">${esc(new Date(e.at).toLocaleDateString('en-IN'))}</span>
     <span style="flex:1;"></span>
-    <button class="btn-outline" type="button" style="padding:0.3rem 0.8rem;font-size:0.56rem;" data-phone="${esc(e.phone || '')}" data-email="${esc(e.email || '')}" onclick="codUnblock(this)">Allow COD again</button>
+    <button class="btn-outline" type="button" style="padding:0.3rem 0.8rem;font-size:0.56rem;" data-phone="${esc(e.phone || '')}" data-email="${esc(e.email || '')}" data-ip="${esc(!e.phone && !e.email && e.ips && e.ips[0] ? e.ips[0].ip : '')}" onclick="codUnblock(this)">Allow COD again</button>
   </div>`).join('');
 }
 async function loadCodBlocklist() {
@@ -12219,27 +12226,50 @@ async function codBlockOrder(id, btn) {
   const phone = String(o.customer_phone || '').replace(/\D/g, '').slice(-10);
   const email = String(o.customer_email || '').trim().toLowerCase();
   if (!phone && !email) { alert('This order has no phone or email to block.'); return; }
-  const reason = prompt(`Block Cash on Delivery for ${o.customer_name || 'this customer'}?\n\nPhone ${phone || '—'} · ${email || 'no email'}\nThey can still order with online payment. Reason (optional):`, 'Bulk COD orders');
+  const reason = prompt(`Block Cash on Delivery for ${o.customer_name || 'this customer'}?\n\nPhone ${phone || '—'} · ${email || 'no email'}\nThe IP this order came from is blocked for 30 days too, if it was recorded.\nThey can still order with online payment. Reason (optional):`, 'Bulk COD orders');
   if (reason === null) return;
   if (btn) btn.disabled = true;
   try {
-    await codBlockCall({ action: 'add', phone, email, name: o.customer_name || '', reason, order_id: o.razorpay_order_id || '' });
+    const d = await codBlockCall({ action: 'add', phone, email, name: o.customer_name || '', reason, order_id: o.razorpay_order_id || '' });
     if (btn) { btn.textContent = '✅ COD blocked'; }
+    if (d.ip) {
+      const lk = await adminFetch('/.netlify/functions/admin-cod-block?lookup=' + encodeURIComponent(d.ip)).then(r => r.json()).catch(() => ({}));
+      const others = (lk.orders || []).filter(x => x.order_id !== String(o.razorpay_order_id || '').toUpperCase());
+      alert(`COD blocked for ${phone || email}, and for IP ${d.ip} for ${d.ip_block_days || 30} days.`
+        + (others.length ? `\n\nOther orders from this IP:\n` + others.slice(0, 15).map(x => `${x.order_id} · ${x.phone || '—'}`).join('\n') : ''));
+    } else {
+      alert(`COD blocked for ${phone || email}. No IP was recorded for this order (website orders only, since 29 Nov).`);
+    }
   } catch (e) { alert('Could not block: ' + e.message); if (btn) btn.disabled = false; }
 }
 async function codBlockAddManual(btn) {
   const phone = document.getElementById('codBlockPhone').value, email = document.getElementById('codBlockEmail').value;
   btn.disabled = true;
   try {
-    await codBlockCall({ action: 'add', phone, email, reason: document.getElementById('codBlockReason').value });
-    ['codBlockPhone', 'codBlockEmail', 'codBlockReason'].forEach(i => { document.getElementById(i).value = ''; });
+    await codBlockCall({ action: 'add', phone, email, ip: document.getElementById('codBlockIp').value.trim(), reason: document.getElementById('codBlockReason').value });
+    ['codBlockPhone', 'codBlockEmail', 'codBlockIp', 'codBlockReason'].forEach(i => { document.getElementById(i).value = ''; });
   } catch (e) { alert(e.message); }
   finally { btn.disabled = false; }
 }
+async function codIpLookup(btn) {
+  const q = document.getElementById('codIpLookup').value.trim();
+  const out = document.getElementById('codIpLookupOut');
+  if (!q) return;
+  btn.disabled = true; out.textContent = 'Looking up…';
+  try {
+    const res = await adminFetch('/.netlify/functions/admin-cod-block?lookup=' + encodeURIComponent(q));
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(d.error || ('HTTP ' + res.status));
+    if (!d.ip) { out.textContent = 'No IP recorded for ' + q + ' (only website orders placed since 29 Nov have one).'; return; }
+    out.innerHTML = `IP <b>${esc(d.ip)}</b>${d.ua ? ` <span style="color:var(--cream-dim);">· ${esc(d.ua.slice(0, 80))}</span>` : ''} — ${d.orders.length} order(s):<br>`
+      + d.orders.map(x => `${esc(x.order_id)} · ${esc(x.phone || '—')} · ${esc(new Date(x.at).toLocaleString('en-IN'))}`).join('<br>');
+  } catch (e) { out.textContent = 'Could not look up: ' + e.message; }
+  finally { btn.disabled = false; }
+}
 async function codUnblock(btn) {
-  if (!confirm('Allow Cash on Delivery again for ' + (btn.dataset.phone || btn.dataset.email) + '?')) return;
+  if (!confirm('Allow Cash on Delivery again for ' + (btn.dataset.phone || btn.dataset.email || 'IP ' + btn.dataset.ip) + '?')) return;
   btn.disabled = true;
-  try { await codBlockCall({ action: 'remove', phone: btn.dataset.phone, email: btn.dataset.email }); }
+  try { await codBlockCall({ action: 'remove', phone: btn.dataset.phone, email: btn.dataset.email, ip: btn.dataset.ip }); }
   catch (e) { alert(e.message); btn.disabled = false; }
 }
 

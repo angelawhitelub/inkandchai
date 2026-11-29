@@ -195,7 +195,7 @@ exports.handler = async (event) => {
   // Partial COD collects cash at the door too: same rules as cod-order
   // (bulk copies, owner's blocklist, a refused COD parcel before).
   if (isPartial) {
-    const codRisk = await codGate(_supabaseForCoupon, { cart, phone: (customer || {}).phone, email: (customer || {}).email });
+    const codRisk = await codGate(_supabaseForCoupon, { cart, phone: (customer || {}).phone, email: (customer || {}).email, ip: require('./utils/order-ip').clientIp(event.headers) });
     if (codRisk.blocked) return { statusCode: 403, headers: CORS, body: JSON.stringify({ error: codRisk.message, code: codRisk.code }) };
   }
   // Partial COD is a COD order (free from ₹499); full prepaid is free above ₹399.
@@ -295,6 +295,8 @@ exports.handler = async (event) => {
     const { error: dbErr } = await supabase.from('orders').insert(orderRow);
     // Google Ads click or not, for the retraction feed. Never affects the order.
     if (!dbErr) await recordAdClick(supabase, orderRow.razorpay_order_id, body.ad_click);
+    // The shopper's IP, for the owner's COD IP block (utils/order-ip).
+    if (!dbErr) await require('./utils/order-ip').recordOrderIp(orderRow.razorpay_order_id, event, { phone: (customer || {}).phone });
     // Marketing consent, if the customer ticked the box. Never blocks the order.
     if (customer && customer.whatsapp_optin) {
       await recordMarketingOptIn(supabase, customer.phone, 'checkout_phonepe');

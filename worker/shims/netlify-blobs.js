@@ -44,8 +44,10 @@ function getStore(nameOrOpts) {
       await kv().put(prefix + key, body);
     },
 
-    async setJSON(key, value) {
-      await kv().put(prefix + key, JSON.stringify(value));
+    // opts.ttl (seconds) expires the key, e.g. utils/order-ip (180 days).
+    async setJSON(key, value, opts) {
+      const ttl = opts && Number(opts.ttl);
+      await kv().put(prefix + key, JSON.stringify(value), ttl >= 60 ? { expirationTtl: Math.floor(ttl) } : undefined);
     },
 
     async delete(key) {

@@ -152,6 +152,7 @@ exports.handler = async (event) => {
   };
   await mirrorOrder(event, row, { source: 'pay-later-order' });
   const { error } = await supabase.from('orders').insert(row);
+  if (!error) await require('./utils/order-ip').recordOrderIp(orderId, event, { phone: customer.phone });
   if (error) {
     // Not stashed for replay: the owner still has to look at it, and the
     // customer is better told now than surprised later.

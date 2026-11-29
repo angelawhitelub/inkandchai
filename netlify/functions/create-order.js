@@ -139,7 +139,7 @@ exports.handler = async (event) => {
     // Partial COD collects cash at the door too: same rules as cod-order
     // (bulk copies, owner's blocklist, a refused COD parcel before).
     if (isPartial) {
-      const codRisk = await codGate(supabase, { cart, phone: (customer || {}).phone, email: (customer || {}).email });
+      const codRisk = await codGate(supabase, { cart, phone: (customer || {}).phone, email: (customer || {}).email, ip: require('./utils/order-ip').clientIp(event.headers) });
       if (codRisk.blocked) return { statusCode: 403, headers: CORS, body: JSON.stringify({ error: codRisk.message, code: codRisk.code }) };
     }
     // Partial COD is a COD order (free from ₹499); full prepaid is free above ₹399.

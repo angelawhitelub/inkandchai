@@ -41,7 +41,7 @@ exports.handler = async (event) => {
   try {
     const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
     // Optional cart: the >10 copies rule; phone/email: blocklist + refused COD.
-    const risk = await codGate(supabase, { cart: Array.isArray(body.cart) ? body.cart : [], phone, email });
+    const risk = await codGate(supabase, { cart: Array.isArray(body.cart) ? body.cart : [], phone, email, ip: require('./utils/order-ip').clientIp(event.headers) });
     return {
       statusCode: 200,
       headers: CORS,
