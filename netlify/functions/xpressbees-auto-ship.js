@@ -9,7 +9,7 @@
  * each phase its own alarm (step() below):
  *   clear    xpressbees-queue-cleanup runCleanup: cancelled / refunded /
  *            shipped-elsewhere rows leave the XpressBees panel's Pending.
- *   list     the same order set as the button (listCandidates, 30 days, holds
+ *   list     the same order set as the button (listCandidates, 7 days, holds
  *            for pre-orders / handling time / fresh orders respected).
  *   preview  every order priced on Surface Xpressbees 0.5 kg (the button's
  *            recommended service), 30 per alarm, books nothing. Quotes are
@@ -52,7 +52,7 @@ const KEY = 'auto-ship';
 const KEY_LAST = 'auto-ship:last';
 const BUFFER = 200;
 const SURFACE_05 = '1';              // XpressBees courier id of Surface Xpressbees 0.5 kg
-const DAYS = 30;
+const DAYS = 7;                       // owner, 30 Nov: only orders of the last 7 days
 const CHUNK = { preview: 30, book: 12, np: 25, npq: 20, npb: 12 };   // npq/npb: NimbusPost allows 60 calls a minute
 const UNSERVICEABLE = new Set(['pincode', 'no_service']);
 const VERIFY_DELAY = 3 * 60 * 1000;   // XpressBees showed late AWBs within minutes

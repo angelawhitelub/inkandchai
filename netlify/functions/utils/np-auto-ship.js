@@ -34,7 +34,7 @@ const PREFERRED = [
 const GST = 0.18;
 const BUFFER = 200;
 const GAP_MS = 1100;
-const DAYS = 10;
+const DAYS = 7;                       // owner, 30 Nov: only orders of the last 7 days
 const UNSHIPPED = ['paid', 'confirmed', 'cod_pending', 'partial_cod_pending', 'replacement_pending'];
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -93,7 +93,7 @@ async function listShippable({ call, supabase }, deps = {}) {
     order_status: 'all', date_from: new Date(now - DAYS * 86400e3).toISOString(), date_to: new Date(now).toISOString(),
   }, { max: 3000 });
   const fresh = rows.filter((r) => r && r.order_id && String(r.status_tab || '').toLowerCase() === 'new' && !(r.shipment && r.shipment.awb));
-  const { ready } = await deps.listCandidates(supabase, 30);
+  const { ready } = await deps.listCandidates(supabase, DAYS);
   const readySet = new Set((ready || []).map((o) => String(o.order_id).toUpperCase()));
   const byNumber = new Map();
   const skipped = { not_ready: [], duplicate: [], blocked: [] };
