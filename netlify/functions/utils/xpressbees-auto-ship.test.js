@@ -25,13 +25,13 @@ test('wallet calls read the panel answers', async () => {
   const call = async (path, opts = {}) => ({
     '/wallet/headerbalance': { httpStatus: 200, data: { data: { balance: '512.50' } } },
     '/billing/total-remittance-due': { httpStatus: 200, data: { data: { amount: '18000' } } },
-    '/recharge/remittance/preview': { httpStatus: 200, data: { status: true, data: { amounts: { walletCreditAmount: '1000.00' } } } },
+    '/recharge/remittance/preview': { httpStatus: 200, data: { status: true, code: 200, data: { requested_amount: 1000, remittance_amount: 1180, selected_awb_count: 3, awbs: [] } } },
     '/recharge/remittance': { httpStatus: 200, data: { status: true, data: 'Wallet recharged' } },
   }[path]);
   assert.equal(await w.balance(call), 512.5);
   assert.equal(await w.remittanceDue(call), 18000);
   const pv = await w.rechargePreview(call, 1000);
-  assert.equal(pv.ok, true); assert.equal(pv.credit, 1000);
+  assert.equal(pv.ok, true); assert.equal(pv.credit, 1000); assert.equal(pv.awbs, 3); assert.equal(pv.message, '');
   assert.deepEqual(await w.recharge(call, 1000), { ok: true, message: 'Wallet recharged' });
   await assert.rejects(w.balance(async () => ({ httpStatus: 500, data: null, raw: 'down' })), /Could not read the XpressBees wallet/);
 });
@@ -187,4 +187,5 @@ test('tally keeps unserviceable apart from address/phone problems', () => {
   assert.deepEqual(t.book_ids, ['A', 'B']);
   assert.deepEqual(t.np_ids, ['C', 'F']);
   assert.equal(t.counts.freight, 83); assert.equal(t.counts.other_failed, 1); assert.equal(t.counts.already, 1);
+  assert.equal(t.counts.no_pincode, 1); assert.equal(t.counts.no_surface, 1);
 });

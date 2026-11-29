@@ -12,7 +12,7 @@
  * UCP is the panel API admin-xpressbees-labels already signs in to with the
  * booking login. The remittance form refuses less than ₹1,000 ("Minimum amount
  * should be 1000"); the ₹200 minimum in the panel is for card recharges only.
- * The preview's data.amounts.walletCreditAmount is what lands in the wallet.
+ * The preview names the amount and the COD AWBs whose remittance pays for it.
  *
  * Used only by the owner's Auto-ship run (xpressbees-auto-ship.js), which is
  * OFF until the owner switches it on. The money moves between the owner's own
@@ -59,8 +59,12 @@ async function rechargePreview(call, amount) {
   const out = await call('/recharge/remittance/preview', { method: 'POST', body: { amount } });
   const d = out.data && out.data.data;
   const ok = out.httpStatus === 200 && out.data && out.data.status === true && !!d;
-  const credit = d && d.amounts ? num(d.amounts.walletCreditAmount ?? d.amounts.netCollectedAmount) : null;
-  return { ok, data: d, credit, message: String((out.data && (out.data.message || out.data.error)) || out.raw || '').slice(0, 300) };
+  // Live answer (29 Nov): { requested_amount, remittance_amount, selected_awb_count, awbs[] }
+  // -- the COD AWBs whose remittance pays for it. Older bundles showed amounts.walletCreditAmount.
+  const credit = d ? num((d.amounts && d.amounts.walletCreditAmount) ?? d.requested_amount) : null;
+  const awbs = d && num(d.selected_awb_count);
+  const msg = (out.data && (out.data.message || out.data.error)) || (ok ? '' : out.raw) || '';
+  return { ok, data: d, credit, awbs, message: String(msg).slice(0, 300) };
 }
 
 async function recharge(call, amount) {

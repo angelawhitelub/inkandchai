@@ -12204,7 +12204,10 @@ function renderAutoShip(d) {
     clearTimeout(_autoShipTimer);
     _autoShipTimer = setTimeout(() => { if (document.getElementById('autoShipCard')?.offsetParent) loadAutoShip(true); }, 3000);
   } else {
-    const last = d.last;
+    // The runner's copy is fresher than KV (cached up to a minute) right after a run.
+    const fromJob = job && job.state === 'done' && job.finished_at && (!d.last || job.finished_at > Date.parse(d.last.at) + 1000)
+      ? { at: new Date(job.finished_at).toISOString(), dry_run: job.dry_run, by: job.by, lines: job.lines } : null;
+    const last = fromJob || d.last;
     if (!last) html = '<span style="color:var(--cream-dim);">No run yet.</span>';
     else html = `<div style="color:var(--cream-dim);">Last ${last.dry_run ? '<b>dry run</b>' : 'run'}: ${esc(when(last.at))}${last.by ? ' · ' + esc(last.by === 'schedule' ? '9 PM schedule' : 'started here') : ''}</div>`
       + (last.lines || []).map(l => `<div>${l}</div>`).join('');

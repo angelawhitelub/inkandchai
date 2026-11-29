@@ -104,7 +104,9 @@ function tally(chunks) {
     np_ids: [...new Set(np.map((f) => String(f.order_id)))],
     counts: {
       serviceable: new Set(book).size, freight: Math.round(freight * 100) / 100,
-      unserviceable: new Set(np.map((f) => f.order_id)).size, other_failed: other.length, already: skipped,
+      unserviceable: new Set(np.map((f) => f.order_id)).size,
+      no_pincode: np.filter((f) => f.kind === 'pincode').length, no_surface: np.filter((f) => f.kind === 'no_service').length,
+      other_failed: other.length, already: skipped,
       other: other.slice(0, 100).map((f) => ({ order_id: f.order_id, kind: f.kind, title: f.title, error: f.error })),
     },
   };
@@ -123,6 +125,7 @@ async function fund({ freight, dryRun }, deps = {}) {
     const pv = await w.rechargePreview(call, out.amount);
     out.preview_ok = pv.ok;
     out.credit = pv.credit;
+    out.remittance_awbs = pv.awbs;
     out.preview_message = pv.message;
     if (!pv.ok) { out.error = `XpressBees refused the recharge preview: ${pv.message || 'no reason given'}`; return out; }
     if (dryRun) return out;
@@ -257,7 +260,7 @@ function summaryLines(job) {
   if (!a.clear) out.push('1. Panel clean-up: not reached.');
   else if (!c.ok) out.push(`1. Panel clean-up: ${RED('failed')} (${esc(c.error)}) — carried on.`);
   else out.push(`1. Panel clean-up: ${dry ? `would remove ${c.to_cancel}` : `removed ${c.cleared}`} cancelled / shipped-elsewhere row(s) from XpressBees Pending${c.failed ? `, ${c.failed} could not be removed` : ''}.`);
-  out.push(`2. Checked ${a.checked || 0} order(s) on Surface 0.5 kg: <b>${a.serviceable || 0}</b> serviceable (${rs(a.freight)} freight), ${a.unserviceable || 0} not serviceable, ${a.other_failed || 0} with another problem${a.already ? `, ${a.already} already booked` : ''}${(job.held || []).length ? `, ${job.held.length} held (pre-order / handling time / just placed)` : ''}.`);
+  out.push(`2. Checked ${a.checked || 0} order(s) on Surface 0.5 kg: <b>${a.serviceable || 0}</b> serviceable (${rs(a.freight)} freight), ${a.unserviceable || 0} not serviceable${a.unserviceable ? ` (${a.no_pincode || 0} XpressBees does not deliver to, ${a.no_surface || 0} where Surface 0.5 kg is not offered)` : ''}, ${a.other_failed || 0} with another problem${a.already ? `, ${a.already} already booked` : ''}${(job.held || []).length ? `, ${job.held.length} held (pre-order / handling time / just placed)` : ''}.`);
   if (!a.fund) out.push('3. Wallet: not reached.');
   else if (f.reason === 'nothing_to_book') out.push('3. Wallet: nothing to book, not checked.');
   else if (f.interrupted) out.push(`3. Wallet: ${RED(esc(f.error))}`);
@@ -265,7 +268,7 @@ function summaryLines(job) {
   else if (!f.amount) out.push(`3. Wallet ${rs(f.balance)} for ${rs(f.freight)} + ${rs(f.buffer)} buffer: ${f.reason === 'remittance_too_low' ? RED(`short by ${rs(f.need)}, but the COD remittance due (${rs(f.due)}) is under the ₹1,000 minimum — no recharge`) : 'enough, no recharge'}.`);
   else {
     const verb = dry ? (f.preview_ok ? 'would recharge' : RED('XpressBees refused the preview for')) : (f.recharged ? '<b>recharged</b>' : RED('could NOT recharge'));
-    out.push(`3. Wallet ${rs(f.balance)}, needed ${rs(f.freight)} + ${rs(f.buffer)} buffer → ${verb} ${rs(f.amount)} from COD remittance${f.due != null ? ` (due ${rs(f.due)})` : ''}${f.credit != null && Math.round(f.credit) !== Math.round(f.amount) ? `, ${rs(f.credit)} credited` : ''}${f.reason === 'capped_by_remittance' ? ' — all the remittance due, less than needed' : ''}${f.balance_after != null ? `; balance now ${rs(f.balance_after)}` : ''}${f.error ? ` — ${esc(f.error)}` : ''}.`);
+    out.push(`3. Wallet ${rs(f.balance)}, needed ${rs(f.freight)} + ${rs(f.buffer)} buffer → ${verb} ${rs(f.amount)} from COD remittance${f.due != null ? ` (due ${rs(f.due)})` : ''}${f.remittance_awbs ? `, paid from ${f.remittance_awbs} COD parcels' remittance` : ''}${f.credit != null && Math.round(f.credit) !== Math.round(f.amount) ? `, ${rs(f.credit)} credited` : ''}${f.reason === 'capped_by_remittance' ? ' — all the remittance due, less than needed' : ''}${f.balance_after != null ? `; balance now ${rs(f.balance_after)}` : ''}${f.error ? ` — ${esc(f.error)}` : ''}.`);
   }
   if (dry) out.push('4. Booking: dry run, nothing booked.');
   else {
