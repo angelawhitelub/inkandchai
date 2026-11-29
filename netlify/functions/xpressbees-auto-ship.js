@@ -346,6 +346,20 @@ exports.handler = async (event = {}) => {
       if (job) job = { state: job.state, phase: job.phase, dry_run: job.dry_run, by: job.by, started_at: job.started_at, finished_at: job.finished_at, last_error: job.last_error, lines: summaryLines(job), pcursor: job.pcursor || 0, checking: (job.preview_ids || []).length, cursor: job.cursor || 0, booking: job.phase === 'book' ? (job.order_ids || []).length : 0 };
       return json(200, { ...sw, last, job });
     }
+    // Read-only: what the panel holds for one order number, its couriers and warehouses.
+    if (body.action === 'panel_lookup') {
+      const call = require('./admin-xpressbees-labels').lib.makeCaller({});
+      const pick = (r, keys) => Object.fromEntries(keys.filter((k) => r && r[k] !== undefined).map((k) => [k, r[k]]));
+      const recs = (o) => { const d = o.data && o.data.data; return (d && (d.records || d.data)) || (Array.isArray(d) ? d : []); };
+      const o = await call(`/order/list?search=${encodeURIComponent(String(body.order_number || ''))}&limit=10`);
+      const c = await call('/courier/list');
+      const w = await call('/warehouse/list?limit=100&page=1');
+      return json(200, {
+        order_list: { http: o.httpStatus, rows: recs(o).map((r) => ({ keys: Object.keys(r).slice(0, 80), ...pick(r, ['id', '_id', 'order_number', 'order_id', 'fulfillment_status', 'status', 'order_status', 'warehouse_id', 'pickup_warehouse_id', 'rto_warehouse_id', 'awb_number', 'awb_numbers', 'courier_id', 'courier_name', 'payment_type', 'order_amount', 'shipping_zip']) })) },
+        couriers: { http: c.httpStatus, rows: recs(c).slice(0, 30).map((r) => pick(r, ['id', 'name', 'courier_name', 'status', 'mode', 'weight'])) },
+        warehouses: { http: w.httpStatus, rows: recs(w).map((r) => pick(r, ['id', 'name', 'warehouse_name', 'zip', 'pincode', 'is_default', 'is_primary'])) },
+      });
+    }
     if (body.action === 'set') {
       const on = body.on === true;
       await kv().setJSON(KEY, { on, at: new Date().toISOString() });
