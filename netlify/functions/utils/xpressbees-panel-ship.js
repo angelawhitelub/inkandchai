@@ -1,0 +1,64 @@
+/**
+ * Ship an order that already sits in the XpressBees panel's Pending list --
+ * the row the Sales Channel imported from our feed -- the way the panel's own
+ * "Ship →" button does (shipmentv2 bundle Wt.shipOrder, 29 Nov 2026):
+ *
+ *   GET  {UCP}/order/list?order_ids=<number>&fulfillment=new  -> the row (id, fulfillment_status, awb_numbers)
+ *   GET  {UCP}/warehouse/list                                 -> default pickup (is_default 1)
+ *   POST {UCP}/ship/api/ship { order_id:[row.id], pickup_warehouse_id, rto_warehouse_id,
+ *        is_rto_different:'no', request_auto_pickup:'no', dg_order:0, essential_order:0,
+ *        queue:'0', courier_id }                              -> data.awb_number, data.status 'booked'
+ *
+ * Why: the Custom API refuses an order number the channel already imported
+ * ("Order number already in use"). Tonight's first Auto-ship booked 79 and hit
+ * that on 408. Panel courier ids match the API's (1 = Surface Xpressbees 0.5 K.G).
+ *
+ * Only an exact order-number match that is still 'new' with no AWB is shipped;
+ * anything else throws and the order is left for the owner.
+ */
+
+function rowsOf(out) {
+  const d = out && out.data && out.data.data;
+  return (d && (d.records || d.data)) || (Array.isArray(d) ? d : []);
+}
+
+async function findPendingRow(call, orderNumber) {
+  const n = String(orderNumber);
+  const out = await call(`/order/list?order_ids=${encodeURIComponent(n)}&fulfillment=new&page=1&limit=10`);
+  if (out.httpStatus !== 200) throw new Error(`could not read the XpressBees panel order list (HTTP ${out.httpStatus})`);
+  return rowsOf(out).find((r) => String(r.order_id) === n) || null;
+}
+
+let warehouseCache = null;
+async function defaultWarehouse(call) {
+  if (warehouseCache) return warehouseCache;
+  const out = await call('/warehouse/list?limit=100&page=1');
+  const list = rowsOf(out);
+  const w = list.find((x) => String(x.is_default) === '1' || x.is_default === true) || list[0];
+  if (!w || !w.id) throw new Error('no pickup warehouse in the XpressBees panel');
+  warehouseCache = Number(w.id);
+  return warehouseCache;
+}
+
+/** Ship the panel's Pending row of `orderNumber`. Returns { awb_number, courier_name, panel_id }. */
+async function shipPendingRow(call, orderNumber, courierId) {
+  const row = await findPendingRow(call, orderNumber);
+  if (!row) throw new Error(`The XpressBees API says ${orderNumber} is in the panel, but there is no unshipped (Pending) row for it there. Check the panel.`);
+  if (String(row.awb_numbers || '').trim()) throw new Error(`Already shipped in the XpressBees panel as ${row.awb_numbers}; not shipped again.`);
+  if (String(row.fulfillment_status || '').toLowerCase() !== 'new') throw new Error(`The XpressBees panel row is "${row.fulfillment_status}", not Pending; not shipped.`);
+  const wh = await defaultWarehouse(call);
+  const out = await call('/ship/api/ship', {
+    method: 'POST', ms: 45000,
+    body: { order_id: [Number(row.id)], pickup_warehouse_id: wh, rto_warehouse_id: wh, is_rto_different: 'no',
+      request_auto_pickup: 'no', dg_order: 0, essential_order: 0, queue: '0', courier_id: Number(courierId) || 1 },
+  });
+  const d = out.data || {};
+  const dd = (d.data && typeof d.data === 'object') ? d.data : {};
+  if (out.httpStatus === 599) throw new Error(`The XpressBees panel did not answer the Ship for ${orderNumber} in time. It may have shipped: check the panel before shipping it again.`);
+  if (!((d.status === true || dd.status === 'booked') && dd.awb_number)) {
+    throw new Error(`XpressBees panel Ship failed: ${String(d.message || dd.message || d.error || out.raw || 'no reason given').slice(0, 200)}`);
+  }
+  return { awb_number: String(dd.awb_number), courier_name: dd.courier_name ? String(dd.courier_name) : '', panel_id: row.id };
+}
+
+module.exports = { shipPendingRow, findPendingRow, defaultWarehouse, _reset: () => { warehouseCache = null; } };

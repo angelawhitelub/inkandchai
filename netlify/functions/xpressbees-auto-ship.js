@@ -20,6 +20,9 @@
  *            remittance due, no other cap (owner). Interrupted part-way, it is
  *            never retried: a second recharge is worse than a short wallet.
  *   book     the priced orders, 12 per alarm; stops when the wallet runs out.
+ *            An order the Sales Channel already put in the panel's Pending is
+ *            refused by the API ("Order number already in use"); that row is
+ *            then shipped with the panel's own Ship call (panel_ship).
  *   np       orders XpressBees cannot serve (it does not deliver to the pincode,
  *            or Surface 0.5 kg is not offered there) are pushed to NimbusPost
  *            (owner chose auto-push), 25 per alarm, with xb_unserviceable.
@@ -153,10 +156,11 @@ async function pushNp(ids, { dryRun }, deps = {}) {
   let d = {};
   try { d = JSON.parse(res.body || '{}') || {}; } catch { /* below */ }
   if (res.statusCode !== 200) return { pushed: 0, errors: [d.error || `HTTP ${res.statusCode}`] };
+  const s = d.summary || d;          // the push answers { summary: {...}, errors, warning }
   return {
-    pushed: Number(d.pushed) || 0, skipped: Number(d.skipped) || 0,
-    not_pushed: [...(d.booked_elsewhere || []), ...(d.held_preorders || [])].map(String),
-    errors: (d.errors || []).map((e) => (typeof e === 'string' ? e : JSON.stringify(e))),
+    pushed: Number(s.pushed) || 0, skipped: Number(s.skipped) || 0,
+    not_pushed: [...(s.booked_elsewhere || []), ...(s.held_preorders || [])].map(String),
+    errors: (s.errors || d.errors || []).map((e) => (typeof e === 'string' ? e : JSON.stringify(e))),
   };
 }
 
@@ -220,7 +224,7 @@ async function step(job, io, deps = {}) {
     case 'book': {
       const ids = j.order_ids.slice(j.cursor, j.cursor + CHUNK.book);
       if (ids.length) {
-        const r = await io.processOrders(ids, { dry_run: false, courier_id: SURFACE_05 });
+        const r = await io.processOrders(ids, { dry_run: false, courier_id: SURFACE_05, panel_ship: true });
         await io.saveBook(j.chunks, r);
         j.cursor += ids.length; j.chunks += 1;
         const failed = r.failed || [];
@@ -273,7 +277,8 @@ function summaryLines(job) {
   if (dry) out.push('4. Booking: dry run, nothing booked.');
   else {
     const stop = { wallet: 'stopped, the wallet ran out', auth: 'stopped, could not sign in to XpressBees', error: `stopped on an error: ${esc(job.error || '')}` }[job.stop_reason];
-    out.push(`4. Booked <b>${(job.booked || []).length}</b>${(job.failed || []).length ? `, ${(job.failed || []).length} failed` : ''}${(job.not_attempted || []).length ? `, ${job.not_attempted.length} not sent` : ''}${stop ? ` — ${RED(stop)}` : ''}.`);
+    const viaPanel = (job.booked || []).filter((b) => b.via === 'panel').length;
+    out.push(`4. Booked <b>${(job.booked || []).length}</b>${viaPanel ? ` (${viaPanel} shipped from the panel's Pending, where the Sales Channel had put them)` : ''}${(job.failed || []).length ? `, ${(job.failed || []).length} failed` : ''}${(job.not_attempted || []).length ? `, ${job.not_attempted.length} not sent` : ''}${stop ? ` — ${RED(stop)}` : ''}.`);
   }
   if (dry) out.push(`5. NimbusPost: would push ${n.would_push || 0} unserviceable order(s).`);
   else if (!(job.np_ids || []).length) out.push('5. NimbusPost: nothing to push.');

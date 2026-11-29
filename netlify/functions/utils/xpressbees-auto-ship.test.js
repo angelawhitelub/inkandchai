@@ -85,6 +85,7 @@ function harness({ dryRun = false, ids, quote, book, fundOut } = {}) {
   const io = {
     processOrders: async (list, opts) => {
       log.push(`${opts.dry_run ? 'price' : 'book'} ${list.join(',')} @${opts.courier_id}`);
+      if (!opts.dry_run) assert.equal(opts.panel_ship, true);
       return opts.dry_run ? quote(list) : book(list);
     },
     save: async () => {},
@@ -188,4 +189,61 @@ test('tally keeps unserviceable apart from address/phone problems', () => {
   assert.deepEqual(t.np_ids, ['C', 'F']);
   assert.equal(t.counts.freight, 83); assert.equal(t.counts.other_failed, 1); assert.equal(t.counts.already, 1);
   assert.equal(t.counts.no_pincode, 1); assert.equal(t.counts.no_surface, 1);
+});
+
+// ── shipping a row the Sales Channel already put in the panel ───────────────
+
+const ps = require('./xpressbees-panel-ship');
+
+function panel({ rows, ship }) {
+  const calls = [];
+  const call = async (path, opts = {}) => {
+    calls.push(`${opts.method || 'GET'} ${path}${opts.body ? ' ' + JSON.stringify(opts.body) : ''}`);
+    if (path.startsWith('/order/list')) return { httpStatus: 200, data: { data: { records: rows } } };
+    if (path.startsWith('/warehouse/list')) return { httpStatus: 200, data: { data: { records: [{ id: 262955, is_default: '0' }, { id: 283067, is_default: '1' }] } } };
+    if (path === '/ship/api/ship') return ship;
+    throw new Error('unexpected ' + path);
+  };
+  return { call, calls };
+}
+
+test('panel ship: exact Pending row, default warehouse, Surface 0.5 kg, AWB back', async () => {
+  ps._reset();
+  const p = panel({
+    rows: [{ id: 1, order_id: 'IC-20261116-YAFIGX', fulfillment_status: 'new', awb_numbers: '' },
+      { id: 81010172, order_id: 'IC-20261116-YAFIG', fulfillment_status: 'new', awb_numbers: '' }],
+    ship: { httpStatus: 200, data: { status: true, data: { status: 'booked', awb_number: 143449612000001, courier_name: 'Surface Xpressbees 0.5 K.G' } } },
+  });
+  const r = await ps.shipPendingRow(p.call, 'IC-20261116-YAFIG', '1');
+  assert.deepEqual(r, { awb_number: '143449612000001', courier_name: 'Surface Xpressbees 0.5 K.G', panel_id: 81010172 });
+  assert.match(p.calls[0], /order_ids=IC-20261116-YAFIG&fulfillment=new/);
+  const ship = p.calls.find((c) => c.startsWith('POST /ship/api/ship'));
+  const body = JSON.parse(ship.slice('POST /ship/api/ship '.length));
+  assert.deepEqual(body.order_id, [81010172]);
+  assert.equal(body.pickup_warehouse_id, 283067); assert.equal(body.courier_id, 1); assert.equal(body.queue, '0');
+});
+
+test('panel ship: never ships a row that is gone, already has an AWB, or is not Pending', async () => {
+  for (const rows of [[], [{ id: 5, order_id: 'IC-A', fulfillment_status: 'new', awb_numbers: '1434' }], [{ id: 5, order_id: 'IC-A', fulfillment_status: 'cancelled', awb_numbers: '' }]]) {
+    ps._reset();
+    const p = panel({ rows, ship: { httpStatus: 200, data: { status: true, data: { awb_number: 1 } } } });
+    await assert.rejects(ps.shipPendingRow(p.call, 'IC-A', 1));
+    assert.ok(!p.calls.some((c) => c.startsWith('POST')));
+  }
+});
+
+test('panel ship: a refusal or a timeout is an error, never a silent success', async () => {
+  ps._reset();
+  const rows = [{ id: 5, order_id: 'IC-A', fulfillment_status: 'new', awb_numbers: '' }];
+  await assert.rejects(ps.shipPendingRow(panel({ rows, ship: { httpStatus: 200, data: { status: false, message: 'Insufficient wallet balance' } } }).call, 'IC-A', 1), /Insufficient wallet balance/);
+  await assert.rejects(ps.shipPendingRow(panel({ rows, ship: { httpStatus: 599, data: null, raw: 'timed out' } }).call, 'IC-A', 1), /may have shipped/);
+});
+
+test('NimbusPost push: counts come from the push reply summary', async () => {
+  const npHandler = async (ev) => {
+    assert.equal(JSON.parse(ev.body).xb_unserviceable, true);
+    return { statusCode: 200, body: JSON.stringify({ summary: { pushed: 3, skipped: 1, failed: 1, errors: ['IC-X: bad'], booked_elsewhere: ['IC-Y: has AWB'], blocked: ['IC-Y: has AWB'], held_preorders: [] }, errors: ['IC-X: bad'] }) };
+  };
+  const r = await auto.pushNp(['IC-A', 'IC-B', 'IC-C', 'IC-D', 'IC-X', 'IC-Y'], { dryRun: false }, { npHandler });
+  assert.deepEqual(r, { pushed: 3, skipped: 1, not_pushed: ['IC-Y: has AWB'], errors: ['IC-X: bad'] });
 });

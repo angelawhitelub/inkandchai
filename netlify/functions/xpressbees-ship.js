@@ -412,7 +412,18 @@ async function processOrders(ids, opts = {}) {
       }
 
       stage = 'book';
-      const res = await xb.book({ ...built.payload, courier_id: String(courier.id) });
+      let res, via = 'api';
+      try {
+        res = await xb.book({ ...built.payload, courier_id: String(courier.id) });
+      } catch (bookErr) {
+        // The Sales Channel already imported this order into the panel's
+        // Pending, so the API refuses the number. Auto-ship (panel_ship) then
+        // ships that row with the panel's own Ship call -- one order, one parcel.
+        if (!opts.panel_ship || describeFailure(orderId, String(bookErr.message || bookErr)).kind !== 'in_panel' || built._meta.booked_as !== orderId) throw bookErr;
+        const call = opts.panelCall || require('./admin-xpressbees-labels').lib.makeCaller({});
+        res = await require('./utils/xpressbees-panel-ship').shipPendingRow(call, orderId, courier.id);
+        via = 'panel';
+      }
 
       const awb = res.awb_number;
       const assignedAt = new Date().toISOString();
@@ -438,6 +449,7 @@ async function processOrders(ids, opts = {}) {
       booked.push({
         order_id: orderId, awb,
         booked_as: built._meta.booked_as,
+        via,
         cancelled_awb: cancelled ? cancelled.awb : undefined,
         courier_name: update.courier_name,
         courier_charges: courier.total_charges,
