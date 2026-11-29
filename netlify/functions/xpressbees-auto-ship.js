@@ -55,6 +55,11 @@ const SURFACE_05 = '1';              // XpressBees courier id of Surface Xpressb
 const DAYS = 30;
 const CHUNK = { preview: 30, book: 12, np: 25 };
 const UNSERVICEABLE = new Set(['pincode', 'no_service']);
+const VERIFY_DELAY = 3 * 60 * 1000;   // XpressBees showed late AWBs within minutes
+
+async function recover(ids) {
+  return require('./admin-xb-reconcile').lib.recover(ids, { days: 10 });
+}
 const kv = () => require('@netlify/blobs').getStore('catalog');
 
 async function readSwitch(store = kv()) {
@@ -232,6 +237,11 @@ async function step(job, io, deps = {}) {
         // say so even when the price check did not) goes to NimbusPost too.
         const late = failed.filter((f) => UNSERVICEABLE.has(f.kind)).map((f) => String(f.order_id));
         if (late.length) { j.np_ids = [...new Set([...(j.np_ids || []), ...late])]; a.late_unserviceable = (a.late_unserviceable || 0) + late.length; }
+        // A panel Ship that answered an error may still have booked (29 Nov:
+        // 19 of 19 did, the AWB showing minutes later). Checked in 'verify'.
+        const odd = failed.filter((f) => !UNSERVICEABLE.has(f.kind) && !['wallet', 'auth', 'address', 'phone'].includes(f.kind)
+          && /panel Ship|did not answer/i.test(String(f.error || ''))).map((f) => String(f.order_id));
+        if (odd.length) j.recheck_ids = [...new Set([...(j.recheck_ids || []), ...odd])];
         const stop = failed.some((f) => f.kind === 'wallet') ? 'wallet' : failed.some((f) => f.kind === 'auth') ? 'auth' : '';
         if (stop) j.stop_reason = stop;
         if (!stop && j.cursor < j.order_ids.length) return { job: j };
@@ -245,6 +255,14 @@ async function step(job, io, deps = {}) {
       if (ids.length) a.np = mergeNp(a.np, await (deps.pushNp || pushNp)(ids, { dryRun }));
       j.ncursor = (j.ncursor || 0) + ids.length;
       if (ids.length && j.ncursor < all.length) return { job: j };
+      if ((j.recheck_ids || []).length && !dryRun) { j.phase = 'verify'; return { job: j, delay: VERIFY_DELAY }; }
+      j.phase = 'done';
+      return { job: j, done: true };
+    }
+    case 'verify': {
+      const r = await (deps.recover || recover)(j.recheck_ids || []);
+      a.recovered = (r.results || []).filter((x) => x.ok).map((x) => ({ order_id: x.order_id, awb: x.awb, notified: !!x.notified }));
+      a.recheck = (j.recheck_ids || []).length;
       j.phase = 'done';
       return { job: j, done: true };
     }
@@ -299,6 +317,7 @@ function summaryLines(job) {
   if (dry) out.push(`5. NimbusPost: would push ${n.would_push || 0} unserviceable order(s).`);
   else if (!(job.np_ids || []).length) out.push('5. NimbusPost: nothing to push.');
   else out.push(`5. NimbusPost: pushed <b>${n.pushed || 0}</b> of ${(job.np_ids || []).length} unserviceable order(s)${a.late_unserviceable ? ` (${a.late_unserviceable} found at booking)` : ''}${n.skipped ? `, ${n.skipped} were already there` : ''}${(n.not_pushed || []).length ? `, ${n.not_pushed.length} held back (${esc(n.not_pushed.slice(0, 5).join('; '))})` : ''}${(n.errors || []).length ? ` — ${RED('errors')}: ${esc(n.errors.slice(0, 3).join('; '))}` : ''}.`);
+  if (a.recheck) out.push(`6. Re-checked ${a.recheck} order(s) whose panel Ship answered an error: <b>${(a.recovered || []).length}</b> had shipped after all — AWB saved, customer told${(a.recovered || []).length < a.recheck ? `; ${a.recheck - (a.recovered || []).length} really not shipped` : ''}.`);
   return out;
 }
 
@@ -397,4 +416,4 @@ exports.handler = async (event = {}) => {
   }
 };
 
-exports.lib = { failReasons, step, clear, candidates, fund, pushNp, tally, slim, finished, summaryLines, summaryHtml, readSwitch, SURFACE_05, BUFFER };
+exports.lib = { VERIFY_DELAY, failReasons, step, clear, candidates, fund, pushNp, tally, slim, finished, summaryLines, summaryHtml, readSwitch, SURFACE_05, BUFFER };

@@ -98,6 +98,7 @@ function harness({ dryRun = false, ids, quote, book, fundOut } = {}) {
     candidates: async () => { log.push('list'); return { ids, held: [{ order_id: 'H1', kind: 'preorder', reason: 'pre-order' }] }; },
     fund: async ({ freight, dryRun: d }) => { log.push(`fund ${freight} dry=${d}`); return fundOut || { amount: 1000, recharged: !d, balance: 0, freight, buffer: 200, dry_run: d }; },
     pushNp: async (list, { dryRun: d }) => { log.push(`np ${list.join(',')} dry=${d}`); return d ? { would_push: list.length } : { pushed: list.length }; },
+    recover: async (list) => { log.push(`verify ${list.join(',')}`); return { results: [] }; },
   };
   return {
     log, store,
@@ -271,8 +272,40 @@ test('a booking refused for the pincode joins the NimbusPost push; reasons are g
   });
   const h = harness({ ids: ids40, quote, book });
   const job = await h.run();
-  assert.equal(h.log.at(-1), 'np O3,O35,O5 dry=false');
+  assert.equal(h.log.at(-2), 'np O3,O35,O5 dry=false');
+  assert.equal(h.log.at(-1), 'verify O6');
   assert.equal(job.auto.late_unserviceable, 1);
   assert.equal(auto.failReasons([{ kind: 'pincode' }, { kind: 'pincode' }, { kind: 'other', error: 'XpressBees panel Ship failed: Shipment not found' }, { kind: 'address', title: 'Bad address' }]),
     '2 XpressBees does not deliver there (→ NimbusPost); 1 Shipment not found; 1 Bad address');
+});
+
+test('panel Ship errors are re-checked a few minutes later; late AWBs are saved', async () => {
+  const book = (list) => ({
+    booked: list.filter((id) => id !== 'O8' && id !== 'O9').map((id) => ({ order_id: id, awb: 'A' + id })),
+    failed: [
+      ...list.filter((id) => id === 'O8').map((id) => ({ order_id: id, kind: 'other', error: 'XpressBees panel Ship failed: Shipment not found' })),
+      ...list.filter((id) => id === 'O9').map((id) => ({ order_id: id, kind: 'address', error: 'XpressBees booking failed: Consignee Address is required' })),
+    ],
+    skipped: [],
+  });
+  const h = harness({ ids: ids40, quote, book });
+  let job = { mode: 'auto', phase: 'clear', dry_run: false, order_ids: [], cursor: 0, chunks: 0, attempts: 0, auto: {} };
+  const io = { processOrders: async (l, o) => (o.dry_run ? quote(l) : book(l)), save: async () => {}, savePreview: async (n, r) => { h.store.p[n] = r; }, loadPreviews: async () => h.store.p.filter(Boolean), saveBook: async () => {} };
+  const asked = [];
+  const deps = {
+    clear: async () => ({ ok: true }), candidates: async () => ({ ids: ids40, held: [] }),
+    fund: async () => ({ amount: 0, reason: 'enough', balance: 9999 }), pushNp: async (l) => ({ pushed: l.length }),
+    recover: async (ids) => { asked.push(...ids); return { results: [{ order_id: 'O8', ok: true, awb: '1434', notified: true }] }; },
+  };
+  let delay = 0;
+  for (let i = 0; i < 100; i++) {
+    const out = await auto.step(job, io, deps);
+    job = out.job;
+    if (out.delay) delay = out.delay;
+    if (out.done) break;
+  }
+  assert.equal(delay, auto.VERIFY_DELAY);
+  assert.deepEqual(asked, ['O8']);                       // the address problem is not re-checked
+  assert.deepEqual(job.auto.recovered, [{ order_id: 'O8', awb: '1434', notified: true }]);
+  assert.match(auto.summaryLines({ ...job, booked: [], failed: [] }).at(-1), /1<\/b> had shipped after all/);
 });

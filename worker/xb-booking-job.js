@@ -141,7 +141,7 @@ export class XbBookingJob {
     const next = { ...out.job, updated_at: Date.now() };
     if (out.done) return this.finish(next, next.stop_reason || '');
     await st.put('job', next);
-    await st.setAlarm(Date.now());
+    await st.setAlarm(Date.now() + (Number(out.delay) || 0));
   }
 
   async finish(job, stopReason, error = '') {

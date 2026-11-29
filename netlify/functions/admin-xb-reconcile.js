@@ -226,6 +226,26 @@ exports.handler = async (event = {}) => {
   }
 };
 
+/**
+ * For Auto-ship: the named orders that XpressBees did book after all (its Ship
+ * answered an error, the AWB appeared later) get their AWB + shipped status +
+ * the customer's shipped message, exactly as the "fix" here does. Only
+ * awb_missing / status_stale rows; never cancels or books anything.
+ */
+async function recover(orderIds, { days = 10 } = {}, deps = {}) {
+  const supabase = deps.supabase || createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
+  const out = await report(supabase, deps.call || makeCaller({}), { days }, deps);
+  const named = new Set((orderIds || []).map((s) => String(s).trim().toUpperCase()));
+  const results = [];
+  for (const r of out.rows) {
+    if (!['status_stale', 'awb_missing'].includes(r.kind)) continue;
+    if (!named.has(String(r.order_id).toUpperCase())) continue;
+    named.delete(String(r.order_id).toUpperCase());
+    results.push(await (deps.applyOne || applyOne)(supabase, r, deps));
+  }
+  return { results, not_found: [...named] };
+}
+
 exports._test = { classify, applyOne, orderNumberOf, fromXb, fromNp };
 // cancelled-parcels-scheduled reads the same courier lists.
-exports.lib = { report };
+exports.lib = { report, recover };
