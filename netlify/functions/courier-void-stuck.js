@@ -88,7 +88,7 @@ async function voidOne(deps, orderId, { dryRun, minAgeDays }) {
   // 2. NimbusPost's copy
   if (order.nimbus_pushed_at) {
     const np = await deps.cancelNimbus(order.razorpay_order_id);
-    out.nimbus = np.ok ? (np.alreadyCancelled ? 'already_cancelled' : 'cancelled') : `failed: ${np.error || 'unknown'}`;
+    out.nimbus = np.ok ? (np.notFound ? 'not_in_nimbuspost' : np.alreadyCancelled ? 'already_cancelled' : 'cancelled') : `failed: ${np.error || 'unknown'}`;
   }
 
   // 3. The order

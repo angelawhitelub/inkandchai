@@ -191,12 +191,21 @@ async function cancelNimbusOrder(orderNumber, opts = {}) {
   // v2 first: cancels the order for good, booked or not, and every re-push of it.
   const forGood = await cancelNimbusOrderForGood({ orderNumber: num, reason: opts.reason });
   if (forGood.handled) return fromForGood(forGood);
+  // v2 looked it up and NimbusPost has no such order: never pushed there (an
+  // XpressBees order, or cancelled minutes after it was placed), so there is
+  // nothing to cancel. Before 1 Dec 2026 this was mailed to the owner as
+  // "auto-cancel failed -- cancel it manually" (IC-20261130-2K1MJ). A failed
+  // LOOKUP is still a failure.
+  const v2Missing = forGood.error === 'Not found in NimbusPost';
+  const notThere = { ok: true, notFound: true, skipped: 'not in NimbusPost',
+    message: `${num} is not in NimbusPost, so there was nothing to cancel there.` };
   const key = process.env.NIMBUSPOST_API_KEY;
-  if (!key) return { ok: false, error: 'NIMBUSPOST_API_KEY not configured' };
+  if (!key) return v2Missing ? notThere : { ok: false, error: 'NIMBUSPOST_API_KEY not configured' };
 
   try {
     const panelOrder = await findNimbusOrder(num, key);
     if (!panelOrder) {
+      if (v2Missing) return notThere;
       return { ok: false, error: `NimbusPost panel order not found for order_number ${num}` };
     }
 
