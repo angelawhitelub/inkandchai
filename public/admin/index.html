@@ -10642,6 +10642,13 @@ async function createProductListing() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+    // Saved: empty the form for the next book (owner, 1 Dec 2026). Only the
+    // "Created: <link>" line and the Open button below stay.
+    clearCreateProductForm();
+    ['newProdBrief', 'amazonFillUrl'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+    ['newProdAiMsg', 'amazonFillMsg'].forEach(id => { const el = document.getElementById(id); if (el) el.textContent = ''; });
+    const fillMsg = document.getElementById('amazonFillMsg');
+    if (fillMsg) fillMsg.style.display = 'none';
     createdProductUrl = data.url || ('/product/' + payload.slug + '/');
     const openBtn = document.getElementById('openCreatedProductBtn');
     if (openBtn) openBtn.style.display = '';
