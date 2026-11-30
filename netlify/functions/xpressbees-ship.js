@@ -527,8 +527,13 @@ async function jobFinished(job, deps = {}) {
         b.notified && (b.notified.whatsapp || b.notified.email) ? 'yes' : (b.notified && b.notified.skipped ? 'already' : 'NO')]))) : '')
     + (skipped.length || notAttempted.length ? '<h3>Not sent</h3>' + table(['Order', 'Why'], skipped.map(s => row([escHtml(s.order_id), escHtml(s.reason || s.kind || '')])).concat(notAttempted.map(id => row([escHtml(id), 'not attempted'])))) : '');
   try {
-    await sendEmail({ to, subject: deps.subject || `XpressBees booking: ${booked.length} booked, ${failed.length} failed${stop ? ' — stopped' : ''}`, html });
-    return { sent: true };
+    // sendEmail never throws: it answers { ok:false, error } when every provider refused.
+    const r = await sendEmail({ to, subject: deps.subject || `XpressBees booking: ${booked.length} booked, ${failed.length} failed${stop ? ' — stopped' : ''}`, html });
+    if (r && r.ok === false) {
+      console.error('[xpressbees-ship] job email NOT sent:', r.error || 'unknown');
+      return { sent: false, error: r.error || 'email provider refused' };
+    }
+    return { sent: true, provider: (r && r.provider) || '' };
   } catch (e) {
     console.error('[xpressbees-ship] job email:', e.message);
     return { error: e.message };

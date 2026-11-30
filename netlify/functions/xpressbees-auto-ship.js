@@ -542,6 +542,14 @@ exports.handler = async (event = {}) => {
       if (job) job = { state: job.state, phase: job.phase, dry_run: job.dry_run, by: job.by, started_at: job.started_at, finished_at: job.finished_at, last_error: job.last_error, lines: summaryLines(job), pcursor: job.pcursor || 0, checking: (job.preview_ids || []).length, cursor: job.cursor || 0, booking: job.phase === 'book' ? (job.order_ids || []).length : 0 };
       return json(200, { ...sw, last, job });
     }
+    // Owner: send the finished run's summary email again (books nothing, moves no money).
+    if (body.action === 'resend_email') {
+      const { data } = await require('./xpressbees-ship').jobCall({ action: 'status' });
+      const job = data && data.job;
+      if (!job || job.mode !== 'auto' || job.state !== 'done') return json(409, { error: 'No finished auto-ship run to send.' });
+      if (job.dry_run) return json(409, { error: 'That run was a dry run; there is nothing to send.' });
+      return json(200, { email: await finished(job) });
+    }
     // Read-only: what the panel holds for one order number, its couriers and warehouses.
     if (body.action === 'panel_lookup') {
       const call = require('./admin-xpressbees-labels').lib.makeCaller({});

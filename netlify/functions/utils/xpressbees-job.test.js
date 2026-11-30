@@ -140,7 +140,7 @@ test('the owner is emailed the result of a booking run, not of a price check', a
     failed: [{ order_id: 'order_B', kind: 'wallet', title: 'Wallet empty', error: 'Insufficient wallet balance' }],
     skipped: [], not_attempted: ['order_C'],
   };
-  assert.deepStrictEqual(await ship.jobFinished(job, { sendEmail }), { sent: true });
+  assert.deepStrictEqual(await ship.jobFinished(job, { sendEmail }), { sent: true, provider: '' });
   assert.strictEqual(sent[0].to, 'owner@example.test');
   assert.match(sent[0].subject, /1 booked, 1 failed — stopped/);
   assert.match(sent[0].html, /AWB1/);
@@ -148,4 +148,7 @@ test('the owner is emailed the result of a booking run, not of a price check', a
   assert.match(sent[0].html, /wallet ran out/);
   assert.deepStrictEqual(await ship.jobFinished({ ...job, mode: 'preview' }, { sendEmail }), { skipped: 'preview' });
   assert.strictEqual(sent.length, 1);
+  // Every provider refused: reported as NOT sent (was recorded as sent before 30 Nov).
+  const refused = await ship.jobFinished(job, { sendEmail: async () => ({ ok: false, error: 'resend: 429 daily quota' }) });
+  assert.deepStrictEqual(refused, { sent: false, error: 'resend: 429 daily quota' });
 });
