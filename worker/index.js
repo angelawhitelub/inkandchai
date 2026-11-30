@@ -34,6 +34,7 @@ import customSitemap from '../netlify/functions/utils/custom-sitemap.js';
 import newArrivals from '../netlify/functions/utils/new-arrivals.js';
 import lifetimeSales from '../netlify/functions/utils/lifetime-sales.js';
 import searchHidden from '../netlify/functions/utils/search-hidden.js';
+import waBlocklist from '../netlify/functions/utils/wa-blocklist.js';
 import bestsellerRank from '../netlify/functions/utils/bestseller-rank.js';
 import codRules from '../netlify/functions/utils/cod-rules.js';
 import qtyLimits from '../netlify/functions/utils/qty-limits.js';
@@ -210,6 +211,12 @@ globalThis.fetch = async function patchedFetch(input, init) {
     url = new URL(typeof input === 'string' ? input : input.url);
   } catch {
     return upstreamFetch(input, init);
+  }
+
+  // Never message a blocked WhatsApp number (utils/wa-blocklist.js).
+  if (url.host === 'graph.facebook.com') {
+    const refused = await waBlocklist.refuse(input, init);
+    if (refused) return refused;
   }
 
   if (!currentEnv) return upstreamFetch(input, init);
