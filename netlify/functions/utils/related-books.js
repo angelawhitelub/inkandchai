@@ -283,7 +283,11 @@ function slim(p, why) {
     slug: p.slug, url: p.url, id: p.id, title: p.title, author: realAuthor(p.author) ? text(p.author).trim() : '',
     category: p.category || '', price: p.price, priceText: p.priceText,
     originalPrice: p.originalPrice || 0, originalPriceText: p.originalPriceText || '',
-    img: coverFor(p.img), why: why || [],
+    img: coverFor(p.img),
+    // The R2 copy is missing for some catalogue books; the page falls back to
+    // the original before it drops the card (owner, 1 Dec 2026: 13 of 24 gone).
+    img_alt: coverFor(p.img) !== text(p.img) ? text(p.img) : '',
+    why: why || [],
   };
 }
 

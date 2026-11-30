@@ -96,3 +96,11 @@ test('fill: a full shelf tops up past six with same-category books, related ones
   assert.equal(full[0].product.slug, 'rel');
   assert.ok(cartJs.includes('mode=related&limit=24&fill=1'), 'the PDP asks for a full shelf');
 });
+
+test('a mapped R2 cover carries the original as img_alt for the page to fall back on', () => {
+  const s = rel.slim(book('x', 'X', { img: 'https://cdn.shopify.com/s/files/1/a.jpg?v=1' }));
+  assert.match(s.img, /r2\.dev\/[0-9a-f]{24}-400\.webp$/);
+  assert.equal(s.img_alt, 'https://cdn.shopify.com/s/files/1/a.jpg?v=1');
+  assert.equal(rel.slim(book('y', 'Y', { img: 'https://example.com/y.webp' })).img_alt, '');
+  assert.ok(cartJs.includes('p.img_alt'), 'the shelf uses the fallback');
+});
