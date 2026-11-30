@@ -94,8 +94,9 @@ async function stopShipment(sb, order, deps = {}, { awb = '', courierHint = '' }
   }
   const status = String(order.status || '').toLowerCase();
   const byCustomer = customerCancelled(order);
-  if (status !== 'cancelled' && !byCustomer) {
-    return { code: 400, body: { error: `Order is "${order.status}", not cancelled. Cancel the order first; that stops the shipment too.` } };
+  // Fully refunded counts as closed (owner rule 30 Nov 2026); a part refund keeps shipping.
+  if (status !== 'cancelled' && status !== 'refunded' && !byCustomer) {
+    return { code: 400, body: { error: `Order is "${order.status}", not cancelled or refunded. Cancel the order first; that stops the shipment too.` } };
   }
   if (!order.tracking_id) return { code: 400, body: { error: 'This order has no AWB, so there is no shipment to stop.' } };
 

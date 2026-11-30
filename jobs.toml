@@ -70,6 +70,11 @@
 [functions."nimbuspost-closed-sweep-scheduled"]
   schedule = "0 * * * *"
 
+# Hourly: XpressBees AWBs of orders cancelled or refunded here are cancelled
+# while still waiting for pickup (live check first). Owner rule 30 Nov 2026.
+[functions."xpressbees-closed-sweep-scheduled"]
+  schedule = "0 * * * *"
+
 # RTO parcels delivered back -> their books onto the /admin/pick/ shelf, once.
 [functions."rto-restock-scheduled"]
   schedule = "0 * * * *"

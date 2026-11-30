@@ -36,6 +36,7 @@ export const ENABLED_JOBS = new Set([
   'cancelled-parcels-scheduled',    // stops waiting parcels of cancelled orders, owner told of the rest
   'double-booking-sweep-scheduled',   // every 15 min: extra AWB of a live order cancelled before pickup (own AWB must be live)
   'nimbuspost-closed-sweep-scheduled', // hourly: NimbusPost orders of cancelled/refunded orders cancelled for good (scope order)
+  'xpressbees-closed-sweep-scheduled', // hourly: XpressBees AWBs of cancelled/refunded orders cancelled before pickup
   'support-ticket-sla-scheduled',
   'auto-recover-carts',
   'daily-unshipped-report',

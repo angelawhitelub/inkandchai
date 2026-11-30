@@ -21,9 +21,9 @@
  *                          stopShipment: the courier is asked LIVE first and
  *                          only a parcel still waiting is cancelled; an AWB
  *                          another order carries is refused; the order must be
- *                          cancelled here (or customer-cancelled and refunded).
- *                          A refunded order that is not a customer cancel is
- *                          NOT stopped, only listed.
+ *                          cancelled or fully refunded here (owner rule
+ *                          30 Nov 2026), or customer-cancelled and refunded.
+ *                          A part refund keeps shipping and is not stopped.
  *   picked up, moving   -> listed for the owner: ask the courier for an RTO.
  *   delivered / RTO     -> counted in the email only; nothing left to do.
  *

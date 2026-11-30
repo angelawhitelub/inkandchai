@@ -98,3 +98,17 @@ test('a named AWB is cancelled for a cancelled order, and refused when another o
   const live = await stopShipment(sbWith([]), { ...order, status: 'paid' }, deps, { awb: '143449611603129', courierHint: 'xpressbees' });
   require('node:assert/strict').equal(live.code, 400, 'never for an order that is not cancelled');
 });
+
+test('fully refunded order: XpressBees AWB stopped; part refund still refused (owner rule 30 Nov)', async () => {
+  const xbOrder = (status) => hf8jf({ status, courier_name: 'XpressBees', tracking_id: '143449611865999', late_cancel_at: null, late_cancel_state: null });
+  const d = deps('waiting');
+  let asked = 0;
+  d.cancelCourierShipment = async () => { asked += 1; return { action: 'cancelled', awb: '143449611865999' }; };
+  const r = await stopShipment(fakeSb(), xbOrder('refunded'), d);
+  assert.equal(r.code, 200);
+  assert.equal(r.body.ok, true);
+  assert.equal(asked, 1);
+  const part = await stopShipment(fakeSb(), xbOrder('partially_refunded'), d);
+  assert.equal(part.code, 400);
+  assert.equal(asked, 1);
+});
