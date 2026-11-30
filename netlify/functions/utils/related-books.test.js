@@ -78,7 +78,21 @@ test('the cart shows a single suggestion', () => {
 
 test('product pages load the related shelf and never show an empty "More by"', () => {
   assert.match(cartJs, /initRelatedShelf\(\);/);
-  assert.match(cartJs, /mode=related&limit=12/);
+  assert.match(cartJs, /mode=related&limit=24&fill=1/);
   const gen = fs.readFileSync(path.join(root, 'generate_site.py'), 'utf8');
   assert.match(gen, /_own_author not in \("various", "unknown"\)/);
+});
+
+test('fill: a full shelf tops up past six with same-category books, related ones still first (owner 1 Dec 2026)', () => {
+  const many = [book('base', 'Atomic Habits', { author: 'James Clear', category: 'All Self Help', description: 'habits routine change' })];
+  for (let i = 0; i < 14; i++) many.push(book(`sh${i}`, `Self Help Volume ${String.fromCharCode(65 + i)}${i} Zebra${i}`, { category: 'All Self Help', description: `unrelated words q${i}` }));
+  many.push(book('rel', 'The Clear Habit Journal', { author: 'James Clear', category: 'All Self Help', description: 'habits routine change' }));
+  const index = rel.buildIndex(many);
+  const base = many[0];
+  const short = rel.rankRelated(base, many, { index, exclude: new Set(), limit: 12 });
+  const full = rel.rankRelated(base, many, { index, exclude: new Set(), limit: 12, fill: true });
+  assert.ok(short.length <= 6, `without fill the shelf stops at six (${short.length})`);
+  assert.equal(full.length, 12);
+  assert.equal(full[0].product.slug, 'rel');
+  assert.ok(cartJs.includes('mode=related&limit=24&fill=1'), 'the PDP asks for a full shelf');
 });

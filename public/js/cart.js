@@ -993,6 +993,7 @@ function fillBakedCard(card, p) {
   card.setAttribute('href', p.url);
   const img = card.querySelector('img');
   if (img) {
+    img.loading = 'lazy';   // the shelf now runs to 24 books
     img.src = iacImg(p.img, 400);
     img.alt = p.title;
     img.removeAttribute('srcset');
@@ -1043,7 +1044,7 @@ async function initRelatedShelf() {
   if (!slug || document.getElementById('iacRelatedShelf')) return;
   let data;
   try {
-    const res = await fetch(`/.netlify/functions/frequently-bought?slug=${encodeURIComponent(slug)}&mode=related&limit=12`, { cache: 'force-cache' });
+    const res = await fetch(`/.netlify/functions/frequently-bought?slug=${encodeURIComponent(slug)}&mode=related&limit=24&fill=1`, { cache: 'force-cache' });
     if (!res.ok) return;
     data = await res.json();
   } catch (e) { return; }

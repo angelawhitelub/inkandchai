@@ -240,8 +240,11 @@ function rankRelated(base, pool, ctx) {
   rows.sort((a, b) => b.score - a.score);
   const out = [];
   // Same-category books with nothing else in common only top a short shelf up
-  // to six; they never push the shelf past that.
-  const fillTo = Math.min(ctx.limit, 6);
+  // to six; they never push the shelf past that -- unless the caller asks for
+  // a full shelf (ctx.fill, the PDP since 1 Dec 2026: owner said the page
+  // "ends too quickly"), then category matches and same-language bestsellers
+  // fill it to the limit, always after the related books.
+  const fillTo = ctx.fill ? ctx.limit : Math.min(ctx.limit, 6);
   for (const row of rows) {
     const core = ctx.index.profile(row.product).core;
     if (seenCore.has(core)) continue; // one copy of each book

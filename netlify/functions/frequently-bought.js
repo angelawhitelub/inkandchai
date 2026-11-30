@@ -464,8 +464,8 @@ async function customBySlugs(slugs) {
 }
 
 const _relatedCache = new Map();
-async function relatedFor(base, products, signals, { limit, exclude }) {
-  const key = `${base.slug}|${limit}|${[...exclude].sort().join(',')}`;
+async function relatedFor(base, products, signals, { limit, exclude, fill = false }) {
+  const key = `${base.slug}|${limit}|${fill ? 'f' : ''}|${[...exclude].sort().join(',')}`;
   const hit = _relatedCache.get(key);
   if (hit && Date.now() - hit.at < PRODUCTS_TTL_MS) return hit.body;
 
@@ -499,6 +499,7 @@ async function relatedFor(base, products, signals, { limit, exclude }) {
     index,
     exclude: skip,
     limit,
+    fill,
     coBuy: (cand) => coBuyCount(signals, base, cand),
     unitsSold: (cand) => unitsSold(signals, cand),
     hash: (cand) => deterministicHash(`${base.slug}:${cand.slug}`),
@@ -509,7 +510,8 @@ async function relatedFor(base, products, signals, { limit, exclude }) {
   const body = {
     current: related.slim(base),
     recommendations: rows.map((row) => related.slim(row.product, row.why)),
-    heading: related.shelfHeading(base, rows),
+    // Judged on the related books only, so fill-up books never change it.
+    heading: related.shelfHeading(base, rows.some((r) => r.related) ? rows.filter((r) => r.related) : rows),
     basis: 'related',
     ai: aiIndex ? { books: aiIndex.n, updated_at: aiIndex.updatedAt, matched: near.length > 0 } : null,
   };
@@ -642,8 +644,9 @@ exports.handler = async (event) => {
       .split(',').map((v) => v.trim().toLowerCase()).filter(Boolean));
 
     if (event.queryStringParameters?.mode === 'related') {
-      const relLimit = Math.min(Math.max(Number(event.queryStringParameters?.limit) || 12, 1), 18);
-      const body = await relatedFor(base, products, signals, { limit: relLimit, exclude });
+      const relLimit = Math.min(Math.max(Number(event.queryStringParameters?.limit) || 12, 1), 24);
+      const fill = event.queryStringParameters?.fill === '1';
+      const body = await relatedFor(base, products, signals, { limit: relLimit, exclude, fill });
       const shown = removed.size ? { ...body, recommendations: body.recommendations.filter((p) => !isRemoved(p, removed)) } : body;
       return { statusCode: 200, headers: HEADERS, body: JSON.stringify(shown) };
     }
