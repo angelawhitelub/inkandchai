@@ -4,18 +4,20 @@
  * title and cached in KV catalog `warehouse:covers` { items: { <norm title>:
  * { img, at } } }:
  *   1. the catalogue: custom_products.title exactly -> image_url;
- *   2. otherwise a recent order's cart line with that title (its `img`, the
+ *   2. the same book under a slightly different title (book-lookup
+ *      findBookCover: same normalised identity, real covers only);
+ *   3. otherwise a recent order's cart line with that title (its `img`, the
  *      cover the shopper saw) -- shelf titles come from order lines.
  * A title with no cover anywhere is remembered as '' for MISS_RETRY_MS.
  */
 const { norm } = require('./warehouse-pick');
 const { coverUrl } = require('./order-cover');
 
-const KEY = 'warehouse:covers';
+const KEY = 'warehouse:covers:v2';   // v2: misses from before the findBookCover step are retried
 const MISS_RETRY_MS = 24 * 3600e3;
 const ORDER_DAYS = 60;
 
-async function coverMap(titles, { supabase, store, now = Date.now() }) {
+async function coverMap(titles, { supabase, store, now = Date.now(), ...deps }) {
   const cache = ((await store.get(KEY, { type: 'json' }).catch(() => null)) || {}).items || {};
   const want = new Map();
   for (const t of titles || []) {
@@ -35,6 +37,15 @@ async function coverMap(titles, { supabase, store, now = Date.now() }) {
         const img = coverUrl({ img: r.image_url });
         if (want.has(k) && img) { cache[k] = { img, at: new Date(now).toISOString() }; want.delete(k); changed = true; }
       }
+    }
+  }
+  // Same book under a slightly different title (book-lookup findBookCover: same
+  // normalised identity, real covers only; a box set never covers a single).
+  if (want.size) {
+    const find = deps.findBookCover || require('./book-lookup').findBookCover;
+    for (const [k, title] of [...want.entries()].slice(0, 40)) {
+      const img = coverUrl({ img: await find(title).catch(() => '') });
+      if (img) { cache[k] = { img, at: new Date(now).toISOString() }; want.delete(k); changed = true; }
     }
   }
   if (want.size) {

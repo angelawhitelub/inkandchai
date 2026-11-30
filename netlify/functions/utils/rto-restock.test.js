@@ -99,9 +99,9 @@ test('shelf covers: catalogue first, then a recent order line, cached; a miss is
       return api;
     },
   };
-  const m = await coverMap(['Ikigai', 'Atomic Habits', 'Unknown Book'], { supabase, store, now: Date.parse('2026-11-30T12:00:00Z') });
+  const m = await coverMap(['Ikigai', 'Atomic Habits', 'Unknown Book'], { supabase, store, now: Date.parse('2026-11-30T12:00:00Z'), findBookCover: async () => '' });
   assert.deepEqual(m, { Ikigai: 'https://inkandchai.in/images/ikigai.webp', 'Atomic Habits': 'https://cdn.example/ah.jpg' });
-  const again = await coverMap(['Ikigai', 'Atomic Habits', 'Unknown Book'], { supabase, store, now: Date.parse('2026-11-30T13:00:00Z') });
+  const again = await coverMap(['Ikigai', 'Atomic Habits', 'Unknown Book'], { supabase, store, now: Date.parse('2026-11-30T13:00:00Z'), findBookCover: async () => '' });
   assert.deepEqual(again, m);
   assert.equal(catalogueAsks, 1);                     // all cached, the miss included
   assert.equal(orderAsks, 1);
