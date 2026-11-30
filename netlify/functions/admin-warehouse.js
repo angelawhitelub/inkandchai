@@ -149,7 +149,11 @@ async function handle(event, deps = {}) {
         return json(200, { ok: true, ...out, printed_count: Object.keys(done).length, last_print: last ? { at: last.at, orders: (last.order_ids || []).length } : null });
       }
       const items = Object.values(inv).sort((a, b) => a.title.localeCompare(b.title));
-      return json(200, { ok: true, inventory: items, books: items.reduce((n, i) => n + i.qty, 0) });
+      // Covers by title (utils/warehouse-covers, cached); never holds the shelf up.
+      let covers = {};
+      try { covers = await (deps.coverMap || require('./utils/warehouse-covers').coverMap)(items.map((i) => i.title), { supabase: deps.db || db(), store: s }); }
+      catch (e) { console.warn('[admin-warehouse] covers:', e.message); }
+      return json(200, { ok: true, inventory: items.map((i) => (covers[i.title] ? { ...i, img: covers[i.title] } : i)), books: items.reduce((n, i) => n + i.qty, 0) });
     }
     if (event.httpMethod !== 'POST') return json(405, { error: 'GET or POST' });
 

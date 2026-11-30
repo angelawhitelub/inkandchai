@@ -260,8 +260,8 @@
       if (!state.shelf.length) { list.innerHTML = '<div class="card empty">The shelf is empty. Add books from a photo first.<br><button class="btn sm" data-go="add" style="margin-top:12px">📷 Add books</button></div><div id="rtoBox" style="margin-top:18px"></div>'; wireGo(list); loadRto(list.querySelector('#rtoBox')); return; }
       list.innerHTML = `<div class="toolbar"><p><b>${plural(r.books, 'book')}</b> · ${plural(state.shelf.length, 'title')}</p>
         <input type="search" id="filter" placeholder="Find a book"></div>
-        <div class="card shelf-rows" id="rows">${state.shelf.map((b) => `<div class="book" style="grid-template-columns:1fr auto;align-items:center" data-t="${esc(b.title)}">
-          <div class="t">${esc(b.title)}</div>
+        <div class="card shelf-rows" id="rows">${state.shelf.map((b) => `<div class="book" style="grid-template-columns:auto 1fr auto;align-items:center" data-t="${esc(b.title)}">
+          ${cover(b)}<div class="t">${esc(b.title)}</div>
           <div class="row">${stepper(b.qty, 'data-qty')}<button class="btn sm danger" data-del aria-label="Remove">✕</button></div></div>`).join('')}</div>
         <button class="btn block danger" id="clearShelf" style="margin-top:10px">Empty the whole shelf</button>
         <div id="rtoBox" style="margin-top:18px"></div>`;
@@ -294,6 +294,14 @@
     } catch (e) { if (!e.quiet) app.querySelector('#list').innerHTML = '<div class="card empty">⚠️ ' + esc(e.message) + '</div>'; }
   }
 
+  // A cover beside a title; a plain tile with the first letter when none is known.
+  function cover(b, size) {
+    const cls = 'cov' + (size ? ' ' + size : '');
+    return b && b.img
+      ? `<img class="${cls}" src="${esc(b.img)}" alt="" loading="lazy" decoding="async" onerror="this.classList.add('none');this.removeAttribute('src')">`
+      : `<span class="${cls} none">${esc(String((b && b.title) || '?').replace(/^[^\p{L}\p{N}]+/u, '').charAt(0) || '?')}</span>`;
+  }
+
   // ── RTO returns (rto-restock-scheduled puts their books on the shelf) ─────
   async function loadRto(box) {
     if (!box) return;
@@ -311,7 +319,7 @@
           <div class="shelf-rows">${earlier.slice(0, 150).map(rtoRow).join('')}</div></details>` : ''}`;
       function rtoRow(e) { return `<div class="order" data-rto="${esc(e.order_id)}" style="grid-template-columns:1fr auto">
           <div><div class="row" style="justify-content:space-between"><span class="id">${esc(e.order_id)}</span><span class="small muted">${esc(e.courier || '')}</span></div>
-          <ul>${(e.books || []).map((b) => `<li>${b.qty} × ${esc(b.title)}</li>`).join('') || '<li class="muted">no books listed</li>'}</ul>
+          <ul class="rto-books">${(e.books || []).map((b) => `<li>${cover(b, 'sm')}<span>${b.qty} × ${esc(b.title)}</span></li>`).join('') || '<li class="muted">no books listed</li>'}</ul>
           <div class="small muted">back ${esc(when(e.back_seen_at))}${e.stocked_at ? ' · on the shelf ' + esc(when(e.stocked_at)) : ''}</div></div>
           <div>${e.stocked_at ? '<span class="small" style="color:var(--green,#2f7d32)">✓ added</span>' : (e.books || []).length ? '<button class="btn sm" data-rto-add>Add to shelf</button>' : ''}</div></div>`; }
       box.querySelectorAll('[data-rto-add]').forEach((btn) => {

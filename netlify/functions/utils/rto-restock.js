@@ -35,7 +35,7 @@ const KEEP = 1500;
 
 /** Pure: the books of an RTO parcel, for the shelf. */
 function shelfItems(order) {
-  return itemsOf(order).map((i) => ({ title: String(i.title || '').trim(), qty: Math.max(1, Number(i.qty) || 1) })).filter((i) => i.title);
+  return itemsOf(order).map((i) => ({ title: String(i.title || '').trim(), qty: Math.max(1, Number(i.qty) || 1), ...(i.img ? { img: i.img } : {}) })).filter((i) => i.title);
 }
 
 async function readLog(store) {

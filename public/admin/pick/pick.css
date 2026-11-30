@@ -167,3 +167,11 @@ select { border: 1px solid var(--line-strong); background: var(--surface); borde
   .shelf-rows { grid-template-columns: 1fr 1fr 1fr; }
   .shelf-rows .book:nth-child(3) { border-top: 0; }
 }
+
+/* Book covers (shelf + RTO returns) */
+.cov { width: 44px; height: 64px; object-fit: cover; border-radius: 4px; background: var(--line); display: block; flex: none; box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+.cov.sm { width: 28px; height: 40px; border-radius: 3px; }
+.cov.none { display: grid; place-items: center; font-weight: 700; color: var(--muted, #8a8172); font-size: 18px; box-shadow: none; }
+.cov.sm.none { font-size: 12px; }
+.rto-books li { display: flex; align-items: center; gap: 8px; margin: 4px 0; list-style: none; }
+.rto-books { padding-left: 0; }

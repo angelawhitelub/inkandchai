@@ -84,3 +84,25 @@ test('a dry run changes nothing', async () => {
   assert.equal(store.m.has('warehouse:inventory'), false);
   assert.deepEqual((await store.get('warehouse:rto-returns')).orders, {});
 });
+
+test('shelf covers: catalogue first, then a recent order line, cached; a miss is remembered', async () => {
+  const { coverMap } = require('./warehouse-covers');
+  const store = memStore();
+  let catalogueAsks = 0, orderAsks = 0;
+  const supabase = {
+    from: (t) => {
+      const api = {
+        select: () => api, gte: () => api, order: () => api,
+        in: async (_c, titles) => { catalogueAsks += 1; return { data: titles.filter((x) => x === 'Ikigai').map((title) => ({ title, image_url: '/images/ikigai.webp' })) }; },
+        range: async () => { orderAsks += 1; return { data: [{ cart_items: [{ title: 'Atomic Habits', img: 'https://cdn.example/ah.jpg' }] }] }; },
+      };
+      return api;
+    },
+  };
+  const m = await coverMap(['Ikigai', 'Atomic Habits', 'Unknown Book'], { supabase, store, now: Date.parse('2026-11-30T12:00:00Z') });
+  assert.deepEqual(m, { Ikigai: 'https://inkandchai.in/images/ikigai.webp', 'Atomic Habits': 'https://cdn.example/ah.jpg' });
+  const again = await coverMap(['Ikigai', 'Atomic Habits', 'Unknown Book'], { supabase, store, now: Date.parse('2026-11-30T13:00:00Z') });
+  assert.deepEqual(again, m);
+  assert.equal(catalogueAsks, 1);                     // all cached, the miss included
+  assert.equal(orderAsks, 1);
+});
