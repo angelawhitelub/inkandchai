@@ -202,7 +202,7 @@ function panel({ rows, ship }) {
     calls.push(`${opts.method || 'GET'} ${path}${opts.body ? ' ' + JSON.stringify(opts.body) : ''}`);
     if (path.startsWith('/order/list')) return { httpStatus: 200, data: { data: { records: rows } } };
     if (path.startsWith('/warehouse/list')) return { httpStatus: 200, data: { data: { records: [{ id: 262955, is_default: '0' }, { id: 283067, is_default: '1' }] } } };
-    if (path === '/ship/api/ship') return ship;
+    if (path === '/ship/api/ship') return typeof ship === 'function' ? ship(opts.body) : ship;
     throw new Error('unexpected ' + path);
   };
   return { call, calls };
@@ -216,12 +216,37 @@ test('panel ship: exact Pending row, default warehouse, Surface 0.5 kg, AWB back
     ship: { httpStatus: 200, data: { status: true, data: { status: 'booked', awb_number: 143449612000001, courier_name: 'Surface Xpressbees 0.5 K.G' } } },
   });
   const r = await ps.shipPendingRow(p.call, 'IC-20261116-YAFIG', '1');
-  assert.deepEqual(r, { awb_number: '143449612000001', courier_name: 'Surface Xpressbees 0.5 K.G', panel_id: 81010172 });
+  assert.deepEqual(r, { awb_number: '143449612000001', courier_name: 'Surface Xpressbees 0.5 K.G', panel_id: 81010172, auto_pickup: true });
   assert.match(p.calls[0], /order_ids=IC-20261116-YAFIG&fulfillment=new/);
   const ship = p.calls.find((c) => c.startsWith('POST /ship/api/ship'));
   const body = JSON.parse(ship.slice('POST /ship/api/ship '.length));
   assert.deepEqual(body.order_id, [81010172]);
   assert.equal(body.pickup_warehouse_id, 283067); assert.equal(body.courier_id, 1); assert.equal(body.queue, '0');
+  assert.equal(body.request_auto_pickup, 'yes', 'pickup is requested, so the AWB does not wait in Ready to Ship');
+});
+
+test('panel ship: refused with auto pickup and nothing created -> one retry the old way', async () => {
+  ps._reset();
+  const rows = [{ id: 5, order_id: 'IC-A', fulfillment_status: 'new', awb_numbers: '' }];
+  const p = panel({ rows, ship: (b) => (b.request_auto_pickup === 'yes'
+    ? { httpStatus: 200, data: { status: false, message: 'auto pickup not allowed' } }
+    : { httpStatus: 200, data: { status: true, data: { status: 'booked', awb_number: 143449612000002 } } }) });
+  const base = p.call;
+  const call = async (path, o) => (path.startsWith('/shipment/list') ? { httpStatus: 200, data: { data: { records: [] } } } : base(path, o));
+  const r = await ps.shipPendingRow(call, 'IC-A', 1, { wait: async () => {} });
+  assert.equal(r.awb_number, '143449612000002'); assert.equal(r.auto_pickup, false);
+  assert.equal(p.calls.filter((c) => c.startsWith('POST /ship/api/ship')).length, 2);
+  // no retry when the row is no longer a clean Pending row
+  ps._reset();
+  let n = 0;
+  const q = panel({ rows, ship: () => ({ httpStatus: 200, data: { status: false, message: 'auto pickup not allowed' } }) });
+  const call2 = async (path, o) => {
+    if (path.startsWith('/shipment/list')) return { httpStatus: 200, data: { data: { records: [] } } };
+    if (path.startsWith('/order/list') && (n += 1) > 1) return { httpStatus: 200, data: { data: { records: [{ ...rows[0], awb_numbers: '1434' }] } } };
+    return q.call(path, o);
+  };
+  await assert.rejects(ps.shipPendingRow(call2, 'IC-A', 1, { wait: async () => {} }), /auto pickup not allowed/);
+  assert.equal(q.calls.filter((c) => c.startsWith('POST /ship/api/ship')).length, 1);
 });
 
 test('panel ship: never ships a row that is gone, already has an AWB, or is not Pending', async () => {

@@ -450,6 +450,9 @@ async function processOrders(ids, opts = {}) {
         order_id: orderId, awb,
         booked_as: built._meta.booked_as,
         via,
+        // Panel Ship that had to fall back to request_auto_pickup 'no':
+        // the AWB waits in the panel's Ready to Ship until Mark Ready.
+        needs_mark_ready: res.auto_pickup === false ? true : undefined,
         cancelled_awb: cancelled ? cancelled.awb : undefined,
         courier_name: update.courier_name,
         courier_charges: courier.total_charges,

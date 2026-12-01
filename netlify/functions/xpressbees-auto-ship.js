@@ -416,7 +416,9 @@ function summaryLines(job) {
   else {
     const stop = { wallet: 'stopped, the wallet ran out', auth: 'stopped, could not sign in to XpressBees', error: `stopped on an error: ${esc(job.error || '')}` }[job.stop_reason];
     const viaPanel = (job.booked || []).filter((b) => b.via === 'panel').length;
+    const markReady = (job.booked || []).filter((b) => b.needs_mark_ready).map((b) => b.order_id);
     out.push(`4. Booked <b>${(job.booked || []).length}</b>${viaPanel ? ` (${viaPanel} shipped from the panel's Pending, where the Sales Channel had put them)` : ''}${(job.failed || []).length ? `, ${(job.failed || []).length} failed — ${failReasons(job.failed)}` : ''}${(job.not_attempted || []).length ? `, ${job.not_attempted.length} not sent` : ''}${stop ? ` — ${RED(stop)}` : ''}.`);
+    if (markReady.length) out.push(`4b. ${RED(`${markReady.length} need Mark Ready`)} in the XpressBees panel (Ready to Ship): the panel would not take an automatic pickup for ${esc(markReady.slice(0, 20).join(', '))}${markReady.length > 20 ? ' …' : ''}.`);
   }
   if (dry) out.push(`5. NimbusPost: would push ${n.would_push || 0} unserviceable order(s).`);
   else if (!(job.np_ids || []).length) out.push('5. NimbusPost: nothing to push.');
