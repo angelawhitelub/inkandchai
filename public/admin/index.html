@@ -1222,6 +1222,7 @@ select,input,textarea{font-size:1rem;}
     <button class="filter-btn" data-status="preorder_waiting" onclick="setFilter(this,'preorder_waiting')" style="border-color:rgba(232,160,48,0.5);color:#e8a030;" title="Open orders holding a book whose release day is still ahead — do not ship before it">📅 Pre-orders</button>
     <button class="filter-btn" data-status="cancelled" onclick="setFilter(this,'cancelled')">Cancelled</button>
     <button class="filter-btn" data-status="cancel_requested" onclick="setFilter(this,'cancel_requested')" style="border-color:rgba(232,160,48,0.5);color:var(--orange);" title="Live orders where the customer requested cancellation (request only — not yet cancelled)">⏳ Cancel Requests</button>
+    <button class="filter-btn" data-status="__duplicates" onclick="setFilter(this,'__duplicates')" style="border-color:rgba(224,96,96,0.5);color:var(--red);" title="Orders held as possible duplicates: same phone and books within 72 h of another live order. No courier ships them until you cancel one or press Not a duplicate.">⛔ Duplicates <span id="dupHoldsCount"></span></button>
     <input type="date" id="dateFrom" onchange="applyFilters()" title="From date"/>
     <span class="date-sep">→</span>
     <input type="date" id="dateTo" onchange="applyFilters()" title="To date"/>
@@ -4268,8 +4269,13 @@ async function loadDupHolds(force) {
     const next = new Map((d.holds || []).map(h => [String(h.order_id).toUpperCase(), h]));
     const changed = next.size !== _dupHolds.size || [...next.keys()].some(k => !_dupHolds.has(k));
     _dupHolds = next;
-    if (changed) _drawTable();
+    showDupHoldsCount();
+    if (changed) { if (currentFilter === '__duplicates') applyFilters(); else _drawTable(); }
   } catch (e) { console.warn('duplicate holds:', e.message); }
+}
+function showDupHoldsCount() {
+  const el = document.getElementById('dupHoldsCount');
+  if (el) el.innerHTML = _dupHolds.size ? `<span style="background:var(--red);color:#fff;border-radius:8px;padding:0 5px;font-size:0.85em;">${_dupHolds.size}</span>` : '';
 }
 function dupHoldBadge(o) {
   const id = String(o.razorpay_order_id || o.id || '').toUpperCase();
@@ -4289,7 +4295,8 @@ async function dupAllow(id, btn) {
     if (!res.ok) throw new Error(d.error || ('HTTP ' + res.status));
     _dupHolds = new Map((d.holds || []).map(h => [String(h.order_id).toUpperCase(), h]));
     _dupHoldsAt = Date.now();
-    _drawTable();
+    showDupHoldsCount();
+    if (currentFilter === '__duplicates') applyFilters(); else _drawTable();
   } catch (e) {
     alert('Could not allow: ' + e.message);
     if (btn) { btn.disabled = false; btn.textContent = '✅ Not a duplicate — allow shipping'; }
@@ -7132,7 +7139,7 @@ async function fetchOrdersPage(pageNum, limit, filterSnapshot = currentFilter) {
     // them to refund_pending → refunded/refund_failed. Fetch the whole family or
     // the tab shows COD orders only.
     params.set('statuses', CANCELLED_FAMILY.join(','));
-  } else if (filterSnapshot && filterSnapshot !== '__unshipped' && filterSnapshot !== '__in_transit' && filterSnapshot !== '__delivery_failed' && filterSnapshot !== '__delivery_replied' && filterSnapshot !== 'partial_cod_pending' && filterSnapshot !== 'online_pending' && filterSnapshot !== 'cw_only' && filterSnapshot !== 'preorder_waiting' && filterSnapshot !== 'cancel_requested') {
+  } else if (filterSnapshot && filterSnapshot !== '__unshipped' && filterSnapshot !== '__in_transit' && filterSnapshot !== '__delivery_failed' && filterSnapshot !== '__delivery_replied' && filterSnapshot !== 'partial_cod_pending' && filterSnapshot !== 'online_pending' && filterSnapshot !== 'cw_only' && filterSnapshot !== 'preorder_waiting' && filterSnapshot !== 'cancel_requested' && filterSnapshot !== '__duplicates') {
     params.set('status', filterSnapshot);
   }
   const res = await fetch(`/.netlify/functions/get-orders?${params}`, {
@@ -8375,6 +8382,7 @@ function setFilter(el, status) {
     document.querySelectorAll('#cancelledSubBar .sub-btn').forEach(b => b.classList.remove('active'));
     document.querySelector('#cancelledSubBar .sub-btn[data-range=""]')?.classList.add('active');
   }
+  if (status === '__duplicates') loadDupHolds(true);
   // The complete order set is already in memory. Filtering locally is instant
   // and, unlike the old network reload, cannot make a search result disappear.
   applyFilters();
@@ -8540,6 +8548,7 @@ function applyFilters() {
     if (currentFilter === 'partial_cod_pending' && !isPartialOrder(o)) return false;
     if (currentFilter === 'online_pending' && !isPendingOnlineOrder(o)) return false;
     if (currentFilter === 'cancel_requested' && !hasOpenCancelRequest(o)) return false;
+    if (currentFilter === '__duplicates' && !_dupHolds.has(String(o.razorpay_order_id || o.id || '').toUpperCase())) return false;
     if (currentFilter === 'preorder_waiting') {
       if (!orderPreorder(o).waiting) return false;
       if (['cancelled', 'refunded', 'refund_pending'].includes(String(o.status || '').toLowerCase())) return false;
