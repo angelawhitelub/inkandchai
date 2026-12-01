@@ -1195,8 +1195,9 @@ function injectRowStyles() {
     .iac-row-track{display:flex;gap:.9rem;overflow-x:auto;scroll-snap-type:x proximity;scroll-behavior:smooth;
       -webkit-overflow-scrolling:touch;scrollbar-width:none;padding:.2rem .1rem .4rem}
     .iac-row-track::-webkit-scrollbar{display:none}
-    .iac-row .iac-rel-card{flex:0 0 138px;scroll-snap-align:start}
-    .iac-row .iac-rel-cover{border-radius:8px;margin-bottom:.4rem}
+    .iac-row .iac-rel-card{flex:0 0 138px;width:138px;min-width:0;max-width:138px;scroll-snap-align:start}
+    .iac-row .iac-rel-cover{border-radius:8px;margin-bottom:.4rem;width:100%;aspect-ratio:2/3}
+    .iac-row .iac-rel-cover img{width:100%;height:100%;max-width:100%;object-fit:contain}
     .iac-row .iac-rel-name{font-size:.76rem}
     .iac-row .iac-rel-author{font-size:.64rem}
     .iac-row .iac-rel-price{font-size:.76rem}
@@ -1206,7 +1207,7 @@ function injectRowStyles() {
     .iac-row-btn.prev{left:-.6rem}.iac-row-btn.next{right:-.6rem}
     .iac-row-btn:disabled{opacity:0;pointer-events:none}
     @media (hover:none),(max-width:760px){.iac-row-btn{display:none}}
-    @media (max-width:560px){.iac-row .iac-rel-card{flex-basis:108px}.iac-row h2{font-size:1.2rem}}
+    @media (max-width:560px){.iac-row .iac-rel-card{flex-basis:108px;width:108px;max-width:108px}.iac-row h2{font-size:1.2rem}}
   `;
   document.head.appendChild(style);
 }
