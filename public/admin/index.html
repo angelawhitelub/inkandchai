@@ -7764,12 +7764,35 @@ function amzDownload(list) {
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
   return name;
 }
+function amzExtSend(list) {
+  return new Promise((resolve) => {
+    const id = 'amz-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
+    const on = (e) => {
+      if (e.source !== window || !e.data || e.data.iacAmazonCart !== 'ack' || e.data.id !== id) return;
+      window.removeEventListener('message', on); clearTimeout(t); resolve(e.data);
+    };
+    const t = setTimeout(() => { window.removeEventListener('message', on); resolve(null); }, 3000);
+    window.addEventListener('message', on);
+    window.postMessage({ iacAmazonCart: 'list', id, list }, location.origin);
+  });
+}
 async function amzSend(books, source, btn) {
   if (!books.length) { alert('No books to search.'); return; }
   const list = { source, created_at: new Date().toISOString(), books };
   const old = btn ? btn.textContent : '';
   if (btn) { btn.disabled = true; btn.textContent = '🛒 Sending…'; }
   const reset = () => { if (btn) setTimeout(() => { btn.disabled = false; btn.textContent = old; }, 2500); };
+  // The Ink & Chai Amazon cart extension (in this Chrome, signed in as the
+  // owner) takes the list first; ~/Downloads/amazon-cart/chrome-extension.
+  if (document.documentElement.dataset.iacAmazonExt) {
+    const out = await amzExtSend(list);
+    if (out && out.ok) {
+      if (btn) btn.textContent = '✓ Sent ' + books.length;
+      alert('🛒 Sent ' + books.length + ' book' + (books.length === 1 ? '' : 's') + ' to the Amazon cart extension' + (out.ahead ? ' (' + out.ahead + ' list ahead of it)' : '') + '.\n\nIt works in an Amazon tab of this Chrome, signed in as you; the report opens when it is done. Nothing is ordered until you check out yourself.');
+      reset(); return;
+    }
+    if (out && out.error) { alert('Amazon cart extension: ' + out.error); reset(); return; }
+  }
   try {
     // Straight to the helper when Chrome allows this page to reach the Mac.
     const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 1500);
