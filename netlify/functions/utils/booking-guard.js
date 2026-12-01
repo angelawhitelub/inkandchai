@@ -24,6 +24,9 @@
  *      (3 and 4 lift only for orders the admin NAMES in released_elsewhere,
  *      after cancelling them in that panel; never for an "all" run)
  *   5. the XpressBees panel cannot be read            -> refuse (fail closed)
+ *   6. a possible duplicate (same phone, same books, an earlier live order
+ *      within 72 h; utils/duplicate-orders)         -> refuse until admin
+ *      cancels it or marks it "Not a duplicate". Fails OPEN on a read error.
  *
  * Usage, like preorderChecker:
  *   const guard = await bookingGuard({ courier: 'ekart' });
@@ -162,8 +165,21 @@ async function bookingGuard({ courier, released = [], deps = {} } = {}) {
     blockAll.unavailable = out.reason;
     return blockAll;
   }
-  const check = (order, opts) => blockReason(order, courier, index.get(baseOrderNumber(orderKey(order))), releasedSet, opts);
+  // Duplicates (rule 6). Tests that stub the panel get no database read unless
+  // they pass deps.duplicates; a read error holds nothing (fails open).
+  let dups = new Map();
+  const dupLoader = deps.duplicates || (deps.panelOrders ? null : () => require('./duplicate-orders').duplicateHolds());
+  if (dupLoader) {
+    try { dups = (await dupLoader()) || new Map(); } catch (e) { console.warn('[booking-guard] duplicate check skipped:', e.message); }
+  }
+  const check = (order, opts) => {
+    const block = blockReason(order, courier, index.get(baseOrderNumber(orderKey(order))), releasedSet, opts);
+    if (block || (opts && opts.rebookingAwb)) return block;
+    const d = dups.get(orderKey(order).toUpperCase());
+    return d ? { kind: 'possible_duplicate', reason: require('./duplicate-orders').holdReason(d), of: d.of } : null;
+  };
   check.panelRows = index.size;
+  check.duplicates = dups.size;
   return check;
 }
 

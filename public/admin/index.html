@@ -4253,6 +4253,48 @@ const NPU_PAY_FILTERS = [
   ['missing_cod', 'Missing book · original COD'],
   ['repl_other', 'Replacement · other reason (wrong / damaged…)'],
 ];
+// Possible duplicate orders (admin-duplicate-orders, 1 Dec 2026): same phone,
+// same books within 72 h of an earlier live order. Every courier path refuses
+// them until cancelled or marked "Not a duplicate".
+let _dupHolds = new Map();
+let _dupHoldsAt = 0;
+async function loadDupHolds(force) {
+  if (!force && Date.now() - _dupHoldsAt < 120000) return;
+  _dupHoldsAt = Date.now();
+  try {
+    const res = await adminFetch('/.netlify/functions/admin-duplicate-orders');
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.error || ('HTTP ' + res.status));
+    const next = new Map((d.holds || []).map(h => [String(h.order_id).toUpperCase(), h]));
+    const changed = next.size !== _dupHolds.size || [...next.keys()].some(k => !_dupHolds.has(k));
+    _dupHolds = next;
+    if (changed) _drawTable();
+  } catch (e) { console.warn('duplicate holds:', e.message); }
+}
+function dupHoldBadge(o) {
+  const id = String(o.razorpay_order_id || o.id || '').toUpperCase();
+  const h = _dupHolds.get(id);
+  if (!h) return '';
+  return `<div style="margin-top:0.4rem;padding:0.4rem 0.5rem;border-radius:6px;background:#fdecea;color:#8a1f11;font-size:0.74rem;line-height:1.4;">
+    ⛔ <b>Possible duplicate</b> of <a href="#" onclick="const b=document.getElementById('searchBox');if(b){b.value='${esc(h.of)}';applyFilters();}return false;" style="color:inherit;text-decoration:underline;">${esc(h.of)}</a> (${esc(String(h.of_status || '').replace(/_/g,' '))}, same books, ${esc(String(h.hours))} h apart). Not shipped by any courier until you cancel it or allow it.
+    <button type="button" onclick="dupAllow('${esc(id)}', this)" style="display:block;margin-top:0.35rem;font-size:0.72rem;padding:0.3rem 0.55rem;border-radius:6px;border:1px solid #8a1f11;background:#fff;color:#8a1f11;cursor:pointer;">✅ Not a duplicate — allow shipping</button>
+  </div>`;
+}
+async function dupAllow(id, btn) {
+  if (!confirm(id + ' will be allowed to ship even though it looks like a duplicate. Continue?')) return;
+  if (btn) { btn.disabled = true; btn.textContent = 'Allowing…'; }
+  try {
+    const res = await adminFetch('/.netlify/functions/admin-duplicate-orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'allow', order_id: id }) });
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.error || ('HTTP ' + res.status));
+    _dupHolds = new Map((d.holds || []).map(h => [String(h.order_id).toUpperCase(), h]));
+    _dupHoldsAt = Date.now();
+    _drawTable();
+  } catch (e) {
+    alert('Could not allow: ' + e.message);
+    if (btn) { btn.disabled = false; btn.textContent = '✅ Not a duplicate — allow shipping'; }
+  }
+}
 // Google Maps address check saved on the order (cod-order, 1 Dec 2026).
 function addrCheckBadge(o) {
   const items = Array.isArray(o && o.cart_items) ? o.cart_items : [];
@@ -8586,6 +8628,7 @@ function renderTable() {
 
 function _drawTable() {
   const body = document.getElementById('ordersBody');
+  if (Date.now() - _dupHoldsAt > 120000) loadDupHolds();
 
   // Preserve scroll position — prevents page jumping to top on redraw
   const savedY = window.scrollY;
@@ -8791,6 +8834,7 @@ function _drawTable() {
       <td class="addr-cell" data-label="Deliver to" style="max-width:220px;line-height:1.55;">
         ${esc(o.customer_address || '—')}
         ${addrCheckBadge(o)}
+        ${dupHoldBadge(o)}
         ${orderIsUnshipped(o) ? `<div style="margin:0.5rem 0;"><button class="btn-outline" type="button" onclick="iacFixAddress('${esc(o.id)}',this)" style="font-size:0.8rem;padding:0.5rem 0.7rem;letter-spacing:normal;color:#284d3b;background:#edf6ef;border-color:#9dbca8;">✨ AI fix address / PIN</button><div data-address-result role="status" style="font-size:0.82rem;line-height:1.5;margin-top:0.4rem;color:#344054;"></div></div>` : ''}
         ${orderIsUnshipped(o) ? `<button onclick="npShipOrder('${esc(o.razorpay_order_id||o.id)}', this)" title="Create shipment on NimbusPost and get AWB automatically"
           style="display:block;margin-top:0.5rem;background:rgba(201,168,76,0.08);border:1px solid rgba(201,168,76,0.4);color:var(--gold);padding:0.32rem 0.7rem;font-size:0.55rem;letter-spacing:0.18em;text-transform:uppercase;cursor:pointer;font-family:'Manrope',sans-serif;transition:all 0.2s;width:100%;"

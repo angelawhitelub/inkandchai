@@ -571,7 +571,17 @@ async function loadOrders(supabase) {
 
   // Belt and braces: the status filter above already excludes these, but the
   // cost of one more test is nothing against shipping an unpaid order.
-  return (data || []).filter((o) => !isPaymentPending(o.status));
+  const rows = (data || []).filter((o) => !isPaymentPending(o.status));
+  // Possible duplicates (same phone + books within 72 h of an earlier live
+  // order) stay out of the feed, like every booking path (utils/booking-guard
+  // rule 6). A read error holds nothing.
+  try {
+    const holds = await require('./utils/duplicate-orders').duplicateHolds();
+    if (holds.size) return rows.filter((o) => !holds.has(String(o.razorpay_order_id || o.id || '').toUpperCase()));
+  } catch (e) {
+    console.warn('[woo-channel] duplicate check skipped:', e.message);
+  }
+  return rows;
 }
 
 /**
