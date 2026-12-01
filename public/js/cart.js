@@ -1095,7 +1095,7 @@ async function initRelatedShelf() {
 // their own browser only (localStorage, nothing is sent anywhere).
 const IAC_HISTORY_KEY = 'iac_recently_viewed';
 const IAC_HISTORY_MAX = 30;
-const IAC_EXTRA_SHOW = 12;
+const IAC_EXTRA_SHOW = 20;   // one swipeable row, so it can run longer
 
 /** Host for the extra shelves, just above the footer, in a fixed order. */
 function pdpExtraHost() {
@@ -1162,8 +1162,53 @@ function recordProductView() {
 function fillPdpShelf(section, headingHtml, books) {
   if (!section || !books.length) return;
   injectRelStyles();
-  section.innerHTML = `<h2 style="display:flex;align-items:baseline;justify-content:space-between;gap:1rem;flex-wrap:wrap">${headingHtml}</h2><div class="iac-rel-grid">${books.map(relCardHtml).join('')}</div>`;
+  injectRowStyles();
+  section.classList.add('iac-row');
+  section.innerHTML = `<h2 style="display:flex;align-items:baseline;justify-content:space-between;gap:1rem;flex-wrap:wrap">${headingHtml}</h2>`
+    + '<div class="iac-row-wrap"><button type="button" class="iac-row-btn prev" aria-label="Scroll left">‹</button>'
+    + `<div class="iac-row-track">${books.map(relCardHtml).join('')}</div>`
+    + '<button type="button" class="iac-row-btn next" aria-label="Scroll right">›</button></div>';
   section.hidden = false;
+  const track = section.querySelector('.iac-row-track');
+  const prev = section.querySelector('.iac-row-btn.prev');
+  const next = section.querySelector('.iac-row-btn.next');
+  const sync = () => {
+    prev.disabled = track.scrollLeft <= 4;
+    next.disabled = track.scrollLeft + track.clientWidth >= track.scrollWidth - 4;
+  };
+  prev.addEventListener('click', () => track.scrollBy({ left: -track.clientWidth * 0.85, behavior: 'smooth' }));
+  next.addEventListener('click', () => track.scrollBy({ left: track.clientWidth * 0.85, behavior: 'smooth' }));
+  track.addEventListener('scroll', sync, { passive: true });
+  window.addEventListener('resize', sync);
+  sync();
+}
+
+// Amazon-style single row: small covers, swipe on touch, arrows on desktop.
+function injectRowStyles() {
+  if (document.getElementById('iacRowStyles')) return;
+  const style = document.createElement('style');
+  style.id = 'iacRowStyles';
+  style.textContent = `
+    .iac-row{padding-bottom:1.6rem}
+    .iac-row h2{font-size:1.4rem;margin-bottom:.9rem}
+    .iac-row-wrap{position:relative}
+    .iac-row-track{display:flex;gap:.9rem;overflow-x:auto;scroll-snap-type:x proximity;scroll-behavior:smooth;
+      -webkit-overflow-scrolling:touch;scrollbar-width:none;padding:.2rem .1rem .4rem}
+    .iac-row-track::-webkit-scrollbar{display:none}
+    .iac-row .iac-rel-card{flex:0 0 138px;scroll-snap-align:start}
+    .iac-row .iac-rel-cover{border-radius:8px;margin-bottom:.4rem}
+    .iac-row .iac-rel-name{font-size:.76rem}
+    .iac-row .iac-rel-author{font-size:.64rem}
+    .iac-row .iac-rel-price{font-size:.76rem}
+    .iac-row-btn{position:absolute;top:calc(50% - 2.6rem);transform:translateY(-50%);z-index:2;width:38px;height:64px;
+      border:1px solid var(--border,rgba(138,106,31,.3));border-radius:8px;background:var(--panel,#fff);color:inherit;
+      font-size:1.7rem;line-height:1;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.12)}
+    .iac-row-btn.prev{left:-.6rem}.iac-row-btn.next{right:-.6rem}
+    .iac-row-btn:disabled{opacity:0;pointer-events:none}
+    @media (hover:none),(max-width:760px){.iac-row-btn{display:none}}
+    @media (max-width:560px){.iac-row .iac-rel-card{flex-basis:108px}.iac-row h2{font-size:1.2rem}}
+  `;
+  document.head.appendChild(style);
 }
 
 async function initNewArrivalsShelf() {
