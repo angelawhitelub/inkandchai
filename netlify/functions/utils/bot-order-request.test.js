@@ -279,6 +279,23 @@ test('YES on a COD draft pushes it to Orders once and tells the owner', async ()
   assert.equal(pushed.length, 1, 'a second YES pushes nothing');
 });
 
+test('a number that refused a COD parcel is held, not pushed as COD (RTO analysis 1 Dec)', async () => {
+  for (const [gate, why] of [
+    [{ blocked: true, code: 'cod_blocked_rto', rtoCount: 2 }, /refused a COD parcel before \(2 RTO\)/],
+    [{ blocked: true, code: 'cod_blocked_manual' }, /on the COD blocklist/],
+  ]) {
+    const db = fakeDb();
+    let pushes = 0;
+    const asked = [];
+    const { d, sent } = deps(db, { codGate: async (_db, q) => { asked.push(q.phone); return gate; }, pushOrder: async () => { pushes++; return { ok: true }; } });
+    await draftOrderRequest(d, PHONE, ARGS);
+    await confirmDraftOrder(d, PHONE, 'confirm');
+    assert.equal(pushes, 0);
+    assert.equal(asked.length, 1);
+    assert.match(sent[0], why);
+  }
+});
+
 test('prepaid is not pushed on YES: it waits for the payment', async () => {
   const db = fakeDb();
   let pushes = 0;

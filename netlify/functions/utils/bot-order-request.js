@@ -580,10 +580,16 @@ async function confirmDraftOrder(deps, phone, decision) {
   let pushNote = '';
   if (row.payment_mode !== 'prepaid' && deps.pushOrder) {
     let hold = priceNeeded ? 'no price yet — a title is not in the catalogue' : autoPushHold(pricing);
-    // The owner's COD blocklist (admin 🚫 Block COD): never auto-pushed as COD.
+    // Same COD rules as checkout (owner's blocklist + a refused COD parcel
+    // before): never auto-pushed as COD. RTO analysis 1 Dec 2026: bot orders
+    // only checked the manual list, so numbers that had refused a COD parcel
+    // still got COD here (e.g. IC-W-20261105-0EPGC).
     if (!hold) {
-      const { readBlocklist, blocklistMatch } = require('./cod-risk');
-      if (blocklistMatch(await (deps.readBlocklist || readBlocklist)(), { phone: row.customer_phone })) hold = 'this number is on the COD blocklist — ask for prepaid';
+      const { codGate } = require('./cod-risk');
+      const gate = await (deps.codGate || codGate)(db, { phone: row.customer_phone });
+      if (gate && gate.blocked) hold = gate.code === 'cod_blocked_rto'
+        ? `this number refused a COD parcel before (${gate.rtoCount} RTO) — ask for prepaid`
+        : 'this number is on the COD blocklist — ask for prepaid';
     }
     if (hold) pushNote = `⚠️ Not pushed automatically: ${hold}. Check it, then Book Requests → Push to Orders.`;
     else {
