@@ -4253,6 +4253,16 @@ const NPU_PAY_FILTERS = [
   ['missing_cod', 'Missing book · original COD'],
   ['repl_other', 'Replacement · other reason (wrong / damaged…)'],
 ];
+// Google Maps address check saved on the order (cod-order, 1 Dec 2026).
+function addrCheckBadge(o) {
+  const items = Array.isArray(o && o.cart_items) ? o.cart_items : [];
+  const c = items[0] && items[0]._addr_check;
+  if (!c || !c.v) return '';
+  const look = { good: ['✓ Google Maps: address found', '#2e7d4f', '#e9f6ee'], review: ['⚠️ Google Maps: check address', '#8a5a00', '#fff4dc'], bad: ['❌ Google Maps: address not found', '#b42318', '#fdecea'] }[c.v];
+  if (!look) return '';
+  const tip = [...(c.issues || []), c.g ? 'Google: ' + c.g : ''].filter(Boolean).join('\n');
+  return `<div title="${esc(tip)}" style="margin-top:0.35rem;display:inline-block;font-size:0.72rem;line-height:1.35;padding:0.2rem 0.45rem;border-radius:6px;color:${look[1]};background:${look[2]};">${look[0]}${c.v !== 'good' && c.issues && c.issues.length ? ' — ' + esc(c.issues.join('; ')) : ''}</div>`;
+}
 function npuOrigPay(r) { return (r.replacement && r.replacement.original_payment) || 'unknown'; }
 function npuPayMatches(r, f) {
   const repl = r.payment === 'replacement';
@@ -8780,6 +8790,7 @@ function _drawTable() {
       </td>
       <td class="addr-cell" data-label="Deliver to" style="max-width:220px;line-height:1.55;">
         ${esc(o.customer_address || '—')}
+        ${addrCheckBadge(o)}
         ${orderIsUnshipped(o) ? `<div style="margin:0.5rem 0;"><button class="btn-outline" type="button" onclick="iacFixAddress('${esc(o.id)}',this)" style="font-size:0.8rem;padding:0.5rem 0.7rem;letter-spacing:normal;color:#284d3b;background:#edf6ef;border-color:#9dbca8;">✨ AI fix address / PIN</button><div data-address-result role="status" style="font-size:0.82rem;line-height:1.5;margin-top:0.4rem;color:#344054;"></div></div>` : ''}
         ${orderIsUnshipped(o) ? `<button onclick="npShipOrder('${esc(o.razorpay_order_id||o.id)}', this)" title="Create shipment on NimbusPost and get AWB automatically"
           style="display:block;margin-top:0.5rem;background:rgba(201,168,76,0.08);border:1px solid rgba(201,168,76,0.4);color:var(--gold);padding:0.32rem 0.7rem;font-size:0.55rem;letter-spacing:0.18em;text-transform:uppercase;cursor:pointer;font-family:'Manrope',sans-serif;transition:all 0.2s;width:100%;"

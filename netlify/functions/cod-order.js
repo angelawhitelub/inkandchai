@@ -172,6 +172,16 @@ exports.handler = async (event, context) => {
     }) };
   }
 
+  // Google address check (advisory, utils/address-validation): kept on the
+  // order as cart[0]._addr_check so admin sees a suspect address before it
+  // ships. Usually a cache hit from the checkout's own check; never blocks.
+  try {
+    const { checkAddress, forOrder } = require('./utils/address-validation');
+    const pin = (String(customer.address || '').match(/\b\d{6}\b/g) || []).pop() || '';
+    const ac = forOrder(await checkAddress({ address: customer.address, pincode: pin }));
+    if (ac && cart[0] && typeof cart[0] === 'object') cart[0]._addr_check = ac;
+  } catch (e) { console.warn('[cod-order] address check:', e.message); }
+
   // Order ID — IC-CW-... for Crossword-migrated genuine-tag carts, IC-... otherwise.
   const orderId = await makeOrderId('IC', cart);
   const subtotal = priced.subtotal;

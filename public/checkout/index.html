@@ -2036,6 +2036,57 @@ function codConfirmChoice() {
   });
 }
 
+// ── Google address check (advisory, 1 Dec 2026) ──────────────────────────
+// Asks /address-check once per address. If Google Maps can't match it, the
+// customer sees what to add, with "Edit address" or "Use as entered". Any
+// failure or a slow answer (3 s) lets the order go ahead unchanged.
+let _addrAccepted = '';
+async function addressLooksOk(addr) {
+  const sig = (addr.address || '') + '|' + (addr.pincode || '');
+  if (sig === _addrAccepted) return true;
+  let hint = null;
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 3000);
+    const res = await fetch('/.netlify/functions/address-check', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ address: addr.address, pincode: addr.pincode }), signal: ctrl.signal,
+    });
+    clearTimeout(t);
+    const data = await res.json();
+    hint = data && data.checked ? data.hint : null;
+  } catch (e) { hint = null; }
+  if (!hint || !hint.message) { _addrAccepted = sig; return true; }
+  const choice = await new Promise((done) => {
+    const wrap = document.createElement('div');
+    wrap.setAttribute('role', 'dialog');
+    wrap.setAttribute('aria-modal', 'true');
+    wrap.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px';
+    const box = document.createElement('div');
+    box.style.cssText = 'background:var(--surface,#fff);color:var(--text,#222);max-width:420px;width:100%;border-radius:14px;padding:20px;box-shadow:0 10px 40px rgba(0,0,0,.25);font-family:inherit';
+    const h = document.createElement('h3'); h.textContent = '📍 Please check your address'; h.style.cssText = 'margin:0 0 8px;font-size:18px';
+    const p = document.createElement('p'); p.textContent = hint.message; p.style.cssText = 'margin:0 0 10px;line-height:1.45;font-size:14px';
+    const cur = document.createElement('p'); cur.textContent = addr.address; cur.style.cssText = 'margin:0 0 16px;padding:8px 10px;border-radius:8px;background:rgba(0,0,0,.05);font-size:13px';
+    const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap';
+    const edit = document.createElement('button'); edit.type = 'button'; edit.textContent = 'Edit address';
+    edit.style.cssText = 'flex:1;min-width:140px;padding:11px;border-radius:10px;border:0;background:#1f6f4a;color:#fff;font-weight:700;cursor:pointer';
+    const keep = document.createElement('button'); keep.type = 'button'; keep.textContent = 'Use as entered';
+    keep.style.cssText = 'flex:1;min-width:140px;padding:11px;border-radius:10px;border:1px solid #bbb;background:transparent;color:inherit;font-weight:600;cursor:pointer';
+    const close = (v) => { wrap.remove(); done(v); };
+    edit.onclick = () => close('edit');
+    keep.onclick = () => close('keep');
+    wrap.addEventListener('click', (e) => { if (e.target === wrap) close('edit'); });
+    row.append(edit, keep); box.append(h, p, cur, row); wrap.append(box);
+    document.body.appendChild(wrap);
+    edit.focus();
+  });
+  try { window.gtag && gtag('event', 'address_check', { result: choice }); } catch (e) {}
+  if (choice === 'keep') { _addrAccepted = sig; return true; }
+  const el = document.getElementById('ch-addr');
+  if (el) { el.focus(); el.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+  return false;
+}
+
 async function submitOrder(method) {
   await _freeDeliveryReady;
   await _livePricesReady;
@@ -2045,6 +2096,7 @@ async function submitOrder(method) {
   }
   const addr = collectAddr();
   if (!addr) return;
+  if (!(await addressLooksOk(addr))) return;
   if (method === 'cod') {
     const picked = await codConfirmChoice();
     if (picked.choice === 'cancel') return;
