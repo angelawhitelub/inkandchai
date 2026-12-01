@@ -217,6 +217,9 @@ function scoreRelated(base, cand, ctx) {
   // One shared title word ("silent", "alex") is not enough on its own.
   const related = why.length > 0 || cosine >= 0.1 || (titleHits >= 2 && titleIdf >= 6);
   if (!related && !sameCat) return -Infinity;
+  // The other way round: a children's page shows grown-up books only when
+  // something real links them (same author or series, bought together).
+  if (b.kind === 'kids' && c.kind === 'book' && !why.some((w) => w === 'author' || w === 'series' || w === 'bought')) return -Infinity;
   if (related) why.push('similar');
 
   if (sold > 0) score += Math.min(Math.round(Math.log2(sold + 1) * 14), related ? 110 : 30);

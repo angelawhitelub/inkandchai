@@ -131,3 +131,15 @@ test('an adult book never gets children\'s books that only share a subtitle topi
   const hp = rel.rankRelated(p[5], p, { index, exclude: new Set(), limit: 6 });
   assert.equal(hp[0].product.slug, 'hp2');
 });
+
+test('a children\'s page does not fill up with grown-up books that only share a word', () => {
+  const p = [
+    book('k1', '100 Things to Know About the Human Body', { description: 'amazing body facts' }),
+    book('k2', 'First Encyclopedia of the Human Body', { description: 'body facts' }),
+    book('a1', 'Human Compatible', { description: 'artificial intelligence human control' }),
+  ];
+  const index = rel.buildIndex(p);
+  const out = rel.rankRelated(p[0], p, { index, exclude: new Set(), limit: 6, fill: true }).map((r) => r.product.slug);
+  assert.ok(out.includes('k2'));
+  assert.ok(!out.includes('a1'));
+});
