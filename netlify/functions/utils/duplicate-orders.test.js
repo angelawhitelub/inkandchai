@@ -4,8 +4,8 @@ const dup = require('./duplicate-orders');
 
 const H = 3600e3;
 const T0 = Date.parse('2026-11-04T10:00:00Z');
-const ord = (id, hours, { phone = '8234039124', status = 'cod_pending', books = ['21 Days of Fear'], extra = {} } = {}) => ({
-  razorpay_order_id: id, customer_phone: phone, status,
+const ord = (id, hours, { phone = '8234039124', status = 'cod_pending', books = ['21 Days of Fear'], address = 'Ward 4, Kolar Road, Bhopal, Madhya Pradesh, 462042', extra = {} } = {}) => ({
+  razorpay_order_id: id, customer_phone: phone, status, customer_address: address,
   created_at: new Date(T0 + hours * H).toISOString(),
   cart_items: books.map((t) => ({ title: t, qty: 1 })), ...extra,
 });
@@ -69,4 +69,16 @@ test('booking guard refuses a held duplicate on every courier, but not a rebook'
   assert.equal(guard({ razorpay_order_id: 'IC-1' }), null);
   const failing = await bookingGuard({ courier: 'nimbuspost', deps: { panelOrders: async () => ({ rows: [] }), duplicates: async () => { throw new Error('db down'); } } });
   assert.equal(failing({ razorpay_order_id: 'IC-2' }), null, 'fails open');
+});
+
+test('same books to a different address: both held (address correction), unless the first already shipped', () => {
+  const a = ord('IC-1', 0, { address: '90, Machi Galli, Mumbai, Maharashtra, 400017' });
+  const b = ord('IC-2', 0.1, { address: 'A5, Laxmi Bagh, Mahatma Gandhi Road, Mumbai, Maharashtra, 400004' });
+  const d = dup.findDuplicates([a, b]);
+  assert.equal(d.get('IC-2').of, 'IC-1');
+  assert.equal(d.get('IC-1').of, 'IC-2');
+  assert.equal(d.get('IC-1').address_differs, true);
+  const { holdReason } = dup;
+  assert.match(holdReason(d.get('IC-2')), /DIFFERENT address/);
+  assert.ok(dup.sameAddress('Gali no A8 Nala Road Hindpiri Ranchi, Jharkhand, 834001', 'Gali no. A8, Nala road, Hindpiri, Ranchi Jharkhand 834001'));
 });

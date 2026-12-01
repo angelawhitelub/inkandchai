@@ -11,6 +11,8 @@
  * RULE: an order is a possible duplicate when the same phone (last 10 digits)
  * has an EARLIER live order with the same books placed less than WINDOW_H
  * hours before it. The earlier one ships; the later one is held by
+ * (when the two addresses differ, BOTH are held: the repeat is usually an
+ * address correction, so neither ships until the wrong one is cancelled)
  * utils/booking-guard (every courier path) and left out of the XpressBees
  * feed, until someone cancels it or presses "Not a duplicate" in admin
  * (KV catalog `dup-allowed`).
@@ -27,6 +29,19 @@
 const WINDOW_H = 72;
 const ALLOW_KEY = 'dup-allowed';
 const CACHE_MS = 90 * 1000;
+/** Same delivery address: same pincode and mostly the same words. */
+function addrTokens(a) {
+  return new Set(String(a || '').toLowerCase().replace(/\b\d{6}\b/g, ' ').split(/[^a-z0-9]+/).filter((t) => t.length > 2 || /\d/.test(t)));
+}
+function sameAddress(a, b) {
+  const pin = (x) => (String(x || '').match(/\b\d{6}\b/g) || []).pop() || '';
+  if (pin(a) !== pin(b)) return false;
+  const A = addrTokens(a); const B = addrTokens(b);
+  if (!A.size || !B.size) return A.size === B.size;
+  let n = 0; for (const t of A) if (B.has(t)) n += 1;
+  return n / (A.size + B.size - n) >= 0.5;
+}
+
 const UNSHIPPED = ['paid', 'confirmed', 'cod_pending', 'partial_cod_pending', 'cod_awaiting_confirmation'];
 
 const last10 = (s) => String(s || '').replace(/\D/g, '').slice(-10);
@@ -87,7 +102,16 @@ function findDuplicates(orders, { windowH = WINDOW_H } = {}) {
       for (let j = i - 1; j >= 0; j -= 1) {
         const hours = (list[i].t - list[j].t) / 3600e3;
         if (hours > windowH) break;
-        out.set(list[i].id, { of: list[j].id, of_status: list[j].o.status, hours: Math.round(hours * 10) / 10 });
+        const hrs = Math.round(hours * 10) / 10;
+        if (sameAddress(list[i].o.customer_address, list[j].o.customer_address)) {
+          out.set(list[i].id, { of: list[j].id, of_status: list[j].o.status, hours: hrs });
+        } else {
+          // Same books to a DIFFERENT address: usually the customer correcting
+          // it. Holding only the later one would ship the wrong address, so
+          // both wait (an already-shipped earlier one is simply not held).
+          out.set(list[i].id, { of: list[j].id, of_status: list[j].o.status, hours: hrs, address_differs: true });
+          if (!out.has(list[j].id)) out.set(list[j].id, { of: list[i].id, of_status: list[i].o.status, hours: hrs, address_differs: true, later: true });
+        }
         break;
       }
     }
@@ -127,7 +151,7 @@ function supabaseClient() {
   return require('@supabase/supabase-js').createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
 }
 
-const SELECT = 'id, razorpay_order_id, customer_phone, status, created_at, cart_items, tracking_id';
+const SELECT = 'id, razorpay_order_id, customer_phone, customer_address, status, created_at, cart_items, tracking_id';
 
 /** Every unshipped order plus its same-phone siblings around it, from the database. */
 async function loadCandidates(db) {
@@ -183,10 +207,11 @@ async function duplicateHolds({ db, store, now } = {}) {
 }
 
 function holdReason(d) {
+  if (d.address_differs) return `same books as ${d.of} (same phone, ${d.hours} h apart) but a DIFFERENT address; cancel the wrong one, or press "Not a duplicate" in admin to ship it`;
   return `possible duplicate of ${d.of} (same phone, same books, ${d.hours} h apart); cancel it, or press "Not a duplicate" in admin to ship it`;
 }
 
 module.exports = {
-  findDuplicates, bookKey, isLive, isBaseOrder, duplicateHolds, holdReason,
+  findDuplicates, bookKey, sameAddress, isLive, isBaseOrder, duplicateHolds, holdReason,
   readAllowed, setAllowed, resetCache, ALLOW_KEY, WINDOW_H, UNSHIPPED,
 };

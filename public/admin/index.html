@@ -4276,7 +4276,7 @@ function dupHoldBadge(o) {
   const h = _dupHolds.get(id);
   if (!h) return '';
   return `<div style="margin-top:0.4rem;padding:0.4rem 0.5rem;border-radius:6px;background:#fdecea;color:#8a1f11;font-size:0.74rem;line-height:1.4;">
-    ⛔ <b>Possible duplicate</b> of <a href="#" onclick="const b=document.getElementById('searchBox');if(b){b.value='${esc(h.of)}';applyFilters();}return false;" style="color:inherit;text-decoration:underline;">${esc(h.of)}</a> (${esc(String(h.of_status || '').replace(/_/g,' '))}, same books, ${esc(String(h.hours))} h apart). Not shipped by any courier until you cancel it or allow it.
+    ⛔ <b>${h.address_differs ? 'Same books, different address' : 'Possible duplicate'}</b> ${h.address_differs ? 'as' : 'of'} <a href="#" onclick="const b=document.getElementById('searchBox');if(b){b.value='${esc(h.of)}';applyFilters();}return false;" style="color:inherit;text-decoration:underline;">${esc(h.of)}</a> (${esc(String(h.of_status || '').replace(/_/g,' '))}, same books, ${esc(String(h.hours))} h apart). ${h.address_differs ? 'Probably an address correction: neither order ships until you cancel the wrong one.' : 'Not shipped by any courier until you cancel it or allow it.'}
     <button type="button" onclick="dupAllow('${esc(id)}', this)" style="display:block;margin-top:0.35rem;font-size:0.72rem;padding:0.3rem 0.55rem;border-radius:6px;border:1px solid #8a1f11;background:#fff;color:#8a1f11;cursor:pointer;">✅ Not a duplicate — allow shipping</button>
   </div>`;
 }
