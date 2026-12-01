@@ -664,7 +664,11 @@ document.addEventListener('DOMContentLoaded', () => {
   initMarketplaceLinks();
   initProductCouponBadge();
   initFrequentlyBoughtTogether();
+  pdpExtraHost();            // before initRelatedShelf, which inserts above it
   initRelatedShelf();
+  recordProductView();
+  initNewArrivalsShelf();
+  initHistoryShelf();
 
   // Close cart on overlay click
   const overlay = document.getElementById('cartOverlay');
@@ -1079,10 +1083,124 @@ async function initRelatedShelf() {
   section.id = 'iacRelatedShelf';
   section.className = 'iac-rel';
   section.innerHTML = `<h2>${relHeadingHtml(data.heading)}</h2><div class="iac-rel-grid">${recs.map(relCardHtml).join('')}</div>`;
-  const footer = document.querySelector('footer');
+  const footer = document.getElementById('iacPdpExtra') || document.querySelector('footer');
   const main = document.querySelector('main.wrap') || document.querySelector('main');
   if (footer && footer.parentNode) footer.insertAdjacentElement('beforebegin', section);
   else if (main && main.parentNode) main.insertAdjacentElement('afterend', section);
+}
+
+// ── New arrivals + browsing history on product pages (owner, 1 Dec 2026) ───
+// Two more shelves under "You May Also Like": the newest books added in the
+// admin (new-arrivals-custom), and the books THIS shopper looked at, kept in
+// their own browser only (localStorage, nothing is sent anywhere).
+const IAC_HISTORY_KEY = 'iac_recently_viewed';
+const IAC_HISTORY_MAX = 30;
+const IAC_EXTRA_SHOW = 12;
+
+/** Host for the extra shelves, just above the footer, in a fixed order. */
+function pdpExtraHost() {
+  if (!isProductDetailPage()) return null;
+  let host = document.getElementById('iacPdpExtra');
+  if (host) return host;
+  const footer = document.querySelector('footer');
+  const main = document.querySelector('main.wrap') || document.querySelector('main');
+  if (!footer && !main) return null;
+  host = document.createElement('div');
+  host.id = 'iacPdpExtra';
+  host.innerHTML = '<section id="iacNewArrivalsShelf" class="iac-rel" hidden></section><section id="iacHistoryShelf" class="iac-rel" hidden></section>';
+  if (footer && footer.parentNode) footer.insertAdjacentElement('beforebegin', host);
+  else main.insertAdjacentElement('afterend', host);
+  return host;
+}
+
+/** This page's book, from its JSON-LD, falling back to the page itself. */
+function currentPdpBook() {
+  const slug = getProductPageSlug();
+  if (!slug) return null;
+  let ld = null;
+  document.querySelectorAll('script[type="application/ld+json"]').forEach(sc => {
+    if (ld) return;
+    try {
+      const d = JSON.parse(sc.textContent);
+      const list = Array.isArray(d) ? d : (d['@graph'] || [d]);
+      ld = list.find(x => x && (x['@type'] === 'Book' || x['@type'] === 'Product')) || null;
+    } catch (e) { /* not ours */ }
+  });
+  const meta = (n) => (document.querySelector(`meta[property="${n}"]`) || {}).content || '';
+  const h1 = document.querySelector('h1');
+  const title = String((ld && ld.name) || (h1 && h1.textContent) || '').trim();
+  const imgRaw = ld && ld.image ? (Array.isArray(ld.image) ? ld.image[0] : ld.image) : meta('og:image');
+  const img = typeof imgRaw === 'object' && imgRaw ? (imgRaw.url || '') : String(imgRaw || '');
+  const offer = ld && ld.offers ? (Array.isArray(ld.offers) ? ld.offers[0] : ld.offers) : null;
+  let price = Number(offer && offer.price) || 0;
+  if (!price) {
+    const el = document.querySelector('[data-product-price]') || document.querySelector('.price');
+    price = Number(String((el && (el.getAttribute('data-product-price') || el.textContent)) || '').replace(/[^\d.]/g, '')) || 0;
+  }
+  const author = ld && ld.author ? String((Array.isArray(ld.author) ? ld.author[0] : ld.author).name || '') : '';
+  if (!title || !img) return null;
+  return { slug, url: `/product/${slug}/`, title, author, img, price };
+}
+
+function readBrowsingHistory() {
+  try {
+    const list = JSON.parse(localStorage.getItem(IAC_HISTORY_KEY) || '[]');
+    return Array.isArray(list) ? list.filter(b => b && b.slug && b.url && b.title && b.img) : [];
+  } catch (e) { return []; }
+}
+
+function recordProductView() {
+  if (!isProductDetailPage()) return;
+  // Sold-out pages have no price to show; they are not worth a return visit.
+  if (document.querySelector('.ic-unavail')) return;
+  const book = currentPdpBook();
+  if (!book) return;
+  const list = [{ ...book, at: Date.now() }, ...readBrowsingHistory().filter(b => b.slug !== book.slug)].slice(0, IAC_HISTORY_MAX);
+  try { localStorage.setItem(IAC_HISTORY_KEY, JSON.stringify(list)); } catch (e) { /* private mode */ }
+}
+
+function fillPdpShelf(section, headingHtml, books) {
+  if (!section || !books.length) return;
+  injectRelStyles();
+  section.innerHTML = `<h2 style="display:flex;align-items:baseline;justify-content:space-between;gap:1rem;flex-wrap:wrap">${headingHtml}</h2><div class="iac-rel-grid">${books.map(relCardHtml).join('')}</div>`;
+  section.hidden = false;
+}
+
+async function initNewArrivalsShelf() {
+  const host = pdpExtraHost();
+  if (!host) return;
+  let books = [];
+  try {
+    const res = await fetch('/.netlify/functions/new-arrivals-custom');
+    if (!res.ok) return;
+    const data = await res.json();
+    books = (data.books || []).map(b => ({
+      slug: String(b.slug || '').toLowerCase(), url: `/product/${encodeURIComponent(b.slug)}/`,
+      title: b.title, author: b.author, img: b.image, price: Number(b.price) || 0,
+    }));
+  } catch (e) { return; }
+  const own = getProductPageSlug();
+  books = (await window.IACBrowseHidden.filter(books)).filter(b => b.slug !== own && b.title && b.img && b.price > 0);
+  fillPdpShelf(host.querySelector('#iacNewArrivalsShelf'),
+    '<span>New <em>Arrivals</em></span><a href="/new-arrivals/" style="font-size:.85rem;font-family:inherit;color:var(--gold,inherit);text-decoration:none">See all →</a>',
+    books.slice(0, IAC_EXTRA_SHOW));
+}
+
+async function initHistoryShelf() {
+  const host = pdpExtraHost();
+  if (!host) return;
+  const own = getProductPageSlug();
+  const books = (await window.IACBrowseHidden.filter(readBrowsingHistory())).filter(b => b.slug !== own);
+  const section = host.querySelector('#iacHistoryShelf');
+  fillPdpShelf(section,
+    '<span>Your Browsing <em>History</em></span><button type="button" id="iacHistoryClear" style="font-size:.8rem;font-family:inherit;background:none;border:1px solid var(--border,rgba(138,106,31,.35));border-radius:999px;padding:.3rem .8rem;color:inherit;cursor:pointer">Clear history</button>',
+    books.slice(0, IAC_EXTRA_SHOW));
+  const clear = section && section.querySelector('#iacHistoryClear');
+  if (clear) clear.addEventListener('click', () => {
+    try { localStorage.removeItem(IAC_HISTORY_KEY); } catch (e) { /* ignore */ }
+    section.hidden = true;
+    section.innerHTML = '';
+  });
 }
 
 async function initFrequentlyBoughtTogether() {

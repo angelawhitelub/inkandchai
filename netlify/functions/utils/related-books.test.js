@@ -104,3 +104,11 @@ test('a mapped R2 cover carries the original as img_alt for the page to fall bac
   assert.equal(rel.slim(book('y', 'Y', { img: 'https://example.com/y.webp' })).img_alt, '');
   assert.ok(cartJs.includes('p.img_alt'), 'the shelf uses the fallback');
 });
+
+test('product pages carry the New Arrivals and Browsing History shelves (owner 1 Dec 2026)', () => {
+  assert.ok(cartJs.includes('/.netlify/functions/new-arrivals-custom'));
+  assert.ok(cartJs.includes("const IAC_HISTORY_KEY = 'iac_recently_viewed'"));
+  // the history never leaves the browser
+  const block = cartJs.slice(cartJs.indexOf('function recordProductView'), cartJs.indexOf('function fillPdpShelf'));
+  assert.ok(!/fetch\(/.test(block));
+});
