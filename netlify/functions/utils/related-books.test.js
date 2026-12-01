@@ -112,3 +112,22 @@ test('product pages carry the New Arrivals and Browsing History shelves (owner 1
   const block = cartJs.slice(cartJs.indexOf('function recordProductView'), cartJs.indexOf('function fillPdpShelf'));
   assert.ok(!/fetch\(/.test(block));
 });
+
+test('an adult book never gets children\'s books that only share a subtitle topic (Protocols, 1 Dec 2026)', () => {
+  const p = [
+    book('protocols', 'Protocols: An Operating Manual for the Human Body', { author: 'Andrew Huberman', category: 'Science', description: 'science based tools sleep focus health' }),
+    book('kids1', '100 Things to Know About the Human Body', { category: 'Fiction', description: 'amazing facts' }),
+    book('kids2', 'First Encyclopedia of the Human Body', { category: 'english' }),
+    book('kids3', 'The Human Body', { category: 'Books', description: 'A fun book for kids aged 8 and up' }),
+    book('adult', 'Own Your Body', { category: 'Books', description: 'health liver sleep science tools' }),
+    book('hp1', 'Harry Potter and the Goblet of Fire', { category: 'Kids Book' }),
+    book('hp2', 'Harry Potter and the Order of the Phoenix', { category: 'Kids Book' }),
+  ];
+  const index = rel.buildIndex(p);
+  const out = rel.rankRelated(p[0], p, { index, exclude: new Set(), limit: 12, fill: true }).map((r) => r.product.slug);
+  for (const k of ['kids1', 'kids2', 'kids3']) assert.ok(!out.includes(k), `${k} is a children's book`);
+  assert.ok(out.includes('adult'), 'the adult health book stays');
+  // A real series still comes first ('a series comes first' above covers the bonus).
+  const hp = rel.rankRelated(p[5], p, { index, exclude: new Set(), limit: 6 });
+  assert.equal(hp[0].product.slug, 'hp2');
+});

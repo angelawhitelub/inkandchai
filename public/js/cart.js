@@ -1052,7 +1052,7 @@ async function initRelatedShelf() {
   if (!slug || document.getElementById('iacRelatedShelf')) return;
   let data;
   try {
-    const res = await fetch(`/.netlify/functions/frequently-bought?slug=${encodeURIComponent(slug)}&mode=related&limit=24&fill=1&v=2`, { cache: 'force-cache' });
+    const res = await fetch(`/.netlify/functions/frequently-bought?slug=${encodeURIComponent(slug)}&mode=related&limit=24&fill=1&v=3`, { cache: 'force-cache' });
     if (!res.ok) return;
     data = await res.json();
   } catch (e) { return; }

@@ -73,10 +73,22 @@ function langOf(p) {
   return l === 'bangla' ? 'bengali' : l;
 }
 
+// Children's non-fiction the title gives away even when the category is junk
+// ("Books", "english", "Fiction"): encyclopedias, fact books, kids' imprints.
+// Owner, 1 Dec 2026: Huberman's Protocols showed eleven children's human-body
+// books because the catalogue categories say nothing.
+const KIDS_TITLE_RE = /\b(encyclop(a)?edia|usborne|scholastic|dk (find out|eyewitness|readers?)|(\d+|first|my|big|little|amazing|ultimate) (facts|questions|things to know|book of)|facts? (for|about) kids|magnifying|fold[- ]out|lift[- ]the[- ]flap|pop[- ]up|peek[- ]a[- ]boo|picture book|bedtime|fairy ?tales?|nursery)\b/i;
+// The description only counts when it says outright who the book is for;
+// "your children" in a parenting book must not make it a kids' book.
+const KIDS_DESC_RE = /\b(for (kids|children|young readers|little ones|boys and girls|curious kids)|young readers|ages? \d{1,2}(\s*(\+|-|to|–)\s*\d{1,2})?|aged \d{1,2}|reading age|kids will (love|learn|enjoy)|children will (love|learn|enjoy)|primary school|grade \d)\b/i;
+
 function kindOf(p) {
   const hay = `${text(p.title)} ${text(p.category)} ${text(p.tags)}`;
   if (ACTIVITY_RE.test(hay)) return 'activity';
-  if (KIDS_RE.test(hay)) return 'kids';
+  if (KIDS_RE.test(hay) || KIDS_TITLE_RE.test(text(p.title))) return 'kids';
+  const age = text(p.reading_age);
+  if (/\d/.test(age) && !/1[6-9]|adult/i.test(age)) return 'kids';
+  if (KIDS_DESC_RE.test(text(p.description).slice(0, 600))) return 'kids';
   return 'book';
 }
 
@@ -132,6 +144,7 @@ function buildIndex(products) {
     hit = {
       title, body, norm: Math.sqrt(norm) || 1,
       lang: langOf(p), kind: kindOf(p), core: coreTitle(p.title), author: authorOf(p),
+      coreWords: new Set(tokens(coreTitle(p.title))),
       cat: text(p.category).toLowerCase(),
     };
     cache.set(p, hit);
@@ -166,8 +179,16 @@ function scoreRelated(base, cand, ctx) {
   // is a series; one very rare one is often the same theme.
   let titleIdf = 0;
   let titleHits = 0;
-  for (const w of b.title) if (c.title.has(w) && w.length > 3) { titleIdf += index.idf(w); titleHits++; }
-  if (titleHits >= 2 && titleIdf >= 9) { score += 260; why.push('series'); }
+  let coreHits = 0;
+  for (const w of b.title) {
+    if (!c.title.has(w) || w.length <= 3) continue;
+    titleIdf += index.idf(w); titleHits++;
+    if (b.coreWords.has(w) && c.coreWords.has(w)) coreHits++;
+  }
+  // A series shares its NAME ("harry potter …"), i.e. the words before any
+  // subtitle in both titles. Words that only meet in a subtitle ("… for the
+  // Human Body") are a shared topic, scored below like any other title words.
+  if (titleHits >= 2 && titleIdf >= 9 && coreHits >= 2) { score += 260; why.push('series'); }
   score += Math.min(Math.round(titleIdf * 9), titleHits >= 2 ? 140 : 60);
 
   if (b.author && c.author && b.author === c.author) { score += 230; why.push('author'); }
