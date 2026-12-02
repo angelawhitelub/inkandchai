@@ -42,6 +42,17 @@ test('only a live-cancelled AWB is cleared; dry run by default', async () => {
   assert.ok(!db.updates.some(([id]) => id === 'IC-2'));
 });
 
+test('a pre-pickup AWB with no scan for 14+ days counts as dead', async () => {
+  const db = fakeDb([order(), order({ id: 'u2', razorpay_order_id: 'IC-2', tracking_id: '218' })]);
+  const old = new Date(Date.now() - 20 * 86400e3).toISOString();
+  const recent = new Date(Date.now() - 3 * 86400e3).toISOString();
+  const live = async () => new Map([['u1', { state: 'waiting', status: 'Not Picked', channel: 'delhivery', at: old }], ['u2', { state: 'waiting', status: 'Not Picked', channel: 'delhivery', at: recent }]]);
+  const out = JSON.parse((await fn._handle(ev({ order_ids: ['IC-1', 'IC-2'] }), { db, checkPickups: live, requireAdmin: () => null })).body);
+  assert.equal(out.results[0].outcome, 'would_reship');
+  assert.match(out.results[0].live, /no scan for 20 days/);
+  assert.equal(out.results[1].outcome, 'skipped');
+});
+
 test('a shipped status goes back to its unshipped one', () => {
   assert.equal(fn._unshippedStatus(order({ status: 'shipped' })), 'paid');
   assert.equal(fn._unshippedStatus(order({ status: 'shipped', advance_paid_paise: 5500 })), 'partial_cod_pending');

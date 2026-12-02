@@ -8,7 +8,8 @@
  * orders again for shipping or ask whether to refund"). Refunding is the
  * existing ✕ Cancel in Not Picked Up; this is the other choice.
  *
- * Per order, only when the courier says, LIVE, that the AWB is cancelled:
+ * Per order, only when the courier says, LIVE, that the AWB is cancelled, or
+ * it is still pre-pickup with no courier scan for STALE_DAYS (a dead booking):
  * the dead AWB is filed in previous_tracking_ids and cleared, and a 'shipped'
  * status goes back to its unshipped one (paid / partial_cod_pending /
  * cod_pending), so the order is unshipped again and the next booking (the
@@ -29,6 +30,7 @@ const CORS = {
 const json = (statusCode, body) => ({ statusCode, headers: CORS, body: JSON.stringify(body) });
 const OPEN = ['shipped', 'paid', 'confirmed', 'cod_pending', 'partial_cod_pending'];
 const MAX = 50;
+const STALE_DAYS = 14;
 
 /** The status an unshipped copy of this order has (replacements keep theirs). */
 function unshippedStatus(o) {
@@ -63,13 +65,19 @@ async function handle(event, deps = {}) {
     if (!awb) { results.push({ order_id: id, outcome: 'skipped', reason: 'no AWB: already unshipped' }); continue; }
     if (!OPEN.includes(status)) { results.push({ order_id: id, outcome: 'skipped', reason: `order is ${status}` }); continue; }
     const l = live.get(o.id) || {};
-    if (l.state !== 'cancelled') {
-      results.push({ order_id: id, awb, outcome: 'skipped', reason: `courier says "${l.status || 'no answer'}"${l.channel ? ` (${l.channel})` : ''}, not cancelled: AWB left as it is` });
+    // Dead without the word "cancelled": still pre-pickup but no courier scan for
+    // STALE_DAYS (old NimbusPost-panel bookings, 3 Dec 2026: Delhivery "Not
+    // Picked" since 10 Nov, NimbusPost no longer knows the AWB).
+    const lastScan = Date.parse(l.at || o.last_courier_status_at || o.awb_assigned_at || '') || 0;
+    const staleDays = lastScan ? (Date.now() - lastScan) / 86400e3 : 0;
+    const stale = l.state === 'waiting' && staleDays >= STALE_DAYS;
+    if (l.state !== 'cancelled' && !stale) {
+      results.push({ order_id: id, awb, outcome: 'skipped', reason: `courier says "${l.status || 'no answer'}"${l.channel ? ` (${l.channel})` : ''}${l.state === 'waiting' ? `, last scan ${Math.floor(staleDays)} d ago (needs ${STALE_DAYS})` : ''}, not cancelled: AWB left as it is` });
       continue;
     }
     const next = unshippedStatus(o);
     if (next === 'shipped') { results.push({ order_id: id, awb, outcome: 'skipped', reason: 'free replacement: re-book it from Replacements' }); continue; }
-    const plan = { order_id: id, awb, courier: o.courier_name || '', live: `${l.status} (${l.channel})`, status_from: status, status_to: next };
+    const plan = { order_id: id, awb, courier: o.courier_name || '', live: `${l.status} (${l.channel})${stale ? `, no scan for ${Math.floor(staleDays)} days` : ''}`, status_from: status, status_to: next };
     if (dryRun) { results.push({ ...plan, outcome: 'would_reship' }); continue; }
     const { error: upErr } = await sb.from('orders').update({
       tracking_id: null, courier_name: null, tracking_url: null, awb_assigned_at: null,
