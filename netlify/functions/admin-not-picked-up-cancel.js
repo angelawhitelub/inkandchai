@@ -164,7 +164,9 @@ exports.handler = async (event) => {
   const ids = [...new Set((Array.isArray(body.order_ids) ? body.order_ids : []).map((x) => String(x || '').trim()).filter(Boolean))];
   if (!ids.length) return json(400, { error: 'Provide order_ids' });
   if (ids.length > MAX) return json(400, { error: `At most ${MAX} orders per call` });
-  const opts = { dryRun: body.dry_run === true, confirmManual: body.confirm_manual === true };
+  // Cancelled from Not Picked Up = we could not get the book (owner, 3 Dec 2026):
+  // the customer, the owner email and cancellation_reason all say out of stock.
+  const opts = { dryRun: body.dry_run === true, confirmManual: body.confirm_manual === true, cancelReason: body.cancel_reason || 'out_of_stock' };
 
   try {
     const sb = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
