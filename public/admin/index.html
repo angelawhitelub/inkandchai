@@ -349,6 +349,8 @@ tr:hover td{background:rgba(122,88,21,0.075);}
 .admin-tabs{background:#fff;border:1px solid #cbd1d7;padding:0 .4rem;box-shadow:0 4px 14px rgba(28,35,43,.05);}
 .admin-tab{font-size:.72rem;font-weight:700;color:#46505a;letter-spacing:.1em;}
 .admin-tab.active{color:#644607;background:#fff8e7;border-bottom-color:#8a6419;}
+/* Staff (customer care) logins never see sales: revenue, analytics, lifetime totals (owner, 3 Dec 2026). */
+body.staff-view #analyticsPanel,body.staff-view #statusBreakdown,body.staff-view .owner-figure{display:none!important;}
 #statusBreakdown{font-size:.68rem!important;color:#46505a!important;font-weight:600;line-height:1.7;}
 #kpiTodayOrders,#kpiWeekOrders,#kpiMonthOrders,#kpiAOVsub,
 #chartPeak,#revenueChartLabels{font-size:.7rem!important;color:#4f5964!important;font-weight:600;}
@@ -1088,7 +1090,7 @@ select,input,textarea{font-size:1rem;}
       <div class="stat-label">Refunded</div>
       <div class="stat-val" id="statRefunded" style="color:#a09080;">—</div>
     </div>
-    <div class="stat-card">
+    <div class="stat-card owner-figure">
       <div class="stat-label">Revenue</div>
       <div class="stat-val" id="statRev" style="font-size:1.4rem;">—</div>
     </div>
@@ -8099,7 +8101,7 @@ function syncSelectionUi() {
 
 // ── Analytics ─────────────────────────────────────────────────────────────
 function updateAnalytics() {
-  if (!allOrders.length) return;
+  if (!allOrders.length || adminRole !== 'owner') return;
 
   const PAID_STATUSES = new Set(['paid','delivered','shipped','out_for_delivery','confirmed','cod_pending','partial_cod_pending','partial_cod','pending_phonepe','pending_partial_phonepe']);
   // Unpaid prepaid orders (payment link created but not paid) carry status
@@ -8320,7 +8322,7 @@ function updateStats(opts = {}) {
     copiesEl.style.cssText = 'font-size:0.62rem;color:var(--cream-dim);margin-top:0.25rem;';
     document.getElementById('statTotal')?.after(copiesEl);
   }
-  copiesEl.textContent = scope.q && !loadingAll ? `${scope.copies} ${scope.copies === 1 ? 'copy' : 'copies'} sold (excl. cancelled/refunded)` : '';
+  copiesEl.textContent = scope.q && !loadingAll && adminRole === 'owner' ? `${scope.copies} ${scope.copies === 1 ? 'copy' : 'copies'} sold (excl. cancelled/refunded)` : '';
   document.getElementById('statUnshipped').textContent = stillLoading ? '…' : unshipped;
   document.getElementById('statCod').textContent       = stillLoading ? '…' : cod;
   const partialEl = document.getElementById('statPartial');
@@ -8341,7 +8343,11 @@ function updateStats(opts = {}) {
   if (cancelEl) cancelEl.textContent = stillLoading ? '…' : cancelled;
   const refundEl = document.getElementById('statRefunded');
   if (refundEl) refundEl.textContent = stillLoading ? '…' : refunded;
-  document.getElementById('statRev').textContent       = stillLoading ? '…' : '₹' + Math.round(rev / 100).toLocaleString('en-IN');
+  document.getElementById('statRev').textContent       = stillLoading || adminRole !== 'owner' ? '…' : '₹' + Math.round(rev / 100).toLocaleString('en-IN');
+  // Staff see the cards as filters, but not the totals that show how much the shop sells.
+  if (adminRole !== 'owner') {
+    ['statTotal','statPartial','statDelivered','statCancelled','statRefunded'].forEach((id) => { const e = document.getElementById(id); if (e) e.textContent = ''; });
+  }
   // Typing in the search re-runs the counters only; the charts and the
   // replacement panel describe the whole shop and are not rebuilt per keystroke.
   if (!opts.light) {
@@ -8350,9 +8356,11 @@ function updateStats(opts = {}) {
   }
   if (stillLoading) {
     const pct = Math.round((allOrders.length / serverTotal) * 100);
-    document.getElementById('dashSubtitle').textContent = `Loading orders… ${allOrders.length} / ${serverTotal} (${pct}%)`;
+    document.getElementById('dashSubtitle').textContent = adminRole !== 'owner' ? `Loading orders… ${pct}%` : `Loading orders… ${allOrders.length} / ${serverTotal} (${pct}%)`;
   } else if (!opts.light) {
-    document.getElementById('dashSubtitle').textContent = `${serverTotal != null ? serverTotal : allOrders.length} orders · refreshed ${new Date().toLocaleTimeString('en-IN')}`;
+    document.getElementById('dashSubtitle').textContent = adminRole !== 'owner'
+      ? `Refreshed ${new Date().toLocaleTimeString('en-IN')}`
+      : `${serverTotal != null ? serverTotal : allOrders.length} orders · refreshed ${new Date().toLocaleTimeString('en-IN')}`;
     loadCancelWindow();
   }
 
@@ -8694,7 +8702,9 @@ function _drawTable() {
   const pagination = document.getElementById('ordersPagination');
   if (pagination) pagination.style.display = 'flex';
   const paginationInfo = document.getElementById('ordersPaginationInfo');
-  if (paginationInfo) paginationInfo.textContent = `Showing ${firstRow.toLocaleString('en-IN')}–${lastRow.toLocaleString('en-IN')} of ${filtered.length.toLocaleString('en-IN')} matching orders`;
+  if (paginationInfo) paginationInfo.textContent = adminRole !== 'owner' && !currentFilter && !(document.getElementById('searchBox')?.value || '').trim()
+    ? `Showing ${firstRow.toLocaleString('en-IN')}–${lastRow.toLocaleString('en-IN')}`
+    : `Showing ${firstRow.toLocaleString('en-IN')}–${lastRow.toLocaleString('en-IN')} of ${filtered.length.toLocaleString('en-IN')} matching orders`;
   const pageLabel = document.getElementById('ordersPageLabel');
   if (pageLabel) pageLabel.textContent = `Page ${tablePage} of ${totalPages}`;
   const prevBtn = document.getElementById('ordersPrevPage');
@@ -20587,6 +20597,8 @@ const STAFF_TABS = new Set(['orders','replacements','missingbooks','returns','ti
 
 function applyRoleVisibility() {
   const limited = adminRole !== 'owner';
+  document.body.classList.toggle('staff-view', limited);
+  if (typeof updateStats === 'function' && typeof allOrders !== 'undefined' && allOrders.length) { try { updateStats({ light: true }); } catch {} }
   document.querySelectorAll('.owner-only').forEach(el => { el.style.display = limited ? 'none' : ''; });
   if (limited) {
     // Keep the staff workflow focused on support operations.
