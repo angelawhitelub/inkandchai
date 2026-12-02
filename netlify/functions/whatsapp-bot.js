@@ -36,6 +36,7 @@ const { priceBooksList } = require('./utils/book-lookup');
 const { pushBotOrder } = require('./utils/push-bot-order');
 const rtoReship = require('./utils/rto-reship');
 const deliveryFailedAsk = require('./utils/delivery-failed-ask');
+const duplicateAsk = require('./utils/duplicate-ask');
 const { draftOrderRequest, confirmDraftOrder, draftReplyDecision, botOrdersContext, activeOrdersContext, lookupBotRequest, describeRequest } = require('./utils/bot-order-request');
 const {
   findAwaitingOrders, applyRecoveredDetails, isAwaitingDetails,
@@ -2271,6 +2272,44 @@ async function handleDeliveryFailedReply(from, text, order, senderPhoneId, custo
   }
 }
 
+// ── Duplicate-order question reply (utils/duplicate-ask.js) ──────────────────
+// Decided in code: cash on delivery repeats are cancelled, paid ones go to the
+// agent queue, "both" releases the hold. True when it answered.
+async function handleDuplicateReply(from, text, entry, senderPhoneId, customerName) {
+  try {
+    const db = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
+    const out = await duplicateAsk.handleReply({
+      db,
+      cancelCod: async (order, note) => {
+        const { signAdminToken } = require('./utils/admin-auth');
+        const token = signAdminToken({ sub: 'system:duplicate-ask', role: 'owner', ttlMs: 5 * 60 * 1000 });
+        const res = await require('./update-order-status').handler({
+          httpMethod: 'POST', headers: { 'x-admin-token': token },
+          body: JSON.stringify({ id: order.id, status: 'cancelled', cancel_reason: 'customer_request', cancel_note: note }),
+        });
+        if (res.statusCode !== 200) console.error(`[DUPLICATE] cancel ${order.razorpay_order_id} -> ${res.statusCode} ${String(res.body || '').slice(0, 200)}`);
+        return res.statusCode === 200;
+      },
+      allow: (id) => require('./utils/duplicate-orders').setAllowed(id, true),
+      xbBooked: async (order) => {
+        const { xbPanelIndex, baseOrderNumber } = require('./utils/booking-guard');
+        const row = (await xbPanelIndex()).get(baseOrderNumber(order.razorpay_order_id || order.id));
+        return !!(row && row.state === 'booked');
+      },
+      queue: (reason) => agentQueue.add(from, { reason, text }),
+    }, text, entry);
+    if (!out.handled) return false;
+    if (out.buttons) await sendReplyButtons(from, out.reply, out.buttons, senderPhoneId);
+    else await sendReply(from, out.reply, senderPhoneId);
+    await persistMessage(from, 'bot', out.reply, customerName, senderPhoneId);
+    console.log(`[DUPLICATE] ${from} -> ${entry.orders.join(', ')}: ${String(text).slice(0, 40)}`);
+    return true;
+  } catch (e) {
+    console.error('handleDuplicateReply error:', e.message);
+    return false;
+  }
+}
+
 function extractOrderId(text) {
   // IC-W- (WhatsApp), IC-CW- (Crossword) and IC-R- (replacement) ids too — the
   // bot used to answer "not our format" to the ids it had issued itself.
@@ -2455,6 +2494,10 @@ async function handleInboundMessage(msg, value) {
       createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY), from);
     if (deliveryAsk && tapped && deliveryFailedAsk.isOwnButton(userText)
       && await handleDeliveryFailedReply(from, userText, deliveryAsk, recvPhoneId, customerName)) return;
+    // Same for the duplicate-order question: a tap is the customer's choice.
+    const dupAsk = await duplicateAsk.findOpen(from).catch(() => null);
+    if (dupAsk && tapped && duplicateAsk.isOwnButton(userText)
+      && await handleDuplicateReply(from, userText, dupAsk, recvPhoneId, customerName)) return;
 
     // ── If human has taken over this conversation, just persist + stop ────────
     if (await isHumanTakeover(from)) {
@@ -2476,6 +2519,7 @@ async function handleInboundMessage(msg, value) {
     if (draftDecision && await handleDraftOrderReply(from, draftDecision, recvPhoneId)) return;
     if (rtoOffer && !tapped && await handleRtoOfferReply(from, userText, rtoOffer, recvPhoneId, customerName)) return;
     if (deliveryAsk && await handleDeliveryFailedReply(from, userText, deliveryAsk, recvPhoneId, customerName)) return;
+    if (dupAsk && await handleDuplicateReply(from, userText, dupAsk, recvPhoneId, customerName)) return;
 
     // ── Short YES/NO reply to the 5-min bot-order confirmation ping ──────────
     // Only act on it if a follow-up was actually sent for this customer, so a
@@ -2492,7 +2536,7 @@ async function handleInboundMessage(msg, value) {
     }
 
     // ── Check order context by ID or customer phone ──────────────────────────
-    const extraContext = [rtoOffer ? rtoReship.offerContext(rtoOffer) : '', deliveryFailedAsk.contextFor(deliveryAsk), await buildOrderContext(from, userText)]
+    const extraContext = [rtoOffer ? rtoReship.offerContext(rtoOffer) : '', deliveryFailedAsk.contextFor(deliveryAsk), duplicateAsk.contextFor(dupAsk), await buildOrderContext(from, userText)]
       .filter(Boolean).join('\n\n');
 
     // ── Get AI reply ──────────────────────────────────────────────────────────

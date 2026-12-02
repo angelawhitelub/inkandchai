@@ -65,6 +65,7 @@ export const ENABLED_JOBS = new Set([
   'whatsapp-broadcast-oneoff',
   'rto-reship-offer-scheduled',     // silent until WHATSAPP_RTO_RESHIP_TEMPLATE is set
   'delivery-failed-ask-scheduled',
+  'duplicate-ask-scheduled',       // every 15 min, 09-21 IST: which of the same-book orders to keep (COD cancelled on answer)
   // catalogue
   'bestseller-agent-scheduled',
   'title-scout-scheduled',          // nightly: requests / authors / new releases -> review queue, score, owner email

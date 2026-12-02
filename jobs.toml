@@ -179,6 +179,12 @@
 [functions."delivery-failed-ask-scheduled"]
   schedule = "0 * * * *"
 
+# Duplicate orders: asks the customer once on WhatsApp which of the held
+# same-book orders to keep, 09:00-21:00 IST. COD repeats are cancelled on their
+# answer, paid ones go to the agent queue, "both" releases. Owner, 3 Dec 2026.
+[functions."duplicate-ask-scheduled"]
+  schedule = "*/15 * * * *"
+
 # READ-ONLY refund reconciliation, hourly around the clock. Refunds complete at
 # any hour; this flips PENDING → refunded and notifies the customer as soon as
 # PhonePe confirms, instead of waiting for the afternoon re-issue window above
