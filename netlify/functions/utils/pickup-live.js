@@ -256,6 +256,15 @@ async function checkPickups(orders, deps = {}) {
       const rec = maps[c].get(awb);
       if (rec) { hit = { channel: c, ...rec }; break; }
     }
+    // The platform that BOOKED it can cancel it without the carrier noticing:
+    // a NimbusPost/iThink cancel leaves Delhivery saying "Not Picked" for weeks
+    // (IC-20261103-EMNDP, 3 Dec 2026). A cancel there beats a carrier's "waiting".
+    if (hit && pickupState(hit.status) !== 'moved' && pickupState(hit.status) !== 'cancelled') {
+      for (const c of ['nimbuspost', 'ithink']) {
+        const rec = c !== hit.channel && maps[c].get(awb);
+        if (rec && pickupState(rec.status) === 'cancelled') { hit = { channel: c, ...rec }; break; }
+      }
+    }
     out.set(o.id, hit
       ? { awb, channel: hit.channel, status: hit.status, detail: hit.detail, state: pickupState(hit.status), ...(hit.at ? { at: hit.at } : {}) }
       : { awb, channel: null, status: '', detail: '', state: 'unknown' });

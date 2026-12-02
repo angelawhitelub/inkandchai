@@ -2933,6 +2933,7 @@ select,input,textarea{font-size:1rem;}
     <div id="npuBulkBar" style="display:none;gap:.6rem;align-items:center;flex-wrap:wrap;margin-bottom:.7rem;padding:.55rem .8rem;border:1px solid rgba(224,96,96,.35);border-radius:8px;background:rgba(224,96,96,.06);font-size:.72rem;">
       <strong id="npuSelCount">0 selected</strong>
       <button class="btn-outline" style="border-color:#e06060;color:#e06060;" onclick="cancelNotPickedSelected(this)" title="Asks each courier first; only parcels still waiting for pickup are cancelled. Prepaid money goes back automatically; COD missing-book replacements get a UPI request by email and WhatsApp.">✕ Cancel &amp; refund selected</button>
+      <button class="btn-outline" style="border-color:#6dbf6d;color:#6dbf6d;" onclick="reshipVoided(this)" title="For orders whose AWB the courier / NimbusPost cancelled: asks the courier live, clears the dead AWB and puts the order back in Unshipped, so the next booking (21:00 auto-ship or by hand) ships it again. Nothing is refunded and the customer is not messaged.">🔁 Ship again (voided AWBs)</button>
       <button class="btn-outline" onclick="downloadNpuLabels(this)" title="One PDF with the shipping label of every selected order that has an AWB: pick list first, then labels sorted by quantity and stamped with the book. XpressBees and NimbusPost; read-only at the couriers">🏷️ Download labels</button>
       <button class="btn-outline" onclick="amazonForNpuSelected(this)" title="Every book in the selected orders, searched on amazon.in and added to your Amazon cart by the helper on your Mac">🛒 Amazon cart</button>
       <button class="btn-outline" onclick="exportNotPickedCsv()">⬇ CSV</button>
@@ -4477,6 +4478,7 @@ function renderNotPicked() {
           + '<button class="btn-outline" style="display:block;margin-top:.35rem;font-size:.6rem;padding:.3rem .6rem;white-space:nowrap;" title="Search this order\'s book(s) on amazon.in and add to your Amazon cart" onclick="amazonForNpuRow(\'' + esc(r.id) + '\', this)">🛒 Amazon</button>'
           + ((r.payment === 'prepaid' || r.payment === 'partial_cod') && r.amount_rs > 0
             ? '<button class="btn-outline" style="display:block;margin-top:.35rem;font-size:.6rem;padding:.3rem .6rem;border-color:#c98a36;color:#c98a36;white-space:nowrap;" title="Refund the whole order or only some of its books (the rest still ship)" onclick="npuRefund(\'' + esc(r.id) + '\', this)">💸 Refund</button>' : '')
+          + ((r.courier_cancelled || (live && live.state === 'cancelled')) ? '<button class="btn-outline" style="display:block;margin-top:.35rem;font-size:.6rem;padding:.3rem .6rem;border-color:#6dbf6d;color:#6dbf6d;white-space:nowrap;" title="The courier cancelled this AWB. Clear it and put the order back in Unshipped so it is booked again (no refund, no customer message). To refund instead, use ✕ Cancel." onclick="reshipVoided(this, [\'' + esc(r.id) + '\'])">🔁 Ship again</button>' : '')
           + (moved ? '' : '<button class="btn-outline" style="display:block;margin-top:.35rem;font-size:.6rem;padding:.3rem .6rem;border-color:#e06060;color:#e06060;white-space:nowrap;" title="Asks the courier first; only a parcel still waiting for pickup is cancelled, then refunded the same way as bulk" onclick="cancelNotPickedOne(\'' + esc(r.id) + '\', this)">✕ Cancel</button>'))
         + '</tr>';
     }).join('') + '</tbody>';
@@ -4804,6 +4806,43 @@ async function sendStockDelayNotices(btn) {
   } finally {
     btn.disabled = false;
     btn.innerHTML = original;
+  }
+}
+
+// 🔁 Ship again: the courier voided the AWB, the order is still open here.
+// Dry run first (the courier is asked live), then confirm, then clear the AWB.
+async function reshipVoided(btn, ids) {
+  const rows = ((npuData && npuData.orders) || []).filter(r => (ids ? ids.includes(r.id) : npuSel.has(r.id)) && r.tracking_id);
+  if (!rows.length) { alert('Select orders with an AWB first.'); return; }
+  const call = async (dry) => {
+    const res = await adminFetch('/.netlify/functions/admin-reship-voided', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ order_ids: rows.map(r => r.order_id), dry_run: dry }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+    return data.results || [];
+  };
+  const old = btn ? btn.innerHTML : '';
+  if (btn) { btn.disabled = true; btn.innerHTML = 'Asking the courier…'; }
+  try {
+    const plan = await call(true);
+    const go = plan.filter(r => r.outcome === 'would_reship');
+    const skip = plan.filter(r => r.outcome !== 'would_reship');
+    const lines = go.map(r => '✓ ' + r.order_id + ' — ' + r.courier + ' ' + r.awb + ' (' + r.live + ')')
+      .concat(skip.map(r => '✗ ' + r.order_id + ' — ' + r.reason));
+    if (!go.length) { alert('Nothing to ship again:\n\n' + lines.join('\n')); return; }
+    if (!confirm('Ship again: clear the dead AWB and put these back in Unshipped (no refund, no customer message)?\n\n' + lines.join('\n'))) return;
+    if (btn) btn.innerHTML = 'Clearing…';
+    const done = await call(false);
+    const ok = done.filter(r => r.outcome === 'reshipping').length;
+    document.getElementById('npuMsg').textContent = ok + ' order' + (ok === 1 ? '' : 's') + ' back in Unshipped for a new AWB.'
+      + (done.length > ok ? ' Not done: ' + done.filter(r => r.outcome !== 'reshipping').map(r => r.order_id + ' (' + (r.reason || r.outcome) + ')').join(', ') : '');
+    loadNotPicked({ quiet: true });
+  } catch (e) {
+    alert('Ship again: ' + e.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = old; }
   }
 }
 

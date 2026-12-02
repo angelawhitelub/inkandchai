@@ -36,6 +36,7 @@ const STAFF_ENDPOINT_PERMISSIONS = {
   'update-order-status': 'orders.manage',
   'courier-cancel-shipment': 'orders.manage',
   'courier-void-stuck': 'orders.manage',
+  'admin-reship-voided': 'orders.manage',
   'admin-product-sample': 'products.write',
   'admin-support-tickets': 'support.inbox',
   'update-order-details': 'orders.manage',
