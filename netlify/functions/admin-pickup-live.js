@@ -13,7 +13,7 @@
 
 const { createClient } = require('@supabase/supabase-js');
 const { requireAdmin } = require('./utils/admin-auth');
-const { checkPickups } = require('./utils/pickup-live');
+const { checkPickups, debugNimbus } = require('./utils/pickup-live');
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -52,6 +52,8 @@ exports.handler = async (event) => {
   try {
     const sb = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
     const orders = await loadOrders(sb, ids);
+    // Read-only diagnosis: NimbusPost's own raw answers for these AWBs.
+    if (body.debug_nimbus) return json(200, await debugNimbus(orders.map((o) => String(o.tracking_id || '').trim()).filter(Boolean)));
     const live = await checkPickups(orders);
     const now = new Date().toISOString();
 

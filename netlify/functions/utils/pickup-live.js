@@ -178,6 +178,23 @@ async function trackNimbus(awbs, deps = {}) {
   return out;
 }
 
+/** Read-only: what NimbusPost's v1 tracker and v2 order list say about these AWBs. */
+async function debugNimbus(awbs) {
+  const np = require('./nimbuspost-cancel');
+  const v2 = require('./nimbuspost-v2');
+  const out = { v1: [], v2: {} };
+  try { out.v1 = (await np.trackNimbusShipments(awbs)).map((r) => ({ awb: r?.awb_number || np.awbFromRow?.(r), status: np.shipmentStatusFromRow(r), order: np.orderNumberFromRow?.(r) })); } catch (e) { out.v1 = `error: ${e.message}`; }
+  if (!v2.configured()) { out.v2 = 'v2 not configured'; return out; }
+  const call = v2.makeV2Caller();
+  for (const awb of awbs) {
+    try {
+      const rows = await v2.listOrders(call, { awb, order_status: 'all' }, { max: 20, pageSize: 20 });
+      out.v2[awb] = rows.map((r) => ({ order_number: r.order_number, order_status: r.order_status, status_tab: r.status_tab, cancelled_at: r.cancelled_at || null, awb: r?.shipment?.awb, courier: r?.shipment?.courier_name }));
+    } catch (e) { out.v2[awb] = `error: ${e.message}`; }
+  }
+  return out;
+}
+
 // ── Amazon Shipping ───────────────────────────────────────────────────────
 // The public tracking page's own JSON. A parcel counts as waiting only while
 // its event history holds nothing past label creation: any scan after that
@@ -355,4 +372,4 @@ async function cancelAtCourier(order, live, deps = {}) {
   }
 }
 
-module.exports = { checkPickups, cancelAtCourier, pickupState, channelsFor, amazonState, trackDelhivery, trackIthink, scanTime, ITHINK_TRACK_URL };
+module.exports = { debugNimbus, checkPickups, cancelAtCourier, pickupState, channelsFor, amazonState, trackDelhivery, trackIthink, scanTime, ITHINK_TRACK_URL };
