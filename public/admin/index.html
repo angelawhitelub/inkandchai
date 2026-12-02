@@ -2870,7 +2870,17 @@ select,input,textarea{font-size:1rem;}
     #tab-tickets { --cream-dim:#3a3128; line-height:1.55; }
     #tab-tickets textarea, #tab-tickets input, #tab-tickets select { font-size:0.95rem !important; color:var(--cream) !important; }
     #tab-tickets textarea::placeholder, #tab-tickets input::placeholder { color:#7a6e62; }
-    #tab-tickets .btn-green, #tab-tickets .btn-outline { font-size:0.85rem; }
+    #tab-tickets .btn-green, #tab-tickets .btn-outline { font-size:0.9rem; font-weight:700; }
+    /* Owner, 3 Dec 2026: "increase font size, improve visibility". The admin
+       runs at 70-80% on a laptop, so the ticket screens get their own 1.2x on
+       top, plus solid-tinted chips and coloured message blocks. */
+    #tab-tickets #tkList, #tab-tickets #tkDetail, #tab-tickets #tkCounts, #tab-tickets #tkAiBar, #tab-tickets #tkMsg { zoom:1.2; }
+    #tab-tickets .tk-label { font-size:0.8rem; letter-spacing:.12em; text-transform:uppercase; color:var(--gold); font-weight:800; margin-bottom:.15rem; }
+    #tab-tickets .tk-ev-customer { background:rgba(201,138,54,.08); border-radius:0 10px 10px 0; }
+    #tab-tickets .tk-ev-staff { background:rgba(93,155,85,.09); border-radius:0 10px 10px 0; }
+    #tab-tickets .tk-card { background:var(--bg3); }
+    html[data-theme="dark"] #tab-tickets .tk-ev-customer { background:rgba(216,184,99,.08); }
+    html[data-theme="dark"] #tab-tickets .tk-ev-staff { background:rgba(111,199,122,.08); }
   </style>
   <div class="admin-section" id="tab-tickets">
     <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:1rem;flex-wrap:wrap;margin-bottom:1rem;">
@@ -4078,6 +4088,7 @@ const TK_STATUS = { open: 'Open', in_progress: 'In progress', waiting_customer: 
 const TK_COLOUR = { open: '#c98a36', in_progress: '#3f7fc4', waiting_customer: '#8a7a62', closed: '#5d9b55' };
 let tkOpenId = null;
 
+function tkWhen(iso) { return iso ? new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : ''; }
 function tkHours(iso) { return (new Date(iso).getTime() - Date.now()) / 3600000; }
 
 function tkDueText(t) {
@@ -4088,11 +4099,14 @@ function tkDueText(t) {
   return '<span style="color:' + (h < 8 ? '#e0a060' : 'var(--cream-dim)') + ';">due in ' + Math.round(h) + 'h</span>';
 }
 
-const TK_TONE = { green: '#5d9b55', blue: '#3f7fc4', orange: '#e0a060', red: '#e06060', grey: '#8a7a62' };
+// Darker inks on the light theme, brighter ones on dark, so the chip text stays readable.
+const TK_TONE_LIGHT = { green: '#256b33', blue: '#215a9e', orange: '#9a5208', red: '#b02a2a', grey: '#5e5345' };
+const TK_TONE_DARK = { green: '#7fd38a', blue: '#7fb2ff', orange: '#f0b062', red: '#ff8a8a', grey: '#b8ad9c' };
+const tkTone = (k) => ((document.documentElement.getAttribute('data-theme') === 'dark' ? TK_TONE_DARK : TK_TONE_LIGHT)[k] || '#888');
 // Where the order is now (server: utils/support-ticket-ai orderStage).
 function tkStageChip(o) {
-  const c = TK_TONE[o.stage_tone] || '#888';
-  return '<span style="display:inline-block;border-radius:8px;padding:.1rem .55rem;font-size:0.82rem;background:' + c + '22;color:' + c + ';border:1px solid ' + c + '66;">📦 ' + esc(o.stage_label || o.status || '') + '</span>';
+  const c = tkTone(o.stage_tone);
+  return '<span style="display:inline-block;border-radius:8px;padding:.2rem .65rem;font-size:0.92rem;font-weight:700;background:' + c + '2b;color:' + c + ';border:1px solid ' + c + ';">📦 ' + esc(o.stage_label || o.status || '') + '</span>';
 }
 
 // Owner switch for automatic replies + what the AI helper would do.
@@ -4157,8 +4171,10 @@ function tkUseSuggestion(which) {
   box.scrollIntoView({ block: 'center' });
 }
 
+const TK_CHIP_TONE = { '#e06060': 'red', '#e0a060': 'orange', '#c98a36': 'orange', '#3f7fc4': 'blue', '#5d9b55': 'green', '#8a7a62': 'grey' };
 function tkChip(label, colour) {
-  return '<span style="display:inline-block;border:1px solid ' + colour + ';color:' + colour + ';border-radius:999px;padding:.05rem .55rem;font-size:0.76rem;letter-spacing:.06em;">' + esc(label) + '</span>';
+  if (TK_CHIP_TONE[colour]) colour = tkTone(TK_CHIP_TONE[colour]);
+  return '<span style="display:inline-block;border:1px solid ' + colour + ';background:' + colour + '1f;color:' + colour + ';border-radius:999px;padding:.12rem .65rem;font-size:0.82rem;font-weight:700;letter-spacing:.03em;">' + esc(label) + '</span>';
 }
 
 async function refreshTicketBadge() {
@@ -5111,7 +5127,7 @@ function renderTicketList() {
   {
     list.innerHTML = rows.map(function (t) {
       const border = t.overdue ? 'rgba(224,96,96,.55)' : t.status === 'open' && !t.first_response_at ? 'rgba(224,176,96,.45)' : 'var(--border)';
-      return '<div onclick="openTicket(\'' + esc(t.id) + '\')" style="cursor:pointer;border:1px solid ' + border + ';border-radius:12px;padding:.8rem 1rem;margin-bottom:.6rem;">'
+      return '<div class="tk-card" onclick="openTicket(\'' + esc(t.id) + '\')" style="cursor:pointer;border:1px solid ' + border + ';border-radius:12px;padding:.8rem 1rem;margin-bottom:.6rem;">'
         + '<div style="display:flex;justify-content:space-between;gap:.8rem;flex-wrap:wrap;align-items:center;">'
         +   '<div style="font-size:0.95rem;"><strong style="color:var(--gold);">' + esc(t.ticket_no) + '</strong> · ' + esc(tkOrderLabel(t)) + ' · ' + esc(t.customer_name || t.customer_email || t.customer_phone || '')
         +     (t.evidence_count ? ' · 📎 ' + t.evidence_count : '') + '</div>'
@@ -5176,8 +5192,8 @@ function renderTicketDetail(d) {
     const who = e.actor === 'customer' ? 'Customer' : e.actor === 'staff' ? 'Staff' : 'System';
     const colour = e.internal ? '#c98a36' : e.actor === 'customer' ? 'var(--gold)' : e.actor === 'staff' ? '#5d9b55' : 'var(--cream-dim)';
     const files = (e.attachments || []).length ? '<div style="font-size:0.83rem;color:var(--cream-dim);margin-top:.2rem;">📎 ' + e.attachments.map(a => esc(a.name)).join(', ') + '</div>' : '';
-    return '<div style="border-left:3px solid ' + colour + ';padding:.4rem .8rem;margin:.5rem 0;' + (e.internal ? 'background:rgba(201,138,54,.07);' : '') + '">'
-      + '<div style="font-size:0.79rem;color:var(--cream-dim);">' + (e.internal ? '🔒 internal note · ' : '') + '<strong style="color:' + colour + ';">' + who + '</strong> · ' + esc(new Date(e.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })) + '</div>'
+    return '<div class="' + (e.internal ? '' : e.actor === 'customer' ? 'tk-ev-customer' : e.actor === 'staff' ? 'tk-ev-staff' : '') + '" style="border-left:4px solid ' + colour + ';padding:.55rem .9rem;margin:.55rem 0;' + (e.internal ? 'background:rgba(201,138,54,.07);' : '') + '">'
+      + '<div style="font-size:0.86rem;color:var(--cream-dim);">' + (e.internal ? '🔒 internal note · ' : '') + '<strong style="color:' + colour + ';">' + who + '</strong> · ' + esc(new Date(e.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })) + '</div>'
       + (e.body ? '<div style="font-size:1.02rem;white-space:pre-wrap;margin-top:.15rem;">' + esc(e.body) + '</div>' : '') + files + '</div>';
   }).join('');
   const inputCss = 'width:100%;background:var(--bg3);border:1px solid var(--border);color:var(--white);padding:.55rem .7rem;font-size:0.98rem;border-radius:8px;outline:none;';
@@ -5194,21 +5210,21 @@ function renderTicketDetail(d) {
     : (t.needs_reply ? '<div style="margin-top:1rem;"><button class="btn-outline" onclick="tkSuggest(this)">🤖 Suggest a reply</button></div>' : '');
   box.innerHTML =
     '<button class="btn-outline" onclick="loadTickets()" style="margin-bottom:.8rem;">← All tickets</button>'
-    + '<div style="border:1px solid var(--border);border-radius:14px;padding:1.1rem 1.2rem;">'
+    + '<div class="tk-card" style="border:1px solid var(--border);border-radius:14px;padding:1.1rem 1.2rem;">'
     +   '<div style="display:flex;justify-content:space-between;gap:.8rem;flex-wrap:wrap;align-items:center;">'
     +     '<h3 style="margin:0;font-size:1.22rem;color:var(--gold);">' + esc(t.ticket_no) + ' — ' + esc(t.category_label) + '</h3>'
     +     '<div style="display:flex;gap:.4rem;align-items:center;flex-wrap:wrap;">' + (t.priority === 'high' ? tkChip('high priority', '#e06060') : '') + (t.overdue ? tkChip('OVERDUE', '#e06060') : '') + tkChip(TK_STATUS[t.status], TK_COLOUR[t.status]) + '<span style="font-size:0.88rem;">' + tkDueText(t) + '</span></div>'
     +   '</div>'
     +   '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:.9rem;margin-top:.9rem;font-size:0.95rem;line-height:1.7;">'
-    +     '<div><div style="font-size:0.73rem;letter-spacing:.14em;text-transform:uppercase;color:var(--cream-dim);">Customer</div>' + esc(t.customer_name || '—') + '<br/>' + esc(t.customer_email || '') + '<br/>' + esc(t.customer_phone || '')
+    +     '<div><div class="tk-label">Customer</div>' + esc(t.customer_name || '—') + '<br/>' + esc(t.customer_email || '') + '<br/>' + esc(t.customer_phone || '')
     +       (phone ? ' · <a href="https://wa.me/91' + phone + '" target="_blank" rel="noopener" style="color:var(--gold);">WhatsApp</a>' : '') + '</div>'
-    +     '<div><div style="font-size:0.73rem;letter-spacing:.14em;text-transform:uppercase;color:var(--cream-dim);">Order</div>' + orderLine + '</div>'
-    +     '<div><div style="font-size:0.73rem;letter-spacing:.14em;text-transform:uppercase;color:var(--cream-dim);">Timeline</div>Opened ' + esc(new Date(t.created_at).toLocaleString('en-IN')) + '<br/>Reply by ' + esc(new Date(t.respond_by).toLocaleString('en-IN')) + '<br/>Resolve by ' + esc(new Date(t.due_at).toLocaleString('en-IN'))
+    +     '<div><div class="tk-label">Order</div>' + orderLine + '</div>'
+    +     '<div><div class="tk-label">Timeline</div>Opened ' + esc(tkWhen(t.created_at)) + '<br/>Reply by ' + esc(tkWhen(t.respond_by)) + '<br/>Resolve by ' + esc(tkWhen(t.due_at))
     +       (t.delay_notices ? '<br/><span style="color:#e0a060;">Customer told of delay ' + t.delay_notices + '×</span>' : '') + (t.reopened_count ? '<br/>Reopened ' + t.reopened_count + '×' : '') + '</div>'
     +   '</div>'
-    +   (evidence ? '<div style="margin-top:1rem;"><div style="font-size:0.73rem;letter-spacing:.14em;text-transform:uppercase;color:var(--cream-dim);margin-bottom:.4rem;">Evidence (click to open)</div><div style="display:flex;gap:.6rem;flex-wrap:wrap;">' + evidence + '</div></div>' : '')
+    +   (evidence ? '<div style="margin-top:1rem;"><div class="tk-label" style="margin-bottom:.4rem;">Evidence (click to open)</div><div style="display:flex;gap:.6rem;flex-wrap:wrap;">' + evidence + '</div></div>' : '')
     +   (closed && t.resolution ? '<div style="margin-top:1rem;border-left:3px solid #5d9b55;padding:.5rem .9rem;background:rgba(93,155,85,.08);font-size:1rem;white-space:pre-wrap;"><strong>Resolution:</strong> ' + esc(t.resolution) + '</div>' : '')
-    +   '<div style="margin-top:1rem;"><div style="font-size:0.73rem;letter-spacing:.14em;text-transform:uppercase;color:var(--cream-dim);">Conversation</div>' + events + '</div>'
+    +   '<div style="margin-top:1rem;"><div class="tk-label">Conversation</div>' + events + '</div>'
     +   aiBox
     +   '<div id="tkDetailMsg" style="font-size:0.9rem;margin:.8rem 0 .2rem;min-height:1em;"></div>'
     +   (closed
