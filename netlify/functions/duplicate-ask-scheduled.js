@@ -81,7 +81,16 @@ exports.handler = async (event = {}) => {
     const summary = await ask.sendAsks({
       db,
       holds: () => { dup.resetCache(); return dup.duplicateHolds(); },
-      send: sendWhatsApp,
+      // The template may have been made as English (en) or English US (en_US):
+      // Meta answers 132001 for the wrong one, so try the other before failing.
+      send: async (m) => {
+        const first = process.env.WHATSAPP_DUPLICATE_ORDER_TEMPLATE_LANG || 'en';
+        const res = await sendWhatsApp({ ...m, lang: first });
+        if (res && !res.ok && res.data && res.data.error && res.data.error.code === 132001) {
+          return sendWhatsApp({ ...m, lang: first === 'en' ? 'en_US' : 'en' });
+        }
+        return res;
+      },
       sendButtons,
       isOptedOut: (client, phone) => isOptedOut(client, normalizePhone(phone)),
       logMessage,
