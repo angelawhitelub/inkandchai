@@ -41,7 +41,8 @@ async function ordersFor(deps, ids) {
   const want = [...new Set(ids.filter((id) => id && !/^ENQ-/.test(id)))];
   const byId = new Map();
   for (let i = 0; i < want.length; i += 150) {
-    const { data } = await deps.db.from('orders').select(AI.ORDER_COLUMNS).in('razorpay_order_id', want.slice(i, i + 150));
+    const { data, error } = await deps.db.from('orders').select(AI.ORDER_COLUMNS).in('razorpay_order_id', want.slice(i, i + 150));
+    if (error) throw new Error(`orders: ${error.message}`);
     for (const o of data || []) byId.set(o.razorpay_order_id, o);
   }
   return byId;
@@ -79,7 +80,7 @@ async function list(deps, q, now) {
   const open = raw.filter((t) => t.status !== 'closed').map((t) => t.id);
   const [replies, orders] = await Promise.all([
     staffReplies(deps, open).catch(() => new Map()),
-    ordersFor(deps, raw.map((t) => t.order_id)).catch(() => new Map()),
+    ordersFor(deps, raw.map((t) => t.order_id)).catch((e) => { console.warn('[admin-support-tickets]', e.message); return new Map(); }),
   ]);
   const all = raw.map((t) => {
     const lastReply = replies.get(t.id) || null;

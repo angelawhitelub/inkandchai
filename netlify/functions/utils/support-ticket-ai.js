@@ -26,7 +26,7 @@ const FRESH_SCAN_MS = 3 * DAY;
 // Never answered automatically, whatever the model says.
 const NEVER_AUTO = new Set(['damaged_wrong', 'missing_item', 'refund_payment', 'return_replace', 'bulk_order', 'book_request']);
 
-const ORDER_COLUMNS = 'razorpay_order_id,status,created_at,courier_name,tracking_id,tracking_url,last_courier_status,last_courier_status_at,shipped_at,delivered_at,amount_paise,razorpay_payment_id,cart_items,refund_state,payment_status';
+const ORDER_COLUMNS = 'razorpay_order_id,status,created_at,courier_name,tracking_id,tracking_url,last_courier_status,last_courier_status_at,shipped_at,delivered_at,amount_paise,razorpay_payment_id,cart_items,refund_state,shipment_moved_at';
 
 const fmtDay = (v) => (v ? new Date(v).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' }) : '');
 const isRto = (s) => /\brto\b|return(ed)?\s*to\s*origin|rt-?dl|returning/i.test(String(s || ''));
@@ -49,7 +49,7 @@ function orderStage(o, now = Date.now()) {
   if (isRto(scan) || /^rto|returned/.test(s)) return { code: 'rto', label: `Returning to us (RTO)${scan ? ': ' + scan : ''}${scanAt}`, tone: 'red' };
   if (['pending', 'created', 'failed', 'payment_failed'].includes(s)) return { code: 'unpaid', label: 'Payment not completed', tone: 'grey' };
   if (o.tracking_id) {
-    const moved = scan && !/not\s*picked|pending\s*pickup|awaiting\s*pickup|pickup\s*(scheduled|pending)|manifest|booked|ready\s*to\s*ship|^new$|order\s*placed|not\s*moved/i.test(scan);
+    const moved = (o.shipment_moved_at && !/not\s*picked/i.test(scan)) || (scan && !/not\s*picked|pending\s*pickup|awaiting\s*pickup|pickup\s*(scheduled|pending)|manifest|booked|ready\s*to\s*ship|^new$|order\s*placed|not\s*moved/i.test(scan));
     if (moved || s === 'out_for_delivery') {
       return { code: 'moving', label: `On the way · ${o.courier_name || 'courier'}${scan ? ': ' + scan : ''}${scanAt}`, tone: 'blue' };
     }
