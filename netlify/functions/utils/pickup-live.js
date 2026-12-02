@@ -154,6 +154,27 @@ async function trackNimbus(awbs, deps = {}) {
     const at = scanTime((dl && dl.event_time) || row?.event_time);
     if (awb && status) out.set(awb, { status, detail: '', ...(at ? { at } : {}) });
   }
+  // The v1 tracker no longer knows NimbusPost's new-panel bookings, and a
+  // cancelled order drops out of its answers. Ask the v2 API (cancelled orders
+  // included) for every AWB v1 did not answer.
+  const v2 = deps.nimbusV2 || require('./nimbuspost-v2');
+  const missing = awbs.filter((a) => !out.has(a));
+  if (missing.length && (deps.nimbusV2 || v2.configured())) {
+    const call = deps.nimbusV2Call || v2.makeV2Caller(deps);
+    for (const part of chunk(missing, 5)) {
+      await Promise.all(part.map(async (awb) => {
+        try {
+          const rows = (await v2.listOrders(call, { awb, order_status: 'all' }, { max: 20, pageSize: 20 }))
+            .filter((r) => String(r?.shipment?.awb || '').trim().toUpperCase() === String(awb).toUpperCase());
+          if (!rows.length) return;
+          const r = rows.find((x) => !x.cancelled_at && !/cancel/i.test(String(x.order_status || x.status_tab || ''))) || rows[0];
+          const words = String(r.order_status || r.status_tab || '').replace(/_/g, ' ').trim();
+          const status = r.cancelled_at || /cancel/i.test(words) ? 'Cancelled' : words;
+          if (status) out.set(awb, { status, detail: 'NimbusPost', ...(r.cancelled_at ? { at: scanTime(r.cancelled_at) } : {}) });
+        } catch (_) { /* unknown */ }
+      }));
+    }
+  }
   return out;
 }
 

@@ -60,5 +60,10 @@ test('NimbusPost "cancelled" beats Delhivery "Not Picked" for the same AWB', asy
   const m2 = await checkPickups([o], { fetch, nimbus: nimbusWaiting, xb: { track: async () => ({}) } });
   assert.equal(m2.get('u1').state, 'waiting');
   assert.equal(m2.get('u1').channel, 'delhivery');
+  // v1 silent, v2 says the order was cancelled.
+  const nimbusSilent = { ...nimbus, trackNimbusShipments: async () => [] };
+  const nimbusV2 = { configured: () => true, listOrders: async (call, q) => (q.order_status === 'all' ? [{ order_status: 'cancelled', cancelled_at: '2026-11-20T10:00:00Z', shipment: { awb: '217' } }] : []) };
+  const m3 = await checkPickups([o], { fetch, nimbus: nimbusSilent, nimbusV2, nimbusV2Call: async () => ({}), xb: { track: async () => ({}) } });
+  assert.equal(m3.get('u1').state, 'cancelled');
   delete process.env.DELHIVERY_API_TOKEN;
 });
