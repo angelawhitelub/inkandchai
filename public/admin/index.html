@@ -2861,6 +2861,8 @@ select,input,textarea{font-size:1rem;}
       </div>
       <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;">
         <select id="tkStatus" onchange="loadTickets()" style="background:var(--bg3);border:1px solid var(--border);color:var(--white);padding:0.5rem 0.8rem;font-size:0.88rem;border-radius:6px;outline:none;">
+          <option value="needs_reply">Needs reply (customer waiting on us)</option>
+          <option value="replied">Replied (open, we answered last)</option>
           <option value="active">Active (open + in progress)</option>
           <option value="waiting">Waiting on customer</option>
           <option value="closed">Closed</option>
@@ -2882,6 +2884,7 @@ select,input,textarea{font-size:1rem;}
       </div>
     </div>
     <div id="tkCounts" style="font-size:0.88rem;color:var(--cream-dim);margin-bottom:0.7rem;"></div>
+    <div id="tkAiBar" style="display:none;font-size:0.86rem;color:var(--cream-dim);margin-bottom:0.7rem;border:1px solid var(--border);border-radius:10px;padding:.55rem .8rem;"></div>
     <div id="tkMsg" style="font-size:0.88rem;color:var(--cream-dim);margin-bottom:0.7rem;"></div>
     <div id="tkList"></div>
     <div id="tkDetail" style="display:none;"></div>
@@ -4062,6 +4065,75 @@ function tkDueText(t) {
   return '<span style="color:' + (h < 8 ? '#e0a060' : 'var(--cream-dim)') + ';">due in ' + Math.round(h) + 'h</span>';
 }
 
+const TK_TONE = { green: '#5d9b55', blue: '#3f7fc4', orange: '#e0a060', red: '#e06060', grey: '#8a7a62' };
+// Where the order is now (server: utils/support-ticket-ai orderStage).
+function tkStageChip(o) {
+  const c = TK_TONE[o.stage_tone] || '#888';
+  return '<span style="display:inline-block;border-radius:8px;padding:.1rem .55rem;font-size:0.82rem;background:' + c + '22;color:' + c + ';border:1px solid ' + c + '66;">📦 ' + esc(o.stage_label || o.status || '') + '</span>';
+}
+
+// Owner switch for automatic replies + what the AI helper would do.
+async function tkLoadAiBar() {
+  const bar = document.getElementById('tkAiBar');
+  if (!bar) return;
+  try {
+    const res = await adminFetch(TK_API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'ai_settings' }) });
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.error || res.status);
+    const on = !!(d.settings && d.settings.auto);
+    const owner = typeof adminRole === 'undefined' || adminRole === 'owner';
+    bar.style.display = '';
+    bar.innerHTML = '🤖 <strong>AI helper</strong>: every ticket waiting on us gets a suggested reply (open the ticket → <em>Use this reply</em>). '
+      + 'Automatic replies (only "where is my order?" on orders moving with a fresh courier scan, facts only): '
+      + (on ? '<strong style="color:#6dbf6d;">ON</strong>' : '<strong>OFF</strong>')
+      + (owner ? ' <button class="btn-outline" style="margin-left:.4rem;" onclick="tkSetAuto(' + (!on) + ', this)">' + (on ? 'Turn off' : 'Turn on') + '</button>'
+        + ' <button class="btn-outline" onclick="tkAiPreview(this)">Preview</button>' : '');
+  } catch (e) { bar.style.display = 'none'; }
+}
+
+async function tkSetAuto(on, btn) {
+  if (on && !confirm('Turn ON automatic replies?\n\nOnly plain "where is my order?" tickets whose order is moving with a courier scan from the last 3 days get an automatic email reply: order ID, courier, AWB, latest scan and the tracking link. Refunds, damage, missing books, returns and everything else stay with the team.')) return;
+  btn.disabled = true;
+  try {
+    const res = await adminFetch(TK_API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'ai_settings', auto: on }) });
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.error || res.status);
+  } catch (e) { alert('Could not change it: ' + e.message); }
+  tkLoadAiBar();
+}
+
+async function tkAiPreview(btn) {
+  const orig = btn.textContent; btn.disabled = true; btn.textContent = 'Checking…';
+  try {
+    const res = await adminFetch('/.netlify/functions/support-ticket-ai-scheduled');
+    const d = await res.json();
+    if (!res.ok || d.ok === false) throw new Error(d.error || res.status);
+    if (d.skipped) { alert(d.skipped); return; }
+    const lines = (d.drafted || []).map(r => r.ticket + ' — ' + r.intent + (r.auto_ok ? ' — WOULD AUTO-REPLY' : ' — suggestion only (' + (r.why || '') + ')'));
+    alert('Waiting on us: ' + d.waiting + ' · already have a suggestion: ' + d.already + '\nNext ' + lines.length + ' (preview, nothing sent):\n\n' + (lines.join('\n') || 'none'));
+  } catch (e) { alert('Preview failed: ' + e.message); }
+  finally { btn.disabled = false; btn.textContent = orig; }
+}
+
+async function tkSuggest(btn) {
+  const orig = btn.textContent; btn.disabled = true; btn.textContent = 'Thinking…';
+  try {
+    const res = await adminFetch(TK_API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'suggest', id: tkOpenId }) });
+    const d = await res.json();
+    if (!res.ok || d.ok === false) throw new Error(d.error || res.status);
+    await openTicket(tkOpenId);
+  } catch (e) { btn.disabled = false; btn.textContent = orig; alert('Could not get a suggestion: ' + e.message); }
+}
+
+function tkUseSuggestion(which) {
+  const s = window._tkSuggestion || {};
+  const box = document.getElementById('tkReply');
+  if (!box) return;
+  box.value = which === 'auto' ? (s.auto_text || '') : (s.reply || '');
+  box.focus();
+  box.scrollIntoView({ block: 'center' });
+}
+
 function tkChip(label, colour) {
   return '<span style="display:inline-block;border:1px solid ' + colour + ';color:' + colour + ';border-radius:999px;padding:.05rem .55rem;font-size:0.76rem;letter-spacing:.06em;">' + esc(label) + '</span>';
 }
@@ -4070,14 +4142,14 @@ async function refreshTicketBadge() {
   const b = document.getElementById('ticketsBadge');
   if (!b || !(adminToken || adminKey || adminCookieSession)) return;
   try {
-    const res = await adminFetch(TK_API + '?status=active');
+    const res = await adminFetch(TK_API + '?status=needs_reply');
     const data = await res.json();
     if (!res.ok || !data.counts) return;
-    const n = data.counts.active;
+    const n = data.counts.needs_reply != null ? data.counts.needs_reply : data.counts.active;
     b.textContent = n;
     b.style.background = data.counts.overdue ? '#c93636' : '#c98a36';
     b.style.display = n ? 'inline-block' : 'none';
-    b.title = data.counts.overdue + ' overdue · ' + data.counts.unanswered + ' unanswered';
+    b.title = n + ' waiting on a reply · ' + data.counts.overdue + ' overdue';
   } catch (e) { /* the badge is a convenience */ }
 }
 setInterval(() => { if (document.visibilityState === 'visible') refreshTicketBadge(); }, 180000);
@@ -4988,11 +5060,16 @@ async function loadTickets() {
       return;
     }
     const c = data.counts || {};
-    counts.innerHTML = 'Active <strong>' + c.active + '</strong> · Waiting on customer ' + c.waiting + ' · Closed ' + c.closed
+    const bucket = function (key, label, n, bold) {
+      return '<a href="#" onclick="document.getElementById(\'tkStatus\').value=\'' + key + '\';loadTickets();return false;" style="color:' + (status === key ? 'var(--gold)' : 'inherit') + ';text-decoration:' + (status === key ? 'underline' : 'none') + ';">' + label + ' ' + (bold ? '<strong>' + n + '</strong>' : n) + '</a>';
+    };
+    counts.innerHTML = bucket('needs_reply', 'Needs reply', c.needs_reply, true) + ' · ' + bucket('replied', 'Replied', c.replied) + ' · '
+      + bucket('waiting', 'Waiting on customer', c.waiting) + ' · ' + bucket('closed', 'Closed', c.closed)
       + (c.overdue ? ' · <strong style="color:#e06060;">' + c.overdue + ' overdue</strong>' : '')
-      + (c.unanswered ? ' · <strong style="color:#e0a060;">' + c.unanswered + ' unanswered</strong>' : '');
+      + (c.unanswered ? ' · <span style="color:#e0a060;">' + c.unanswered + ' never answered</span>' : '');
     const b = document.getElementById('ticketsBadge');
-    if (b) { b.textContent = c.active; b.style.background = c.overdue ? '#c93636' : '#c98a36'; b.style.display = c.active ? 'inline-block' : 'none'; }
+    if (b) { b.textContent = c.needs_reply; b.style.background = c.overdue ? '#c93636' : '#c98a36'; b.style.display = c.needs_reply ? 'inline-block' : 'none'; }
+    tkLoadAiBar();
     if (!data.tickets.length) { tkLoaded = null; msg.textContent = q ? 'No tickets match that search.' : 'No tickets here.'; return; }
     tkLoaded = data.tickets;
     renderTicketList();
@@ -5021,7 +5098,10 @@ function renderTicketList() {
         +     tkChip(TK_STATUS[t.status] || t.status, TK_COLOUR[t.status] || '#888')
         +     '<span style="font-size:0.85rem;">' + tkDueText(t) + '</span>'
         +   '</div></div>'
-        + '<div style="font-size:0.88rem;color:var(--cream-dim);margin-top:.35rem;">' + esc(t.category_label) + ' · opened ' + esc(new Date(t.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })) + '</div>'
+        + '<div style="font-size:0.88rem;color:var(--cream-dim);margin-top:.35rem;">' + esc(t.category_label) + ' · opened ' + esc(new Date(t.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))
+        +   (t.order && t.order.ordered_at ? ' · <strong>ordered ' + esc(new Date(t.order.ordered_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })) + '</strong>' : '')
+        +   (t.last_staff_reply_at ? ' · we replied ' + esc(new Date(t.last_staff_reply_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })) : '') + '</div>'
+        + (t.order ? '<div style="margin-top:.35rem;">' + tkStageChip(t.order) + '</div>' : '')
         + '<div style="font-size:1rem;margin-top:.35rem;color:var(--cream);">' + esc(t.preview) + (t.preview && t.preview.length >= 140 ? '…' : '') + '</div>'
         + '</div>';
     }).join('');
@@ -5051,9 +5131,13 @@ function renderTicketDetail(d) {
   const t = d.ticket, o = d.order, box = document.getElementById('tkDetail');
   const phone = String(t.customer_phone || '').replace(/\D/g, '').slice(-10);
   const orderLine = o
-    ? esc(o.id) + ' · ' + esc(o.status) + ' · ' + (o.prepaid ? 'prepaid' : 'COD') + ' · ₹' + o.amount
-      + (o.courier ? ' · ' + esc(o.courier) + ' ' + esc(o.awb || '') : '')
-      + (o.refund_state ? ' · refund: ' + esc(o.refund_state) : '')
+    ? esc(o.id) + ' · ' + (o.prepaid ? 'prepaid' : 'COD') + ' · ₹' + o.amount
+      + (o.ordered_at ? '<br/><strong>Ordered ' + esc(new Date(o.ordered_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })) + '</strong> (' + Math.floor((Date.now() - new Date(o.ordered_at).getTime()) / 86400000) + ' days ago)' : '')
+      + '<br/>' + tkStageChip(o)
+      + (o.courier ? '<br/>' + esc(o.courier) + ' ' + esc(o.awb || '') : '')
+      + (o.tracking_url ? ' · <a href="' + esc(o.tracking_url) + '" target="_blank" rel="noopener" style="color:var(--gold);">Track</a>' : '')
+      + (o.last_scan ? '<br/><span style="color:var(--cream-dim);">Last scan: ' + esc(o.last_scan) + (o.last_scan_at ? ' · ' + esc(new Date(o.last_scan_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })) : '') + '</span>' : '')
+      + (o.refund_state ? '<br/>Refund: ' + esc(o.refund_state) : '')
       + (o.items.length ? '<br/>' + o.items.map(i => esc(i.title) + ' ×' + esc(String(i.qty))).join('; ') : '')
     : /^ENQ-/.test(t.order_id || '') ? 'No order — general enquiry from the contact page'
     : esc(t.order_id) + ' <span style="color:#e0a060;">(order not found)</span>';
@@ -5073,6 +5157,17 @@ function renderTicketDetail(d) {
       + (e.body ? '<div style="font-size:1.02rem;white-space:pre-wrap;margin-top:.15rem;">' + esc(e.body) + '</div>' : '') + files + '</div>';
   }).join('');
   const inputCss = 'width:100%;background:var(--bg3);border:1px solid var(--border);color:var(--white);padding:.55rem .7rem;font-size:0.98rem;border-radius:8px;outline:none;';
+  const sg = d.suggestion;
+  window._tkSuggestion = sg || null;
+  const aiBox = closed ? '' : sg
+    ? '<div style="margin-top:1rem;border:1px solid rgba(63,127,196,.5);background:rgba(63,127,196,.07);border-radius:10px;padding:.7rem .9rem;">'
+      + '<div style="font-size:0.81rem;font-weight:700;color:#6fa3dc;margin-bottom:.3rem;">🤖 Suggested reply · ' + esc(String(sg.intent || '').replace(/_/g, ' ')) + (sg.summary ? ' — ' + esc(sg.summary) : '') + '</div>'
+      + '<div style="font-size:0.98rem;white-space:pre-wrap;">' + esc(sg.reply || '') + '</div>'
+      + '<div style="display:flex;gap:.5rem;margin-top:.5rem;flex-wrap:wrap;align-items:center;"><button class="btn-outline" onclick="tkUseSuggestion(\'ai\')">Use this reply</button>'
+      + (sg.auto_text ? '<button class="btn-outline" onclick="tkUseSuggestion(\'auto\')">Use the facts-only reply</button>' : '')
+      + '<button class="btn-outline" onclick="tkSuggest(this)">↻ New suggestion</button>'
+      + '<span style="font-size:0.8rem;color:var(--cream-dim);">' + (sg.sent_at ? 'Sent automatically ' + esc(new Date(sg.sent_at).toLocaleString('en-IN')) : sg.auto_ok ? 'Safe for an automatic reply' : 'Needs a person: ' + esc(sg.auto_why || '')) + ' · check it before sending</span></div></div>'
+    : (t.needs_reply ? '<div style="margin-top:1rem;"><button class="btn-outline" onclick="tkSuggest(this)">🤖 Suggest a reply</button></div>' : '');
   box.innerHTML =
     '<button class="btn-outline" onclick="loadTickets()" style="margin-bottom:.8rem;">← All tickets</button>'
     + '<div style="border:1px solid var(--border);border-radius:14px;padding:1.1rem 1.2rem;">'
@@ -5090,6 +5185,7 @@ function renderTicketDetail(d) {
     +   (evidence ? '<div style="margin-top:1rem;"><div style="font-size:0.73rem;letter-spacing:.14em;text-transform:uppercase;color:var(--cream-dim);margin-bottom:.4rem;">Evidence (click to open)</div><div style="display:flex;gap:.6rem;flex-wrap:wrap;">' + evidence + '</div></div>' : '')
     +   (closed && t.resolution ? '<div style="margin-top:1rem;border-left:3px solid #5d9b55;padding:.5rem .9rem;background:rgba(93,155,85,.08);font-size:1rem;white-space:pre-wrap;"><strong>Resolution:</strong> ' + esc(t.resolution) + '</div>' : '')
     +   '<div style="margin-top:1rem;"><div style="font-size:0.73rem;letter-spacing:.14em;text-transform:uppercase;color:var(--cream-dim);">Conversation</div>' + events + '</div>'
+    +   aiBox
     +   '<div id="tkDetailMsg" style="font-size:0.9rem;margin:.8rem 0 .2rem;min-height:1em;"></div>'
     +   (closed
         ? '<button class="btn-green" onclick="tkAct(\'reopen\', {})">Reopen ticket</button>'

@@ -1,0 +1,106 @@
+/**
+ * Scheduled: support-ticket-ai-scheduled   (every 15 minutes)
+ *
+ * For each ticket waiting on us (unresolved, no staff reply since the
+ * customer last wrote) that has no suggestion for that customer message yet:
+ * asks the AI helper (utils/support-ticket-ai) for the question's intent and
+ * a suggested reply, and keeps it in KV ticket-ai for staff to use.
+ *
+ * Automatic replies happen only when the owner switches them on in the
+ * Tickets tab (KV ticket-ai/settings auto:true, default OFF) AND the rules in
+ * autoEligible pass (plain "where is my order" on an order moving with a fresh
+ * courier scan). The text sent is our fact template, never model text.
+ *
+ * Over HTTP (owner) it is always a preview: nothing is
+ * stored, nothing is sent.
+ */
+'use strict';
+
+const { requireAdmin } = require('./utils/admin-auth');
+const AI = require('./utils/support-ticket-ai');
+const A = require('./utils/support-ticket-actions');
+const D = require('./utils/support-ticket-deps');
+
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'Content-Type, X-Admin-Key, X-Admin-Token',
+  'Content-Type': 'application/json',
+  'Cache-Control': 'no-store',
+};
+const json = (statusCode, body) => ({ statusCode, headers: CORS, body: JSON.stringify(body) });
+const MAX_PER_RUN = 20;
+const PREVIEW_MAX = 8;
+
+async function run(deps, { dryRun }) {
+  const now = deps.now ? deps.now() : Date.now();
+  const store = deps.aiStore || require('@netlify/blobs').getStore(AI.STORE);
+  const settings = (await store.get(AI.SETTINGS_KEY, { type: 'json' }).catch(() => null)) || { auto: false };
+
+  const { data: tickets, error } = await deps.db.from('support_tickets').select('*')
+    .in('status', ['open', 'in_progress']).order('created_at', { ascending: false }).limit(400);
+  if (error) throw new Error(error.message);
+  const ids = (tickets || []).map((t) => t.id);
+  const evRows = [];
+  for (let i = 0; i < ids.length; i += 150) {
+    const { data } = await deps.db.from('support_ticket_events').select('ticket_id,actor,kind,internal,created_at')
+      .in('ticket_id', ids.slice(i, i + 150)).eq('actor', 'staff').eq('kind', 'message');
+    evRows.push(...(data || []));
+  }
+  const replies = AI.lastStaffReplies(evRows);
+  const waiting = (tickets || []).filter((t) => AI.needsReply(t, replies.get(t.id)));
+
+  const out = { auto: !!settings.auto, waiting: waiting.length, drafted: [], sent: [], would_send: [], failed: [], already: 0 };
+  let budget = dryRun ? PREVIEW_MAX : MAX_PER_RUN;
+  for (const t of waiting) {
+    if (budget <= 0) break;
+    const key = `s:${t.id}`;
+    const have = await store.get(key, { type: 'json' }).catch(() => null);
+    if (have && have.for === AI.messageKey(t)) { out.already += 1; continue; }
+    budget -= 1;
+    try {
+      const events = await A.loadEvents(deps, t.id);
+      const { data: order } = await deps.db.from('orders').select(AI.ORDER_COLUMNS).eq('razorpay_order_id', t.order_id).limit(1).maybeSingle();
+      const d = await (deps.aiDraft || AI.draft)({ ticket: t, events, order, now });
+      const elig = AI.autoEligible({ ticket: t, order, intent: d.intent, now });
+      const rec = { for: AI.messageKey(t), at: new Date(now).toISOString(), ...d, auto_ok: elig.ok, auto_why: elig.why || null,
+        auto_text: elig.ok ? AI.autoReplyText({ ticket: t, order }) : null };
+      const row = { ticket: t.ticket_no, intent: d.intent, summary: d.summary, auto_ok: elig.ok, why: elig.why || null };
+      if (dryRun) { out.drafted.push(row); if (elig.ok) out.would_send.push({ ticket: t.ticket_no, text: rec.auto_text }); continue; }
+      if (settings.auto && elig.ok) {
+        const res = await A.staffReply(deps, { id: t.id, message: rec.auto_text, status: 'in_progress' });
+        if (res.status === 200) {
+          rec.sent_at = new Date(now).toISOString();
+          await deps.db.from('support_ticket_events').insert({ ticket_id: t.id, actor: 'system', kind: 'note', internal: true,
+            body: '🤖 The reply above was sent automatically (order on its way, fresh courier scan).', attachments: [], created_at: new Date(now + 1).toISOString() })
+            .then(() => {}, () => {});
+          out.sent.push(t.ticket_no);
+        } else out.failed.push({ ticket: t.ticket_no, error: res.body && res.body.error });
+      }
+      await store.setJSON(key, rec, { ttl: 30 * 86400 });
+      out.drafted.push(row);
+    } catch (e) {
+      out.failed.push({ ticket: t.ticket_no, error: e.message });
+    }
+  }
+  return out;
+}
+
+exports.handler = async (event = {}) => {
+  const fromCron = !event.rawUrl;
+  if (!fromCron) {
+    if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: CORS, body: '' };
+    const blocked = requireAdmin(event, CORS);
+    if (blocked) return blocked;
+  }
+  if (!process.env.OPENAI_API_KEY) return json(200, { ok: true, skipped: 'OPENAI_API_KEY not set' });
+  try {
+    const out = await run(D.realDeps(), { dryRun: !fromCron });
+    console.log(`[ticket-ai] ${fromCron ? 'run' : 'preview'} waiting=${out.waiting} drafted=${out.drafted.length} sent=${out.sent.length} failed=${out.failed.length} auto=${out.auto}`);
+    return json(200, { ok: true, preview: !fromCron, ...out });
+  } catch (e) {
+    console.error('[ticket-ai]', e);
+    return json(500, { ok: false, error: e.message });
+  }
+};
+
+exports._run = run;

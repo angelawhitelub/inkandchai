@@ -185,6 +185,12 @@
 [functions."duplicate-ask-scheduled"]
   schedule = "*/15 * * * *"
 
+# Support tickets AI helper: suggested reply per waiting ticket (KV ticket-ai);
+# automatic replies only for "where is my order" on moving orders, and only when
+# the owner switches them on in the Tickets tab (default OFF). Owner, 3 Dec 2026.
+[functions."support-ticket-ai-scheduled"]
+  schedule = "*/15 * * * *"
+
 # READ-ONLY refund reconciliation, hourly around the clock. Refunds complete at
 # any hour; this flips PENDING → refunded and notifies the customer as soon as
 # PhonePe confirms, instead of waiting for the afternoon re-issue window above
