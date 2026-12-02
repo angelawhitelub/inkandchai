@@ -46,11 +46,16 @@ function orderStage(o, now = Date.now()) {
   if (s === 'delivered' || o.delivered_at || /^delivered$/i.test(scan)) {
     return { code: 'delivered', label: `Delivered${o.delivered_at ? ' ' + fmtDay(o.delivered_at) : ''}`, tone: 'green' };
   }
-  if (isRto(scan) || /^rto|returned/.test(s)) return { code: 'rto', label: `Returning to us (RTO)${scan ? ': ' + scan : ''}${scanAt}`, tone: 'red' };
+  if (isRto(scan) || /^rto|returned/.test(s)) {
+    if (/deliver|rt-?dl|received/i.test(scan)) return { code: 'rto', label: `Returned, back with us (RTO)${scanAt}`, tone: 'red' };
+    return { code: 'rto', label: `Returning to us (RTO)${scan ? ': ' + scan : ''}${scanAt}`, tone: 'red' };
+  }
   if (['pending', 'created', 'failed', 'payment_failed'].includes(s)) return { code: 'unpaid', label: 'Payment not completed', tone: 'grey' };
   if (o.tracking_id) {
     const moved = (o.shipment_moved_at && !/not\s*picked/i.test(scan)) || (scan && !/not\s*picked|pending\s*pickup|awaiting\s*pickup|pickup\s*(scheduled|pending)|manifest|booked|ready\s*to\s*ship|^new$|order\s*placed|not\s*moved/i.test(scan));
     if (moved || s === 'out_for_delivery') {
+      const quiet = o.last_courier_status_at && now - new Date(o.last_courier_status_at).getTime() > 7 * DAY;
+      if (quiet) return { code: 'moving', label: `On the way? No courier update since ${fmtDay(o.last_courier_status_at)} · ${o.courier_name || 'courier'}${scan ? ': ' + scan : ''}`, tone: 'orange' };
       return { code: 'moving', label: `On the way · ${o.courier_name || 'courier'}${scan ? ': ' + scan : ''}${scanAt}`, tone: 'blue' };
     }
     const age = o.shipped_at || o.created_at;

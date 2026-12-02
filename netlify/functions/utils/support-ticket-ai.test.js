@@ -50,6 +50,8 @@ test('orderStage labels', () => {
   assert.strictEqual(AI.orderStage(moving, NOW).code, 'moving');
   assert.strictEqual(AI.orderStage({ ...moving, last_courier_status: 'Not Picked' }, NOW).code, 'booked');
   assert.strictEqual(AI.orderStage({ ...moving, last_courier_status: 'RTO In Transit' }, NOW).code, 'rto');
+  assert.match(AI.orderStage({ ...moving, last_courier_status: 'rto delivered' }, NOW).label, /back with us/);
+  assert.match(AI.orderStage({ ...moving, last_courier_status_at: iso(NOW - 20 * 24 * H) }, NOW).label, /No courier update since/);
   const ns = AI.orderStage({ status: 'paid', created_at: iso(NOW - 3 * 24 * H) }, NOW);
   assert.strictEqual(ns.code, 'not_shipped');
   assert.match(ns.label, /3d since order/);

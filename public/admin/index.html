@@ -5095,6 +5095,7 @@ function renderTicketList() {
         +   '<div style="display:flex;gap:.4rem;align-items:center;flex-wrap:wrap;">'
         +     (t.priority === 'high' ? tkChip('high priority', '#e06060') : '')
         +     (t.status === 'open' && !t.first_response_at ? tkChip('no reply yet', '#e0a060') : '')
+        +     (t.needs_reply && t.last_staff_reply_at ? tkChip('customer wrote again', '#e0a060') : '')
         +     tkChip(TK_STATUS[t.status] || t.status, TK_COLOUR[t.status] || '#888')
         +     '<span style="font-size:0.85rem;">' + tkDueText(t) + '</span>'
         +   '</div></div>'
