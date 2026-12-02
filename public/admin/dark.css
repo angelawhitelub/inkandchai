@@ -1,0 +1,123 @@
+/* Admin dark mode (owner, 3 Dec 2026). Loaded LAST.
+   On when <html data-theme="dark"> (the 🌙 button in the top bar, saved per
+   browser in localStorage iac_admin_theme). Almost every colour in the admin is
+   a CSS variable, so the variables do most of the work; the rest of this file
+   covers the places that hard-code white or dark text.
+   html[data-theme] outranks the several :root blocks, whatever their order. */
+html[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#121519;
+  --bg2:#191d22;
+  --bg3:#20252c;
+  --card:#20252c;
+  --cream:#e7e2d9;
+  --cream-dim:#a9a397;
+  --white:#f5f2ec;
+  --gold:#d8b863;
+  --gold-light:#e9cb7d;
+  --gold-dim:#b59d66;
+  --green:#6fc77a;
+  --orange:#eba552;
+  --red:#ef7070;
+  --border:#363d46;
+  --shadow:0 4px 18px rgba(0,0,0,.45);
+  --shadow-soft:0 2px 8px rgba(0,0,0,.35);
+}
+html[data-theme="dark"] body{background:var(--bg);color:var(--cream);}
+
+/* Surfaces that readability.css / navigation.css paint white */
+html[data-theme="dark"] body>nav,
+html[data-theme="dark"] .product-panel,html[data-theme="dark"] .abandoned-panel,html[data-theme="dark"] .stat-card,
+html[data-theme="dark"] .export-bar,html[data-theme="dark"] .tbl-wrap,
+html[data-theme="dark"] #adminTabBar.grouped-nav,html[data-theme="dark"] .admin-nav-menu{background:var(--bg2);border-color:var(--border);}
+html[data-theme="dark"] .product-row:hover,html[data-theme="dark"] .product-row.active{background:#243029;}
+
+html[data-theme="dark"] :where(input,textarea,select){background:var(--bg3);color:var(--cream);border-color:#4a525c;}
+html[data-theme="dark"] :where(input,textarea)::placeholder{color:#8b8579;}
+html[data-theme="dark"] :where(button,a,input,textarea,select,[tabindex]):focus-visible{outline-color:#6ea8ff;}
+html[data-theme="dark"] option{background:var(--bg3);color:var(--cream);}
+
+html[data-theme="dark"] th,html[data-theme="dark"] .mini-table th{background:#262c34;color:#cfd6dd;}
+html[data-theme="dark"] tr:hover td{background:#1f252c;}
+html[data-theme="dark"] tr.selected-row td{background:#1e3326;}
+
+/* Buttons */
+html[data-theme="dark"] .btn-outline{color:var(--gold);border-color:#59616b;background:transparent;}
+html[data-theme="dark"] .btn-outline:hover{background:#2a3038;}
+html[data-theme="dark"] .btn-green{background:#1d3a27;color:#8fdc9b;border-color:#2f6b43;}
+html[data-theme="dark"] .btn-green:hover{background:#2c7a45;color:#fff;}
+html[data-theme="dark"] .btn-danger{background:#3a1d20;color:#ff9a9a;border-color:#7a3a40;}
+html[data-theme="dark"] .btn-danger:hover{background:#a92530;color:#fff;}
+html[data-theme="dark"] #removedList .override-pill{color:#ffb39a!important;background:#3a241d;border-color:#7a4a3a!important;}
+html[data-theme="dark"] #statInTransit{color:#6db5ff!important;}
+html[data-theme="dark"] #ordersBody td button[style*="color:#6dbf6d"]{color:#8fdc9b!important;}
+html[data-theme="dark"] #ordersBody td button[style*="color:#e06060"]{color:#ff9a9a!important;}
+html[data-theme="dark"] #ordersBody td button[style*="color:#a275d6"]{color:#c9a3ff!important;}
+
+/* Grouped tab bar (navigation.css) */
+html[data-theme="dark"] .admin-nav-trigger,html[data-theme="dark"] #adminTabBar .admin-inbox-link{color:#c3cbd3;}
+html[data-theme="dark"] .admin-nav-trigger:hover,html[data-theme="dark"] .admin-nav-group.is-open>.admin-nav-trigger,
+html[data-theme="dark"] #adminTabBar .admin-inbox-link:hover{background:#26302b;color:#e2efe6;}
+html[data-theme="dark"] .admin-nav-group.has-active>.admin-nav-trigger{background:#3d6b52;color:#fff;}
+html[data-theme="dark"] #adminTabBar .admin-inbox-link{color:#bfe3cb;background:#1f2b25;}
+html[data-theme="dark"] .admin-group-count{background:#4a3517;color:#ffd38f;}
+html[data-theme="dark"] .has-active .admin-group-count{background:#20252c;color:#bfe3cb;}
+html[data-theme="dark"] .admin-menu-title{color:#93a097;}
+html[data-theme="dark"] #adminTabBar .admin-nav-menu .admin-tab{color:#d5dcd8;}
+html[data-theme="dark"] #adminTabBar .admin-nav-menu .admin-tab:hover{background:#26302b;color:#fff;}
+html[data-theme="dark"] #adminTabBar .admin-nav-menu .admin-tab.active{background:#2c3d33;color:#d8f2e0;}
+html[data-theme="dark"] .admin-menu-divider{background:#333b37;}
+html[data-theme="dark"] .admin-nav-trigger{border-color:transparent;}
+html[data-theme="dark"] .admin-nav-trigger .admin-group-count{box-shadow:0 0 0 2px var(--bg2);}
+
+/* Phone layout (mobile.css) and table sizing */
+html[data-theme="dark"] .mobile-section-picker select,
+html[data-theme="dark"] .order-size-fields input,html[data-theme="dark"] .order-size-fields select{background:var(--bg3);border-color:#4a525c;}
+html[data-theme="dark"] .filter-btn:not(.active){color:#c3cbd3!important;border-color:#4a525c!important;}
+html[data-theme="dark"] .order-column-grip:hover,html[data-theme="dark"] .order-column-grip:focus-visible{background:#2c3d33;}
+
+/* Inline styles that hard-code light paper or near-black text */
+html[data-theme="dark"] [style*="background:#fff;"],html[data-theme="dark"] [style*="background:#fff\""],
+html[data-theme="dark"] [style*="background:#ffffff"],html[data-theme="dark"] [style*="background: #fff"],
+html[data-theme="dark"] [style*="background:white"],html[data-theme="dark"] [style*="background:#fffdf8"],
+html[data-theme="dark"] [style*="background:#fffefa"],html[data-theme="dark"] [style*="background:#fffdf6"],
+html[data-theme="dark"] [style*="background:#faf5e9"],html[data-theme="dark"] [style*="background:#f7f3ec"],
+html[data-theme="dark"] [style*="background:#f4efe6"],html[data-theme="dark"] [style*="background:#f0ece4"],
+html[data-theme="dark"] [style*="background:#f4ecda"]{background:var(--bg3)!important;}
+html[data-theme="dark"] [style*="background:#fff8e7"],html[data-theme="dark"] [style*="background:#fff8e8"],
+html[data-theme="dark"] [style*="background:#ffe9b3"]{background:#3a2f17!important;color:#f3dca4;}
+html[data-theme="dark"] [style*="background:#fff7f4"],html[data-theme="dark"] [style*="background:#fff3ef"],
+html[data-theme="dark"] [style*="background:#fdecea"],html[data-theme="dark"] [style*="background:#fff0f0"]{background:#3a1f1f!important;}
+html[data-theme="dark"] [style*="color:#0d0b08"],html[data-theme="dark"] [style*="color:#000"],
+html[data-theme="dark"] [style*="color:#111"],html[data-theme="dark"] [style*="color:#222"],
+html[data-theme="dark"] [style*="color:#333"],html[data-theme="dark"] [style*="color:#666"],
+html[data-theme="dark"] [style*="color:#2f5fa8"]{color:var(--cream)!important;}
+html[data-theme="dark"] [style*="color:#237a3b"]{color:#8fdc9b!important;}
+html[data-theme="dark"] [style*="color:#7a6330"],html[data-theme="dark"] [style*="color:#6f6255"]{color:var(--cream-dim)!important;}
+
+/* Theme switch in the top bar */
+.theme-toggle{font-family:'Manrope',sans-serif;border:1px solid var(--border);background:var(--bg3);color:var(--gold);border-radius:999px;
+              height:34px;min-width:34px;padding:0 10px;cursor:pointer;font-size:15px;line-height:1;flex:0 0 auto;}
+.theme-toggle:hover{filter:brightness(1.08);}
+
+/* index.html's own light-only rules */
+html[data-theme="dark"] .btn-gold{background:var(--gold);color:#1a150b;}
+html[data-theme="dark"] .btn-gold:hover{background:var(--gold-light);color:#1a150b;}
+html[data-theme="dark"] .filter-btn:not(.active){background:transparent;}
+html[data-theme="dark"] .filter-btn:not(.active):hover{background:#262c34;}
+html[data-theme="dark"] .filter-btn.active,html[data-theme="dark"] .inbox-filter-btn.active{color:#1a150b!important;}
+html[data-theme="dark"] .focus-panel{background:#2b2416;border-color:#6b5428;}
+html[data-theme="dark"] nav .logo img{background:#f3ede1;border-radius:6px;padding:2px 5px;}
+html[data-theme="dark"] .stat-val{color:var(--gold);}
+html[data-theme="dark"] .amount{color:var(--gold);}
+html[data-theme="dark"] .badge{background:transparent;}
+html[data-theme="dark"] .b-out_for_delivery{color:#7fa8ff;}
+html[data-theme="dark"] .pay-id{color:var(--cream-dim);}
+html[data-theme="dark"] .items-cell{color:var(--cream);}
+html[data-theme="dark"] .admin-tab{color:#c3cbd3;}
+html[data-theme="dark"] #statusBreakdown{color:#c3cbd3!important;}
+html[data-theme="dark"] #chartPeak,html[data-theme="dark"] #revenueChartLabels{color:#b4bcc5!important;}
+html[data-theme="dark"] #tab-tickets{--cream-dim:#b3ab9e;}
+html[data-theme="dark"] [style*="color:#3a2a18"],html[data-theme="dark"] [style*="color:#4a3a1a"],
+html[data-theme="dark"] [style*="color:#4b4034"],html[data-theme="dark"] [style*="color:#46505a"]{color:var(--cream-dim)!important;}
+html[data-theme="dark"] [style*="color:#c93636"]{color:#ef7070!important;}

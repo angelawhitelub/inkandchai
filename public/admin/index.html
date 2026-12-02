@@ -876,6 +876,28 @@ select,input,textarea{font-size:1rem;}
 <link rel="stylesheet" href="/admin/table-sizing.css?v=20261002"/>
 <script src="/admin/table-sizing.js?v=20261002" defer></script>
 <script src="/js/claim-evidence.js?v=20261002" defer></script>
+<!-- Dark mode (owner, 3 Dec 2026): dark.css is loaded last; the theme is set
+     here in <head> so a dark page never flashes white first. Saved per browser. -->
+<link rel="stylesheet" href="/admin/dark.css?v=20261203"/>
+<script>
+(function () {
+  var KEY = 'iac_admin_theme';
+  function saved() { try { return localStorage.getItem(KEY); } catch (e) { return null; } }
+  function apply(t) {
+    if (t === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
+    else document.documentElement.removeAttribute('data-theme');
+    var b = document.getElementById('themeToggle');
+    if (b) { b.textContent = t === 'dark' ? '☀️' : '🌙'; b.title = t === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'; }
+  }
+  apply(saved() === 'dark' ? 'dark' : 'light');
+  window.toggleAdminTheme = function () {
+    var next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    try { localStorage.setItem(KEY, next); } catch (e) { /* this visit only */ }
+    apply(next);
+  };
+  document.addEventListener('DOMContentLoaded', function () { apply(document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light'); });
+})();
+</script>
 </head>
 <body>
 <div id="loadingBar"></div>
@@ -891,6 +913,7 @@ select,input,textarea{font-size:1rem;}
       <button type="button" class="fz-plus" id="fzPlus" aria-label="Increase text size"
               title="Larger text (Ctrl/⌘ + Shift + +)" onclick="bumpFontScale(__fzStep)">A+</button>
     </div>
+    <button type="button" class="theme-toggle" id="themeToggle" onclick="toggleAdminTheme()" title="Switch to dark mode" aria-label="Toggle dark mode">🌙</button>
     <span class="chip" id="adminChip" style="display:none;border-color:rgba(109,191,109,0.3);color:var(--green);">● Admin</span>
     <button class="btn-green" id="exportAllBtn" style="display:none;" onclick="exportExcel('all')" title="Download all orders as Excel">
       ⬇ Export All Orders (.xlsx)
