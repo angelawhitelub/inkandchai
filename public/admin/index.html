@@ -8945,6 +8945,10 @@ function _drawTable() {
           onmouseout="this.style.background='rgba(109,191,109,0.08)';">
           ✉ Resend confirmation
         </button>
+        ${(['refunded','partially_refunded'].includes(String(o.status||'').toLowerCase()) && !o.refund_notified_at) ? `<button class="owner-only" onclick="sendRefundNotice('${esc(o.razorpay_order_id||o.id)}', this)" title="Refunded by hand (e.g. from the Razorpay dashboard) and the customer was never told? Sends the standard refund email + WhatsApp. Razorpay orders: amount and reference are read from Razorpay."
+          style="display:block;margin-top:0.4rem;background:rgba(109,191,109,0.08);border:1px solid rgba(109,191,109,0.45);color:#6dbf6d;padding:0.3rem 0.7rem;font-size:0.55rem;letter-spacing:0.18em;text-transform:uppercase;cursor:pointer;font-family:'Manrope',sans-serif;transition:all 0.2s;">
+          💬 Send refund notice
+        </button>` : ''}
         <button class="owner-only" onclick="codBlockOrder('${esc(o.id)}', this)" title="Block Cash on Delivery (and partial COD) for this customer's phone and email from now on, and for the IP address the order came from (30 days). They can still pay online. Tools → COD blocklist to undo."
           style="display:block;margin-top:0.4rem;background:transparent;border:1px solid rgba(224,140,60,0.45);color:#e08c3c;padding:0.3rem 0.7rem;font-size:0.55rem;letter-spacing:0.18em;text-transform:uppercase;cursor:pointer;font-family:'Manrope',sans-serif;transition:all 0.2s;">
           🚫 Block COD
@@ -16197,6 +16201,45 @@ function setDayRange(btn, days) {
 }
 
 // ── Delete a single order ──────────────────────────────────────────────────
+// Refund notice for a refund done by hand (admin-refund-notice). Dry run first,
+// owner confirms the amount + reference, then it sends once.
+async function sendRefundNotice(orderId, btn) {
+  const orig = btn.innerHTML;
+  const call = async (body) => {
+    const res = await fetch('/.netlify/functions/admin-refund-notice', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Admin-Key': adminKey },
+      body: JSON.stringify({ order_id: orderId, ...body }),
+    });
+    const data = await res.json().catch(() => ({}));
+    return { res, data };
+  };
+  btn.disabled = true; btn.innerHTML = '⏳ Checking…';
+  try {
+    let extra = {};
+    let { res, data } = await call({ dry_run: true });
+    if (!res.ok && data.need_amount) {
+      const typed = prompt(`${data.error}\n\nAmount refunded (₹):`);
+      if (!typed) { btn.innerHTML = orig; btn.disabled = false; return; }
+      extra = { amount: Number(typed) };
+      ({ res, data } = await call({ dry_run: true, ...extra }));
+    }
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    const w = data.would_send;
+    const msg = `Send the refund notice for ${w.order_id}?\n\n` +
+      `Amount: ₹${w.amount}${w.partial ? ` (PARTIAL, order total ₹${w.order_total})` : ''}\n` +
+      `Reference: ${w.reference || '—'}\nFrom: ${w.source}\n` +
+      `Email: ${w.email} · WhatsApp: ${w.whatsapp}`;
+    if (!confirm(msg)) { btn.innerHTML = orig; btn.disabled = false; return; }
+    btn.innerHTML = '⏳ Sending…';
+    ({ res, data } = await call({ dry_run: false, ...extra }));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    btn.innerHTML = '✓ Refund notice sent';
+  } catch (e) {
+    alert(`Refund notice for ${orderId}: ${e.message}`);
+    btn.innerHTML = orig; btn.disabled = false;
+  }
+}
+
 async function resendConfirmation(orderId, btn) {
   const orig = btn.innerHTML;
   btn.disabled = true; btn.innerHTML = '⏳ Sending…';
