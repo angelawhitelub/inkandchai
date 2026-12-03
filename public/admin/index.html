@@ -4611,6 +4611,51 @@ async function dupAllow(id, btn) {
   }
 }
 // Google Maps address check saved on the order (cod-order, 1 Dec 2026).
+// International orders (netlify/functions/utils/international.js; keep the
+// country names in step). Booked by hand: no courier button takes them.
+const INTL_COUNTRIES = { AE: 'United Arab Emirates', SA: 'Saudi Arabia', QA: 'Qatar', KW: 'Kuwait', OM: 'Oman', BH: 'Bahrain', US: 'United States', GB: 'United Kingdom', CA: 'Canada', AU: 'Australia', SG: 'Singapore', NP: 'Nepal' };
+function intlCountry(o) {
+  const items = Array.isArray(o && o.cart_items) ? o.cart_items : [];
+  const tag = items[0] && items[0]._ship_country;
+  if (tag && String(tag).toUpperCase() !== 'IN') return INTL_COUNTRIES[String(tag).toUpperCase()] || String(tag);
+  const tail = String(o && o.customer_address || '').trim().replace(/[.\s,]+$/, '').toLowerCase();
+  return Object.values(INTL_COUNTRIES).find(n => tail === n.toLowerCase() || tail.endsWith(',' + n.toLowerCase()) || tail.endsWith(', ' + n.toLowerCase())) || '';
+}
+function intlBadge(o) {
+  const country = intlCountry(o);
+  if (!country) return '';
+  const id = esc(o.razorpay_order_id || o.id);
+  const form = orderIsUnshipped(o) && !o.tracking_id ? `
+    <div style="margin-top:0.45rem;display:grid;gap:0.3rem;">
+      <input data-intl-courier placeholder="Courier (DHL, Aramex, India Post…)" style="font-size:0.8rem;padding:0.35rem 0.45rem;">
+      <input data-intl-awb placeholder="Tracking number" style="font-size:0.8rem;padding:0.35rem 0.45rem;">
+      <input data-intl-url placeholder="Tracking link (optional, https://…)" style="font-size:0.8rem;padding:0.35rem 0.45rem;">
+      <button type="button" class="btn-outline" onclick="intlMarkShipped('${id}', this)" style="font-size:0.78rem;padding:0.4rem 0.6rem;letter-spacing:normal;">✈️ Save tracking &amp; notify customer</button>
+      <div data-intl-msg role="status" style="font-size:0.78rem;line-height:1.45;"></div>
+    </div>` : '';
+  return `<div style="margin-top:0.4rem;padding:0.45rem 0.55rem;border:1px solid #9db6d8;border-radius:8px;background:#eef4fb;color:#1d3b63;font-size:0.78rem;line-height:1.45;">
+    <strong>🌍 International · ${esc(country)}</strong><br>
+    Book by hand with an international courier; no courier button here will book it. ₹1,500 paid covers 500 g; heavier parcels owe ₹1,500 per extra 500 g (ask the customer before shipping).${form}
+  </div>`;
+}
+async function intlMarkShipped(id, btn) {
+  const box = btn.parentElement;
+  const val = (sel) => (box.querySelector(sel)?.value || '').trim();
+  const msg = box.querySelector('[data-intl-msg]');
+  const courier = val('[data-intl-courier]'), awb = val('[data-intl-awb]'), url = val('[data-intl-url]');
+  if (!courier || !awb) { msg.textContent = 'Enter the courier and the tracking number.'; return; }
+  if (!confirm(`Mark ${id} shipped with ${courier} ${awb} and send the customer the shipped WhatsApp + email?`)) return;
+  btn.disabled = true; msg.textContent = 'Saving…';
+  try {
+    const res = await adminFetch('/.netlify/functions/admin-intl-ship', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ order_id: id, courier, awb, tracking_url: url }) });
+    const out = await res.json();
+    if (!res.ok) throw new Error(out.error || 'Could not save');
+    const n = out.notified || {};
+    msg.textContent = `✅ Shipped. Customer told: WhatsApp ${n.whatsapp ? 'sent' : 'not sent'}, email ${n.email ? 'sent' : 'not sent'}.`;
+    const order = allOrders.find(o => String(o.razorpay_order_id || o.id) === String(id));
+    if (order) Object.assign(order, { tracking_id: awb, courier_name: courier, status: 'shipped' });
+  } catch (e) { msg.textContent = '❌ ' + e.message; btn.disabled = false; }
+}
 function addrCheckBadge(o) {
   const items = Array.isArray(o && o.cart_items) ? o.cart_items : [];
   const c = items[0] && items[0]._addr_check;
@@ -9245,6 +9290,7 @@ function _drawTable() {
       <td class="addr-cell" data-label="Deliver to" style="max-width:220px;line-height:1.55;">
         ${esc(o.customer_address || '—')}
         ${addrCheckBadge(o)}
+        ${intlBadge(o)}
         ${dupHoldBadge(o)}
         ${orderIsUnshipped(o) ? `<div style="margin:0.5rem 0;"><button class="btn-outline" type="button" onclick="iacFixAddress('${esc(o.id)}',this)" style="font-size:0.8rem;padding:0.5rem 0.7rem;letter-spacing:normal;color:#284d3b;background:#edf6ef;border-color:#9dbca8;">✨ AI fix address / PIN</button><div data-address-result role="status" style="font-size:0.82rem;line-height:1.5;margin-top:0.4rem;color:#344054;"></div></div>` : ''}
         ${orderIsUnshipped(o) ? `<button onclick="npShipOrder('${esc(o.razorpay_order_id||o.id)}', this)" title="Create shipment on NimbusPost and get AWB automatically"

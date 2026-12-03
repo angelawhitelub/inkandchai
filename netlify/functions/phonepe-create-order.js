@@ -169,6 +169,12 @@ exports.handler = async (event) => {
     return { statusCode: 400, headers: CORS, body: JSON.stringify({ error: 'Missing cart or phone' }) };
   }
 
+  // International orders: Razorpay only (utils/international).
+  if ((customer && customer.country && String(customer.country).toUpperCase() !== 'IN')
+      || require('./utils/international').countryFromAddress(customer && customer.address)) {
+    return { statusCode: 400, headers: CORS, body: JSON.stringify({ error: 'International orders are paid online with Razorpay (cards accepted worldwide). PhonePe is only for addresses in India.', code: 'international_razorpay_only' }) };
+  }
+
   // Reject junk pincodes (123456 …) AND pincodes India Post has no record of.
   // The browser checks this too, but that check is a 500ms debounce the
   // customer can out-click — this is the gate that decides. Fails open on a

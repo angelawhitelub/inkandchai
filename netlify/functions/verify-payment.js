@@ -168,6 +168,9 @@ exports.handler = async (event, context) => {
       const firstMeta = (cart && cart[0]) || {};
       if (firstMeta._payment) resolved.cart[0]._payment = firstMeta._payment;
       if (firstMeta._coupon)  resolved.cart[0]._coupon  = firstMeta._coupon;
+      // International order: the country create-order put in the Razorpay notes
+      // (trusted, unlike the browser's cart). utils/international.
+      if (rpNotes.ship_country) resolved.cart[0]._ship_country = String(rpNotes.ship_country).toUpperCase();
       cart = resolved.cart;
     }
   } catch (err) {

@@ -54,6 +54,9 @@ function quoteUnpickedCancel(order, now = Date.now(), { untilShipped = false, pi
   if (!order) return no('not_found');
   if (isReplacementOrder(order) || /^IC-R-/i.test(String(order.razorpay_order_id || ''))) return no('replacement');
   if (require('./order-split').splitChildren(order).length) return no('split');
+  // Booked by hand with an international courier that sends us no scans, so
+  // "not picked up" means nothing here (utils/international).
+  if (require('./international').isInternational(order)) return no('international');
   const amount = Number(order.amount_paise) || 0;
   // Owner, 12 Nov 2026: booked but not picked up yet = the customer may cancel
   // on WhatsApp, COD included (nothing to refund), without the 7-day wait.

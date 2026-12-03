@@ -571,7 +571,10 @@ async function loadOrders(supabase) {
 
   // Belt and braces: the status filter above already excludes these, but the
   // cost of one more test is nothing against shipping an unpaid order.
-  const rows = (data || []).filter((o) => !isPaymentPending(o.status));
+  // International orders are booked by hand (utils/international), never
+  // offered to a domestic courier's importer.
+  const abroad = require('./utils/international').isInternational;
+  const rows = (data || []).filter((o) => !isPaymentPending(o.status) && !abroad(o));
   // Possible duplicates (same phone + books within 72 h of an earlier live
   // order) stay out of the feed, like every booking path (utils/booking-guard
   // rule 6). A read error holds nothing.

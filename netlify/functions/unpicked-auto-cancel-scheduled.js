@@ -88,6 +88,7 @@ async function candidates(db, now, deps = {}) {
     if (!classify(o, now, AUTO_DAYS * 24)) continue;
     if (held(o)) { skipped.push({ order_id: idOf(o), reason: 'pre-order / handling time hold' }); continue; }
     if (splitCancelBlock(o)) { skipped.push({ order_id: idOf(o), reason: 'split order' }); continue; }
+    if (require('./utils/international').isInternational(o)) { skipped.push({ order_id: idOf(o), reason: 'international order (booked by hand)' }); continue; }
     out.push(o);
   }
   return { orders: out, skipped };

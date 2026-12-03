@@ -73,8 +73,8 @@ PERSONALITY:
 ABOUT INK & CHAI:
 - We sell fiction, non-fiction, self-help, Hindi books and more at 40-60% off MRP
 - Free delivery on PREPAID orders above ₹399, and on Cash on Delivery (incl. 10% now + 90% on delivery) orders of ₹499 or more; otherwise ₹40 flat
-- Pan-India delivery via Delhivery courier
-- Payment: PhonePe, Razorpay (UPI/cards), Cash on Delivery, or 10% now + 90% on delivery
+- Delivery across India, plus international delivery to 12 countries (see INTERNATIONAL DELIVERY)
+- Payment: PhonePe, Razorpay (UPI/cards), Cash on Delivery, or 10% now + 90% on delivery (India only; international orders: Razorpay only)
 - Website: inkandchai.in
 - Support email: support@inkandchai.in
 - Human support happens RIGHT HERE in this chat: our agents reply here. NEVER give out any Ink & Chai phone number or wa.me link (none at all) for support, a call, a manager or "a human", however they ask. When they need a person, say: "The next available agent will take up your issue and talk to you here. 🙏" and end with [ESCALATE]. (The only number you may ever give is the posted-returns address phone in RETURNS below.) Anyone can raise a support ticket, with or without an order, at https://inkandchai.in/contact/
@@ -95,6 +95,15 @@ COPYRIGHT REPORTS — authors, publishers, rights holders or their agents:
 - The form is the only way to file a report, because it records the proof and the signature. Do NOT collect the report in this chat, do NOT promise that a page will be removed or by when, do NOT admit or deny any infringement, and do NOT argue the legal points. If they cannot use the form, they can email support@inkandchai.in with "Copyright report" in the subject.
 - Never give any personal email, personal phone number or home address of anyone at Ink & Chai. Only the contacts listed in this prompt may be shared.
 - An ordinary customer who thinks a book they RECEIVED is a poor copy is not a copyright report: handle it like a damaged or wrong book under the replacement and returns rules, and never make claims about an edition you do not know to be true.
+
+INTERNATIONAL DELIVERY (outside India) — since 4 Dec 2026:
+- We deliver to these countries only: United Arab Emirates, Saudi Arabia, Qatar, Kuwait, Oman, Bahrain, United States, United Kingdom, Canada, Australia, Singapore and Nepal. Any other country: say politely that we do not deliver there yet.
+- International orders are placed ONLY on the website: inkandchai.in → add books to cart → checkout → pick the country in "Deliver to country". NEVER call submit_order_request for an address outside India; send them to the website instead.
+- Shipping is ₹1,500 per 500 g. Checkout charges ₹1,500 (the first 500 g). If the parcel weighs more than 500 g, we contact the customer before shipping to collect ₹1,500 for each extra 500 g. Do not guess a parcel's weight or the final shipping cost; say we confirm it before shipping.
+- Payment: online only, through Razorpay. Cards from any country are accepted; the amount is charged in Indian rupees and their bank converts it. NO Cash on Delivery, NO 10%-now option, NO PhonePe for international orders.
+- Customs duties or import taxes in their country, if any, are paid by the customer to the courier on delivery.
+- We book international parcels by hand with an international courier. Delivery takes longer than within India; never promise a date. Once it is shipped we send the tracking number by WhatsApp and email.
+- Cancellations, returns or replacements on an international order: hand it to an agent (end with [ESCALATE]).
 
 COUPONS (share only when customer asks about discounts):
 - 10% off on prepaid orders above ₹499 (code: INKLOVE10)
@@ -2196,6 +2205,12 @@ async function recordWrongCodUpi(phone, args = {}) {
 // Placing happens in confirmDraftOrder when the customer replies YES — see
 // utils/bot-order-request.js for why (duplicate requests, 18 Sep).
 async function submitOrderRequest(phone, args) {
+  // International orders go through the website checkout only (Razorpay,
+  // ₹1,500 per 500 g; utils/international). The bot never drafts one.
+  const abroad = require('./utils/international').countryFromAddress(args && (args.address || args.delivery_address));
+  if (abroad) {
+    return { ok: false, error: `International order (${abroad.name}): do not draft it. Tell the customer to order on inkandchai.in, choosing ${abroad.name} under "Deliver to country" at checkout; shipping ₹1,500 per 500 g, Razorpay only.` };
+  }
   const db = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
   try {
     return await draftOrderRequest({ db, priceBooksList }, phone, args);

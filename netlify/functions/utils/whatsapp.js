@@ -16,6 +16,10 @@ const MARKETING_BASE_URL = `https://graph.facebook.com/${API_VERSION}/${PHONE_ID
 function normalizePhone(phone) {
   if (!phone) return null;
   const p = String(phone).replace(/\D/g, '');
+  // "+<country code><number>" is already international (utils/international
+  // stores foreign numbers that way): a Singapore number is 65 + 8 digits,
+  // exactly 10, and must not become +91.
+  if (String(phone).trim().startsWith('+') && p.length >= 8 && !p.startsWith('91')) return p;
   if (p.length === 10) return '91' + p;
   if (p.length === 11 && p.startsWith('0')) return '91' + p.slice(1);
   if (p.length === 12 && p.startsWith('91')) return p;

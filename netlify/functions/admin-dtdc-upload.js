@@ -58,6 +58,7 @@ async function build({ days = 30 } = {}, deps = {}) {
     const number = o.razorpay_order_id || o.id;
     const hold = holdFor(o);
     if (hold) { skipped.push({ order: number, error: hold.reason }); continue; }
+    if (require('./utils/international').isInternational(o)) { skipped.push({ order: number, error: 'international order: book it by hand' }); continue; }
     try {
       const { row, cod, collect, orderValue } = toDtdcRow(await toWooOrder(o));
       rows.push(row);

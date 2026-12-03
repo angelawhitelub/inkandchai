@@ -155,3 +155,14 @@ test('Shiprocket checkout push is off unless SHIPMENT_AUTO_PUSH=shiprocket', asy
     assert.equal(out.mode, 'off');
   } finally { if (prev !== undefined) process.env.SHIPMENT_AUTO_PUSH = prev; }
 });
+
+test('international orders are booked by hand: no courier path may take one', async () => {
+  for (const courier of ['ekart', 'nimbuspost', 'delhivery', 'ithink', 'xpressbees', 'dtdc']) {
+    const guard = await g.bookingGuard({ courier, deps: panel([]) });
+    const byAddress = guard(order({ customer_address: 'Villa 9, Al Barsha, Dubai, Dubai, United Arab Emirates' }));
+    assert.equal(byAddress && byAddress.kind, 'international', courier);
+    const byTag = guard(order({ customer_address: 'x', cart_items: [{ _ship_country: 'GB' }] }));
+    assert.equal(byTag && byTag.kind, 'international', courier);
+    assert.equal(guard(order({ customer_address: '12 MG Road, Delhi, Delhi, 110024' })), null, courier);
+  }
+});

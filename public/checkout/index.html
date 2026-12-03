@@ -557,13 +557,33 @@ gtag('config', 'G-ZPZDFWMDP6');
 
       <!-- LEFT: Form -->
       <div class="form-section">
+        <!-- International delivery (owner, 4 Dec 2026): netlify/functions/utils/international.js -->
+        <div class="form-group">
+          <label for="ch-country">Deliver to country *</label>
+          <select id="ch-country" onchange="onCountryChange()" autocomplete="country" style="width:100%;">
+            <option value="IN" selected>India</option>
+            <option value="AE">United Arab Emirates</option>
+            <option value="SA">Saudi Arabia</option>
+            <option value="QA">Qatar</option>
+            <option value="KW">Kuwait</option>
+            <option value="OM">Oman</option>
+            <option value="BH">Bahrain</option>
+            <option value="US">United States</option>
+            <option value="GB">United Kingdom</option>
+            <option value="CA">Canada</option>
+            <option value="AU">Australia</option>
+            <option value="SG">Singapore</option>
+            <option value="NP">Nepal</option>
+          </select>
+          <div id="intlNote" style="display:none;margin-top:.6rem;padding:.75rem .9rem;border:1px solid var(--border);border-radius:10px;font-size:.78rem;line-height:1.55;"></div>
+        </div>
         <div class="form-row">
           <div class="form-group" style="margin:0;">
             <label for="ch-name">Full Name *</label>
             <input id="ch-name" type="text" placeholder="Your full name" autocomplete="name"/>
           </div>
           <div class="form-group" style="margin:0;">
-            <label for="ch-phone">Phone Number *</label>
+            <label for="ch-phone" id="ch-phone-label">Phone Number *</label>
             <input id="ch-phone" type="tel" placeholder="10-digit mobile" autocomplete="tel" inputmode="tel" oninput="sanitizePhoneField(this)"/>
           </div>
         </div>
@@ -580,7 +600,7 @@ gtag('config', 'G-ZPZDFWMDP6');
 
         <div class="pincode-row">
           <div>
-            <label for="ch-pin">Pincode *</label>
+            <label for="ch-pin" id="ch-pin-label">Pincode *</label>
             <input id="ch-pin" type="text" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" placeholder="6 digits"
               oninput="handlePin(this.value)"/>
           </div>
@@ -831,11 +851,81 @@ let appliedScratchCard = loadScratchState(); // {code, value_paise, min_subtotal
 function freeByAmount(subtotal, method) {
   return method === 'online' ? subtotal > PREPAID_FREE_ABOVE : subtotal >= FREE_SHIPPING_THRESHOLD;
 }
+// ── International delivery ───────────────────────────────────────────────
+// Owner, 4 Dec 2026: these countries only, ₹1,500 per 500 g (checkout charges
+// the first 500 g; heavier parcels are charged the difference after the order),
+// Razorpay only (foreign cards, charged in INR), no COD / partial / PhonePe /
+// Pay Later. Server side: netlify/functions/utils/international.js (keep the
+// list in step) and create-order.js.
+const INTL_SHIPPING = 1500;
+const INTL_COUNTRIES = {
+  AE: { name: 'United Arab Emirates', dial: '971' }, SA: { name: 'Saudi Arabia', dial: '966' },
+  QA: { name: 'Qatar', dial: '974' }, KW: { name: 'Kuwait', dial: '965' }, OM: { name: 'Oman', dial: '968' },
+  BH: { name: 'Bahrain', dial: '973' }, US: { name: 'United States', dial: '1', postal: 'ZIP code' },
+  GB: { name: 'United Kingdom', dial: '44', postal: 'Postcode' }, CA: { name: 'Canada', dial: '1', postal: 'Postal code' },
+  AU: { name: 'Australia', dial: '61', postal: 'Postcode' }, SG: { name: 'Singapore', dial: '65', postal: 'Postal code' },
+  NP: { name: 'Nepal', dial: '977' },
+};
+function shipCountryCode() { const v = document.getElementById('ch-country')?.value || 'IN'; return INTL_COUNTRIES[v] ? v : 'IN'; }
+function isIntl() { return shipCountryCode() !== 'IN'; }
+function intlPhone(dial, raw) {
+  let n = String(raw || '').replace(/\D/g, '');
+  if (String(raw || '').trim().startsWith('+') && n.startsWith(dial)) n = n.slice(dial.length);
+  else if (n.startsWith('00' + dial)) n = n.slice(2 + dial.length);
+  else if (n.length > 12 && n.startsWith(dial)) n = n.slice(dial.length);
+  n = n.replace(/^0+/, '');
+  return n.length >= 6 && n.length <= 12 ? '+' + dial + n : '';
+}
+function setCountry(code) {
+  const sel = document.getElementById('ch-country');
+  if (sel && (code === 'IN' || INTL_COUNTRIES[code])) { sel.value = code; onCountryChange(); }
+}
+function onCountryChange() {
+  const intl = isIntl();
+  const c = INTL_COUNTRIES[shipCountryCode()];
+  const pin = document.getElementById('ch-pin');
+  const pinLabel = document.getElementById('ch-pin-label');
+  const phone = document.getElementById('ch-phone');
+  const phoneLabel = document.getElementById('ch-phone-label');
+  const city = document.getElementById('ch-city');
+  const state = document.getElementById('ch-state');
+  if (pin) {
+    if (intl) { pin.removeAttribute('maxlength'); pin.removeAttribute('pattern'); pin.setAttribute('inputmode', 'text'); pin.placeholder = c.postal ? c.postal : 'If you have one'; }
+    else { pin.setAttribute('maxlength', '6'); pin.setAttribute('pattern', '[0-9]{6}'); pin.setAttribute('inputmode', 'numeric'); pin.placeholder = '6 digits'; }
+  }
+  if (pinLabel) pinLabel.textContent = intl ? ((c.postal || 'Postal code') + (c.postal ? ' *' : ' (optional)')) : 'Pincode *';
+  if (phoneLabel) phoneLabel.textContent = intl ? `Phone (+${c.dial}) *` : 'Phone Number *';
+  if (phone) phone.placeholder = intl ? `+${c.dial} mobile number` : '10-digit mobile';
+  if (city) city.placeholder = intl ? 'City *' : 'Auto-filled';
+  if (state) state.placeholder = intl ? 'State / Province / Emirate' : 'Auto-filled';
+  if (intl) {
+    document.querySelectorAll('.ch-city-col, .ch-state-col').forEach(el => { el.style.display = ''; });
+    ['pinMsg', 'pinMismatch'].forEach(id => { const el = document.getElementById(id); if (el) { el.textContent = ''; el.style.display = id === 'pinMismatch' ? 'none' : ''; } });
+    if (typeof clearShippingRestrictionUi === 'function') clearShippingRestrictionUi();
+    const rz = document.querySelector('input[name="payMethod"][value="razorpay"]');
+    if (rz && !rz.checked) { rz.checked = true; rz.dispatchEvent(new Event('change', { bubbles: true })); }
+  }
+  renderSummary();
+}
+// Runs at the end of every renderSummary: international orders show Razorpay only.
+function applyCountryUi() {
+  const intl = isIntl();
+  const hide = (el, h) => { if (el) el.style.display = h ? 'none' : ''; };
+  hide(document.querySelector('.pay-method[data-method="phonepe"]'), intl);
+  ['btnPartial', 'partialNote', 'btnCOD', 'codNote', 'payLaterSlot'].forEach(id => hide(document.getElementById(id), intl));
+  const note = document.getElementById('intlNote');
+  if (note) {
+    note.style.display = intl ? '' : 'none';
+    if (intl) note.innerHTML = `🌍 <strong>International delivery to ${esc(INTL_COUNTRIES[shipCountryCode()].name)}</strong>: ₹${INTL_SHIPPING.toLocaleString('en-IN')} for a parcel up to 500 g. If your books weigh more, we will contact you before shipping to collect ₹${INTL_SHIPPING.toLocaleString('en-IN')} for each extra 500 g. Pay online with Razorpay: cards from any country are accepted and charged in Indian rupees. Cash on Delivery is not available outside India. Customs duties in your country, if any, are paid by you on delivery.`;
+  }
+}
 function calcShipping(subtotal, cart = getCart(), method = 'cod') {
+  if (isIntl()) return INTL_SHIPPING;
   return freeByAmount(subtotal, method) || cart.some(i => i && i._free_delivery === true) ? 0 : SHIPPING_FEE;
 }
 // The free-delivery line under the summary: what each way of paying costs.
 function shippingNoteHtml(cart, subtotal) {
+  if (isIntl()) return `<div style="font-size:0.62rem;letter-spacing:0.03em;line-height:1.5;padding:0 0 0.6rem;color:var(--gold);">🌍 International shipping: ₹${INTL_SHIPPING.toLocaleString('en-IN')} per 500 g (first 500 g charged now)</div>`;
   const bookFree = cart.some(i => i && i._free_delivery === true);
   const style = 'font-size:0.62rem;letter-spacing:0.03em;line-height:1.5;padding:0 0 0.6rem;';
   if (bookFree && !freeByAmount(subtotal, 'cod')) return `<div style="${style}color:#5d9b55;">🚚 Free delivery — a book in your order ships free</div>`;
@@ -1538,6 +1628,7 @@ function renderSummary() {
     }
   }
   applyShippingRestrictionUi();
+  applyCountryUi();
 }
 
 function esc(s) {
@@ -1704,6 +1795,7 @@ function ignoreAddrPin(p) {
 document.getElementById('ch-addr')?.addEventListener('change', checkPinMismatch);
 
 function handlePin(val) {
+  if (isIntl()) return;   // postal codes abroad are not looked up
   const msg = document.getElementById('pinMsg');
   const cityCol  = document.querySelector('.ch-city-col');
   const stateCol = document.querySelector('.ch-state-col');
@@ -1828,6 +1920,24 @@ function collectAddr() {
   const state = get('ch-state');
 
   if (!name)             { return failField('ch-name', 'Please enter your full name.'); }
+  if (isIntl()) {
+    const code = shipCountryCode(), c = INTL_COUNTRIES[code];
+    const intlTel = intlPhone(c.dial, phone);
+    if (!intlTel)        { return failField('ch-phone', `Please enter your mobile number with country code (+${c.dial}).`); }
+    if (!/^\S+@\S+\.\S+$/.test(email)) { return failField('ch-email', 'Please enter a valid email address.'); }
+    if (!addr)           { return failField('ch-addr', 'Please enter your delivery address.'); }
+    if (!city)           { return failField('ch-city', 'Please enter your city.'); }
+    const postal = get('ch-pin').replace(/[^A-Za-z0-9 -]/g, '').trim().toUpperCase();
+    if (c.postal && postal.length < 3) { return failField('ch-pin', `Please enter your ${c.postal.toLowerCase()}.`); }
+    return {
+      name, phone: intlTel, email,
+      // Ends with the country's name: that is how every server path tells an
+      // international order apart (utils/international countryFromAddress).
+      address: [addr, city, state, postal, c.name].filter(Boolean).join(', '),
+      street: addr, pincode: '', postal, city, state, country: code,
+      whatsapp_optin: !!document.getElementById('ch-wa-optin')?.checked,
+    };
+  }
   if (phone.replace(/\D/g,'').length < 10) { return failField('ch-phone', 'Please enter a valid 10-digit mobile number.'); }
   if (!/^\S+@\S+\.\S+$/.test(email)) { return failField('ch-email', 'Please enter a valid email address.'); }
   if (!addr)             { return failField('ch-addr', 'Please enter your delivery address.'); }
@@ -1847,7 +1957,7 @@ function collectAddr() {
     // The house/street line on its own. The savers below need it, and it CANNOT
     // be recovered from `address` by splitting on commas — see streetOf().
     street: addr,
-    pincode: pin, city, state,
+    pincode: pin, city, state, country: 'IN',
     // Consent travels with the order that captured it, so the server records
     // it against the same phone number the customer just confirmed.
     whatsapp_optin: !!document.getElementById('ch-wa-optin')?.checked,
@@ -2096,6 +2206,14 @@ async function submitOrder(method) {
   }
   const addr = collectAddr();
   if (!addr) return;
+  if (addr.country && addr.country !== 'IN') {
+    // International: Razorpay, paid in full (utils/international).
+    saveAddressLocally(addr);
+    setLoading(true, 'online');
+    await saveAbandonedCheckout('open');
+    await doRazorpay(addr);
+    return;
+  }
   if (!(await addressLooksOk(addr))) return;
   if (method === 'cod') {
     const picked = await codConfirmChoice();
@@ -2243,7 +2361,7 @@ async function doRazorpay(addr, paymentMode = 'online') {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         cart: isPartial ? cartWithPaymentMeta(cart, paymentMeta) : cart,
-        customer: { name: addr.name, phone: addr.phone, email: addr.email, address: addr.address, whatsapp_optin: addr.whatsapp_optin },
+        customer: { name: addr.name, phone: addr.phone, email: addr.email, address: addr.address, whatsapp_optin: addr.whatsapp_optin, country: addr.country || 'IN' },
         coupon: isPartial ? partial.couponCode : (totals.discount > 0 ? totals.couponCode : ''),
         payment_mode: isPartial ? 'partial_cod' : 'full',
         discount_grants: (window.iacDiscountGrants ? window.iacDiscountGrants() : []),
@@ -2832,7 +2950,7 @@ function saveAddressLocally(addr) {
     localStorage.setItem(SAVED_ADDR_KEY, JSON.stringify({
       name: addr.name, phone: addr.phone, email: addr.email,
       addr: streetOf(addr),   // just house/street part
-      pincode: addr.pincode, city: addr.city, state: addr.state,
+      pincode: addr.pincode || addr.postal || '', city: addr.city, state: addr.state, country: addr.country || 'IN',
     }));
   } catch(e) {}
 }
@@ -3147,6 +3265,7 @@ function clearAutofill() {
   try {
     const saved = JSON.parse(localStorage.getItem(SAVED_ADDR_KEY) || 'null');
     if (saved && (saved.name || saved.addr)) {
+      if (saved.country && saved.country !== 'IN') setCountry(saved.country);
       applyProfile(saved.name, saved.email, saved.phone, saved.addr, saved.pincode, saved.city, saved.state);
     }
   } catch(e) {}

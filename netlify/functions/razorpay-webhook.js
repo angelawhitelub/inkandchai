@@ -362,6 +362,9 @@ exports.handler = async (event, context) => {
   // create-order.js records the real mode in both the order_carts snapshot and
   // the Razorpay notes; use them.
   const isPartial = String(orderCart?.payment_mode || notes.server_payment_mode || '') === 'partial_cod';
+  // International order (utils/international): create-order stamped the
+  // country in the snapshot cart and in the notes.
+  if (notes.ship_country && cartItems[0] && !cartItems[0]._ship_country) cartItems[0]._ship_country = String(notes.ship_country).toUpperCase();
   const fullTotalRs = Math.round(
     (Number(orderCart?.full_total_paise) || Number(notes.server_full_total_paise) || 0) / 100
   ) || cartItems.reduce((s, i) => s + (Number(i.price) || 0) * Math.max(1, Number(i.qty || i.quantity) || 1), 0);

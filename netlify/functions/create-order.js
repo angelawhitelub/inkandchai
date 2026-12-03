@@ -113,7 +113,18 @@ exports.handler = async (event) => {
   // before we spend a Razorpay order on them. The browser checks this too, but
   // that check is a 500ms debounce the customer can out-click — this is the gate
   // that decides. Fails open on a missing pincode or an unreachable lookup.
-  {
+  // International delivery (utils/international): only the listed countries,
+  // full prepaid only, flat ₹1,500 for the first 500 g, no Indian pincode rules.
+  const intl = require('./utils/international');
+  const wantCountry = String((customer && customer.country) || 'IN').trim().toUpperCase();
+  const abroad = wantCountry === 'IN' ? null : intl.countryByCode(wantCountry);
+  if (wantCountry !== 'IN' && !abroad) {
+    return { statusCode: 400, headers: CORS, body: JSON.stringify({ error: 'Sorry, we do not deliver to that country yet.', code: 'country_not_served' }) };
+  }
+  if (abroad && payment_mode === 'partial_cod') {
+    return { statusCode: 400, headers: CORS, body: JSON.stringify({ error: 'International orders must be paid in full online.', code: 'international_prepaid_only' }) };
+  }
+  if (!abroad) {
     const bad = await pincodeRejection(customer);
     if (bad) return { statusCode: 400, headers: CORS, body: JSON.stringify(bad) };
   }
@@ -130,7 +141,7 @@ exports.handler = async (event) => {
       }) };
     }
 
-    const shippingRestriction = findShippingRestriction(cart, customer || {});
+    const shippingRestriction = abroad ? { blocked: false } : findShippingRestriction(cart, customer || {});
     if (shippingRestriction.blocked) {
       return { statusCode: 400, headers: CORS, body: JSON.stringify(shippingRestriction) };
     }
@@ -143,7 +154,8 @@ exports.handler = async (event) => {
       if (codRisk.blocked) return { statusCode: 403, headers: CORS, body: JSON.stringify({ error: codRisk.message, code: codRisk.code }) };
     }
     // Partial COD is a COD order (free from ₹499); full prepaid is free above ₹399.
-    const shipping   = orderShipping(cart, subtotal, isPartial ? 'cod' : 'prepaid');
+    const shipping   = abroad ? intl.internationalShipping() : orderShipping(cart, subtotal, isPartial ? 'cod' : 'prepaid');
+    if (abroad && cart[0]) cart[0]._ship_country = abroad.code;
     const couponInfo = await resolveCoupon(supabase, cart, subtotal, rawCoupon, { saleOnly: isPartial });
     const partialDiscount = couponInfo.source === 'site_sale' ? couponInfo.discount : 0;
     const appliedDiscount = isPartial ? partialDiscount : couponInfo.discount;
@@ -239,6 +251,7 @@ exports.handler = async (event) => {
         server_full_total_paise: Math.round(fullTotal * 100),
         server_payment_mode:     isPartial ? 'partial_cod' : 'full',
         server_coupon_code:      finalCouponCode,
+        ...(abroad ? { ship_country: abroad.code } : {}),
       },
     });
 

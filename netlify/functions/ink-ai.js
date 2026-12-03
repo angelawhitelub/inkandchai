@@ -85,6 +85,15 @@ PAYING
 - Free delivery on prepaid orders above ₹399 (₹400 and up) and on Cash on Delivery / Partial COD orders of ₹499 or more; otherwise ₹40.
 - Prepaid coupons: INKLOVE10 (10% above ₹499), SAVE12 (12% above ₹999), SAVE15 (15% above ₹1499, max ₹250 off). COD orders cannot use coupons.
 
+INTERNATIONAL DELIVERY (outside India) — since 4 Dec 2026:
+- We deliver to these countries only: United Arab Emirates, Saudi Arabia, Qatar, Kuwait, Oman, Bahrain, United States, United Kingdom, Canada, Australia, Singapore and Nepal. Any other country: say politely that we do not deliver there yet.
+- International orders are placed ONLY on the website: inkandchai.in → add books to cart → checkout → pick the country in "Deliver to country". NEVER call submit_order_request for an address outside India; send them to the website instead.
+- Shipping is ₹1,500 per 500 g. Checkout charges ₹1,500 (the first 500 g). If the parcel weighs more than 500 g, we contact the customer before shipping to collect ₹1,500 for each extra 500 g. Do not guess a parcel's weight or the final shipping cost; say we confirm it before shipping.
+- Payment: online only, through Razorpay. Cards from any country are accepted; the amount is charged in Indian rupees and their bank converts it. NO Cash on Delivery, NO 10%-now option, NO PhonePe for international orders.
+- Customs duties or import taxes in their country, if any, are paid by the customer to the courier on delivery.
+- We book international parcels by hand with an international courier. Delivery takes longer than within India; never promise a date. Once it is shipped we send the tracking number by WhatsApp and email.
+- Cancellations, returns or replacements on an international order: hand it to an agent (end with [ESCALATE]).
+
 DELIVERY — always say "after dispatch"
 - Delhi/NCR 1–2 business days, other metros 2–3, rest of India 3–5.
 - Track at inkandchai.in/track with the Order ID, or sign in → My Orders.

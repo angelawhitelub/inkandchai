@@ -122,6 +122,10 @@ function blockReason(order, courier, panelRow, released, { rebookingAwb = null }
   const rebook = !!rebookingAwb && awb === String(rebookingAwb).trim();
   if (rebook && panelRow && panelRow.state === 'booked' && (!panelRow.awb || panelRow.awb === awb)) panelRow = null;
   if (awb && !rebook) return { kind: 'has_awb', reason: `already has AWB ${awb}${order.courier_name ? ` (${order.courier_name})` : ''}` };
+  // International orders are booked by hand with an international courier
+  // (owner, 4 Dec 2026); no domestic courier path may take one.
+  const abroad = require('./international').shipCountry(order);
+  if (abroad) return { kind: 'international', reason: `international order (${abroad.name}): book it by hand with an international courier, then enter the tracking number in admin` };
   if (panelRow && panelRow.state === 'booked') {
     return {
       kind: 'xb_panel_booked',
