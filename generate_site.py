@@ -4501,7 +4501,7 @@ document.querySelectorAll('.stat-num').forEach(el => {
   statObs.observe(el);
 });
 </script>
-<script src="/js/homepage-merchandising.js?v=20261204" defer></script>
+<script src="/js/homepage-merchandising.js?v=20261204b" defer></script>
 <script src="/js/ink-ai.js" defer></script>
 </body>
 </html>

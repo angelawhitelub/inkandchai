@@ -73,7 +73,7 @@
     if (bestGrid) bestGrid.innerHTML = bestsellers.slice(0, 5)
       // Owner, 4 Dec 2026: no real sold count; the card's own line shows the
       // product page's "2K+ bought in past month" badge (book-card JS).
-      .map(book => card(book, '')).join('');
+      .map(book => card({ ...book, n: 0 }, '')).join('');
   }
 
   function staticNewArrivals() {
