@@ -1040,6 +1040,7 @@ select,input,textarea{font-size:1rem;}
       <button type="button" class="admin-nav-trigger" aria-expanded="false" aria-controls="admin-menu-shipping"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h11v12H3zM14 9h4l3 4v4h-7"/><circle cx="7" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></svg><span>Shipping</span><span class="admin-group-count" hidden></span><svg class="nav-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
       <div class="admin-nav-menu" id="admin-menu-shipping" hidden><p class="admin-menu-title">Pickup & refunds</p>
         <a class="admin-tab" data-tab="notpicked" href="/admin/#notpicked" onclick="return adminTabClick(event,'notpicked')" title="Orders 48 h+ old that no courier has picked up">⏳ Not Picked Up <span id="notPickedBadge" style="display:none;background:#c98a36;color:#fff;border-radius:10px;padding:0 5px;font-size:.55rem;margin-left:2px;line-height:1.6"></span></a>
+        <a class="admin-tab owner-only" data-tab="ndr" href="/admin/#ndr" onclick="return adminTabClick(event,'ndr')" title="Failed deliveries on XpressBees: AI reads the courier remark and the customer's answers, you send re-attempt / new number">📦 NDR <span id="ndrBadge" style="display:none;background:#c98a36;color:#fff;border-radius:10px;padding:0 5px;font-size:.55rem;margin-left:2px;line-height:1.6"></span></a>
         <a class="admin-tab owner-only" data-tab="rtorefunds" href="/admin/#rtorefunds" onclick="return adminTabClick(event,'rtorefunds')">↩️ RTO Refunds <span id="rtoRefundBadge" style="display:none;background:#c98a36;color:#fff;border-radius:10px;padding:0 5px;font-size:.55rem;margin-left:2px;line-height:1.6"></span></a>
         <div class="admin-menu-divider" aria-hidden="true"></div>
         <a class="admin-tab" data-tab="npcancelled" href="/admin/#npcancelled" onclick="return adminTabClick(event,'npcancelled')">🚫 NP Cancelled <span id="npCancelledBadge" style="display:none;background:#c93636;color:#fff;border-radius:10px;padding:0 5px;font-size:.55rem;margin-left:2px;line-height:1.6"></span></a>
@@ -2925,6 +2926,31 @@ select,input,textarea{font-size:1rem;}
     <div id="tkDetail" style="display:none;"></div>
   </div><!-- /tab-tickets -->
 
+  <style>
+    #tab-ndr { line-height:1.55; }
+    #tab-ndr .ndr-card { border:1px solid var(--border); background:var(--bg2); border-radius:10px; padding:0.8rem 1rem; margin:0 0 0.7rem; font-size:0.9rem; }
+    #tab-ndr .ndr-chip { display:inline-block; border-radius:999px; padding:0.1rem 0.6rem; font-size:0.78rem; font-weight:700; }
+    #tab-ndr .ndr-k { font-size:0.72rem; letter-spacing:.1em; text-transform:uppercase; color:var(--gold); font-weight:800; }
+    #tab-ndr input, #tab-ndr select { background:var(--bg3); border:1px solid var(--border); color:var(--cream); padding:0.35rem 0.5rem; border-radius:6px; font-size:0.88rem; }
+    #tab-ndr .ndr-counts a { margin-right:1rem; text-decoration:none; }
+  </style>
+  <div class="admin-section" id="tab-ndr">
+    <div style="display:flex;gap:0.8rem;align-items:center;flex-wrap:wrap;margin-bottom:0.6rem;">
+      <h2 style="margin:0;font-size:1.1rem;">📦 Failed deliveries (NDR) · XpressBees</h2>
+      <span style="flex:1;"></span>
+      <label style="display:inline-flex;align-items:center;gap:0.5rem;font-size:0.85rem;cursor:pointer;border:1px solid var(--border);border-radius:999px;padding:0.35rem 0.8rem;" id="ndrAutoBox">
+        <input type="checkbox" id="ndrAuto" onchange="ndrSetAuto(this)" style="width:1rem;height:1rem;"/>
+        <span>Send automatically every hour: <strong id="ndrAutoState">…</strong></span>
+      </label>
+      <button class="btn-green" type="button" id="ndrSendAllBtn" onclick="ndrSendAll()" disabled>Send all ready</button>
+      <button class="btn-outline" type="button" onclick="loadNdr()">↻ Reload</button>
+    </div>
+    <p class="hint" style="margin:0 0 0.6rem;">Every parcel XpressBees could not deliver. The AI reads the courier's remark and what the customer told us on WhatsApp (the "do you still want it" question and any later messages), then suggests what to tell the courier: <b>re-attempt</b> on a date, a <b>new phone number</b>, or a <b>new address</b>. Customer said cancel, refused it, or 3 attempts done → no action, it returns to us. A new address is never sent automatically. Change anything before you press Send.</p>
+    <div id="ndrCounts" class="ndr-counts" style="margin-bottom:0.7rem;font-size:0.9rem;"></div>
+    <div id="ndrMsg" style="margin-bottom:0.6rem;font-size:0.88rem;"></div>
+    <div id="ndrList"></div>
+  </div><!-- /tab-ndr -->
+
   <div class="admin-section" id="tab-notpicked">
     <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:1rem;flex-wrap:wrap;margin-bottom:1rem;">
       <div>
@@ -4082,6 +4108,147 @@ async function updateBugReport(id, patch) {
     msg.style.color = '#e06060';
     msg.textContent = 'Could not save: ' + e.message;
   }
+}
+
+// ── NDR manager (ndr-manager) ───────────────────────────────────────────────
+// XpressBees' failed-delivery list with the AI read and a suggested action per
+// parcel; the owner edits and sends, or turns on hourly automatic sending.
+const NDR_FN = '/.netlify/functions/ndr-manager';
+let _ndrRows = [];
+let _ndrFilter = 'ready';
+async function ndrCall(body) {
+  const res = await adminFetch(NDR_FN, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const d = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(d.error || ('HTTP ' + res.status));
+  return d;
+}
+function ndrBucket(r) {
+  if (r.sent && r.sent.ok) return 'sent';
+  if (r.needs_owner || r.action === 'change_address') return 'owner';
+  if (r.action) return 'ready';
+  if (r.wait) return 'wait';
+  return 'none';
+}
+const NDR_BUCKETS = [['ready', 'Ready to send'], ['owner', 'Needs you'], ['wait', 'Waiting for customer'], ['sent', 'Sent'], ['none', 'No action'], ['all', 'All']];
+const NDR_TONE = { refused: '#c93636', cod_not_ready: '#c98a36', address_issue: '#c98a36', phone_unreachable: '#3c7dd9', customer_unavailable: '#3c7dd9', future_delivery: '#5d9b55', otp_issue: '#a275d6', courier_issue: '#5d9b55', other: '#888' };
+async function loadNdr() {
+  const list = document.getElementById('ndrList');
+  const msg = document.getElementById('ndrMsg');
+  list.innerHTML = '<div style="color:var(--cream-dim);"><span class="spinner"></span> Reading the XpressBees NDR list and the customers\' answers…</div>';
+  msg.textContent = '';
+  try {
+    const d = await ndrCall({ action: 'list' });
+    _ndrRows = d.rows || [];
+    const on = !!(d.settings && d.settings.auto);
+    document.getElementById('ndrAuto').checked = on;
+    const st = document.getElementById('ndrAutoState');
+    st.textContent = on ? 'ON' : 'OFF'; st.style.color = on ? '#6dbf6d' : '#e06060';
+    renderNdr();
+  } catch (e) {
+    list.innerHTML = '<div style="color:#e06060;">Could not read the NDR list: ' + esc(e.message) + '</div>';
+  }
+}
+function ndrActionInputs(r, i) {
+  const a = r.action || '';
+  const d = r.data || {};
+  const tomorrow = new Date(Date.now() + 330 * 60000 + 86400000).toISOString().slice(0, 10);
+  const opt = (v, l) => `<option value="${v}"${a === v ? ' selected' : ''}>${l}</option>`;
+  return `<select id="ndrAct${i}" onchange="ndrActChanged(${i})">${opt('', 'No action (let it return)')}${opt('re-attempt', 'Re-attempt delivery')}${opt('change_phone', 'New phone number')}${opt('change_address', 'New address')}</select>
+    <span id="ndrF${i}_re" style="display:${a === 're-attempt' ? 'inline' : 'none'};"> on <input type="date" id="ndrDate${i}" value="${esc(d.re_attempt_date || tomorrow)}"/></span>
+    <span id="ndrF${i}_ph" style="display:${a === 'change_phone' ? 'inline' : 'none'};"> <input id="ndrPhone${i}" inputmode="numeric" maxlength="10" placeholder="10-digit mobile" value="${esc(d.phone || '')}" style="width:9rem;"/></span>
+    <span id="ndrF${i}_ad" style="display:${a === 'change_address' ? 'block' : 'none'};margin-top:0.35rem;">
+      <input id="ndrName${i}" placeholder="Name" value="${esc(d.name || r.customer || '')}" style="width:12rem;"/>
+      <input id="ndrA1${i}" placeholder="Address line 1" value="${esc(d.address_1 || '')}" style="width:22rem;max-width:100%;"/>
+      <input id="ndrA2${i}" placeholder="Address line 2" value="${esc(d.address_2 || '')}" style="width:18rem;max-width:100%;"/></span>`;
+}
+function ndrActChanged(i) {
+  const a = document.getElementById('ndrAct' + i).value;
+  document.getElementById(`ndrF${i}_re`).style.display = a === 're-attempt' ? 'inline' : 'none';
+  document.getElementById(`ndrF${i}_ph`).style.display = a === 'change_phone' ? 'inline' : 'none';
+  document.getElementById(`ndrF${i}_ad`).style.display = a === 'change_address' ? 'block' : 'none';
+}
+function ndrItem(i) {
+  const r = _ndrRows[i];
+  const action = document.getElementById('ndrAct' + i)?.value || '';
+  if (!action) return null;
+  const v = (id) => (document.getElementById(id + i)?.value || '').trim();
+  const data = action === 're-attempt' ? { re_attempt_date: v('ndrDate') }
+    : action === 'change_phone' ? { phone: v('ndrPhone').replace(/\D/g, '').slice(-10) }
+    : { name: v('ndrName'), address_1: v('ndrA1'), address_2: v('ndrA2') };
+  return { awb: r.awb, action, data };
+}
+function renderNdr() {
+  const counts = {};
+  _ndrRows.forEach(r => { const b = ndrBucket(r); counts[b] = (counts[b] || 0) + 1; });
+  counts.all = _ndrRows.length;
+  document.getElementById('ndrCounts').innerHTML = NDR_BUCKETS.map(([k, l]) =>
+    `<a href="#" onclick="_ndrFilter='${k}';renderNdr();return false;" style="color:${_ndrFilter === k ? 'var(--gold)' : 'inherit'};${_ndrFilter === k ? 'text-decoration:underline;' : ''}">${l} <strong>${counts[k] || 0}</strong></a>`).join('');
+  const badge = document.getElementById('ndrBadge');
+  const nReady = (counts.ready || 0) + (counts.owner || 0);
+  if (badge) { badge.style.display = nReady ? '' : 'none'; badge.textContent = nReady; }
+  const sendAll = document.getElementById('ndrSendAllBtn');
+  sendAll.disabled = !counts.ready; sendAll.textContent = `Send all ready (${counts.ready || 0})`;
+  const rows = _ndrRows.map((r, i) => [r, i]).filter(([r]) => _ndrFilter === 'all' || ndrBucket(r) === _ndrFilter);
+  const box = document.getElementById('ndrList');
+  if (!rows.length) { box.innerHTML = '<div style="color:var(--cream-dim);">Nothing here.</div>'; return; }
+  box.innerHTML = rows.map(([r, i]) => {
+    const tone = NDR_TONE[r.reason] || '#888';
+    const a = r.asked || {};
+    const answers = [a.choice === 'want' ? 'wants it' : a.choice === 'cancel' ? '<b style="color:#e06060;">cancel</b>' : '',
+      a.reason === 'nobody_came' ? 'nobody came' : a.reason === 'future_delivery' ? 'later date' : '',
+      a.date ? 'date ' + esc(a.date) : '', a.alt ? 'number ' + esc(a.alt) : '',
+      !a.choice && a.state ? 'asked, no answer yet' : ''].filter(Boolean).join(' · ');
+    const sent = r.sent ? `<div style="margin-top:0.35rem;color:${r.sent.ok ? '#6dbf6d' : '#e06060'};">${r.sent.ok ? '✓ Sent' : '✗ XpressBees refused'}: ${esc(r.sent.action)} ${esc(JSON.stringify(r.sent.data || {}))} · ${esc(r.sent.message || '')} · ${esc(new Date(r.sent.at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}${r.sent.by === 'auto' ? ' (automatic)' : ''}</div>` : '';
+    return `<div class="ndr-card">
+      <div style="display:flex;gap:0.6rem;flex-wrap:wrap;align-items:center;">
+        <b>${esc(r.order_id || 'No order found')}</b><span>${esc(r.customer)}</span><span style="color:var(--cream-dim);">${esc(r.phone)}</span>
+        <span style="color:var(--cream-dim);">AWB ${esc(r.awb)} · attempt ${r.attempts} · ${esc(r.event_date || '')}${r.payment ? ' · ' + esc(String(r.payment).toUpperCase()) : ''}</span>
+        <span class="ndr-chip" style="background:${tone}22;color:${tone};border:1px solid ${tone}66;">${r.ai ? '✨ ' : ''}${esc(r.reason_label)}</span>
+      </div>
+      <div style="margin-top:0.35rem;"><span class="ndr-k">Courier</span> ${esc(r.remark)}</div>
+      ${answers || (r.said && r.said.length) ? `<div><span class="ndr-k">Customer</span> ${answers}${(r.said || []).map(m => `<div style="color:var(--cream-dim);margin-left:0.6rem;">“${esc(m)}”</div>`).join('')}</div>` : ''}
+      ${r.ai && r.ai.summary ? `<div><span class="ndr-k">AI</span> ${esc(r.ai.summary)}</div>` : ''}
+      <div style="margin-top:0.35rem;"><span class="ndr-k">Suggested</span> ${esc(r.why || '')}${r.auto && r.action ? ' <span style="color:var(--cream-dim);">(automatic when the switch is on)</span>' : ''}</div>
+      ${r.order_id && !(r.sent && r.sent.ok) ? `<div style="margin-top:0.45rem;display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;">${ndrActionInputs(r, i)}<button class="btn-green" type="button" onclick="ndrSendOne(${i}, this)">Send to XpressBees</button></div>` : ''}
+      ${sent}
+    </div>`;
+  }).join('');
+}
+async function ndrSubmit(items) {
+  const msg = document.getElementById('ndrMsg');
+  msg.innerHTML = '<span class="spinner"></span> Sending to XpressBees…';
+  try {
+    const d = await ndrCall({ action: 'submit', items });
+    const ok = (d.results || []).filter(x => x.ok).length;
+    const bad = (d.results || []).filter(x => !x.ok);
+    const note = `<span style="color:#6dbf6d;">${ok} sent.</span>` + (bad.length ? ` <span style="color:#e06060;">${bad.length} not sent: ${bad.slice(0, 5).map(b => esc(b.awb + ' — ' + b.message)).join('; ')}</span>` : '');
+    await loadNdr();
+    msg.innerHTML = note;
+  } catch (e) { msg.innerHTML = '<span style="color:#e06060;">Could not send: ' + esc(e.message) + '</span>'; }
+}
+async function ndrSendOne(i, btn) {
+  const it = ndrItem(i);
+  if (!it) { alert('No action chosen. The parcel will return to us.'); return; }
+  const what = it.action === 're-attempt' ? 'Re-attempt on ' + it.data.re_attempt_date : it.action === 'change_phone' ? 'New number ' + it.data.phone : 'New address: ' + it.data.address_1 + ' ' + it.data.address_2;
+  if (!confirm(`Send to XpressBees for ${_ndrRows[i].order_id} (AWB ${_ndrRows[i].awb})?\n\n${what}`)) return;
+  btn.disabled = true;
+  await ndrSubmit([it]);
+}
+async function ndrSendAll() {
+  const items = _ndrRows.map((r, i) => [r, i]).filter(([r]) => ndrBucket(r) === 'ready').map(([, i]) => ndrItem(i)).filter(Boolean)
+    .filter(it => it.action !== 'change_address');
+  if (!items.length) return;
+  const n = (k) => items.filter(x => x.action === k).length;
+  if (!confirm(`Send ${items.length} action(s) to XpressBees?\n\n• ${n('re-attempt')} re-attempt\n• ${n('change_phone')} new phone number\n\nNew addresses are never sent in bulk.`)) return;
+  await ndrSubmit(items);
+}
+async function ndrSetAuto(box) {
+  const on = !!box.checked;
+  if (!confirm(on
+    ? 'Turn automatic NDR sending ON?\n\nEvery hour it sends XpressBees the re-attempt / new-number actions marked "automatic": customer still wants it, gave a date (within 7 days) or another number, courier-side failures, and customers silent for a day after a first or second failed attempt.\n\nNever: cancels, refusals, 3rd attempts or new addresses.'
+    : 'Turn automatic NDR sending OFF?')) { box.checked = !on; return; }
+  try { await ndrCall({ action: 'settings', auto: on }); await loadNdr(); }
+  catch (e) { box.checked = !on; alert('Could not change it: ' + e.message); }
 }
 
 // ── Support tickets (raised at /support/) ──────────────────────────────────
@@ -21970,6 +22137,7 @@ function switchTab(tab, pushState = true) {
   if (tab === 'copyright' && _authed && adminRole === 'owner') loadCopyrightReports();
   if (tab === 'paylater' && _authed && adminRole === 'owner') loadPayLater();
   if (tab === 'notpicked' && _authed) loadNotPicked();
+  if (tab === 'ndr' && _authed && adminRole === 'owner') loadNdr();
   if (tab === 'botinbox' && _authed) fetchInbox();
   if (tab === 'bookreq' && _authed) fetchBookRequests();
   if (tab === 'bestsellers' && _authed && adminRole === 'owner') loadBestsellers();

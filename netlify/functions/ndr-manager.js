@@ -1,0 +1,237 @@
+/**
+ * NDR manager (owner, 3 Dec 2026). Rules: utils/ndr-manager.js.
+ *
+ * Admin (owner):
+ *   POST {action:'list'}                      every open XpressBees NDR, matched to our
+ *                                             order, with the AI read and the action
+ *   POST {action:'submit', items:[{awb, action, data}]}
+ *                                             sends those actions to XpressBees
+ *   POST {action:'settings', auto?}           automatic sending switch (default OFF)
+ *
+ * Cron (hourly): reads the NDR list, keeps the AI reads, and only when the
+ * switch is ON sends the actions marked automatic, once per AWB per attempt.
+ */
+'use strict';
+
+const { requireAdmin, getAdminPayload } = require('./utils/admin-auth');
+const N = require('./utils/ndr-manager');
+
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'Content-Type, X-Admin-Key, X-Admin-Token',
+  'Content-Type': 'application/json',
+  'Cache-Control': 'no-store',
+};
+const json = (statusCode, body) => ({ statusCode, headers: CORS, body: JSON.stringify(body) });
+const MAX_PAGES = 20;
+const PER_PAGE = 100;
+const AI_PER_RUN = 40;
+const AI_TTL = 14 * 86400;
+
+function realDeps() {
+  const { createClient } = require('@supabase/supabase-js');
+  const xb = require('./utils/xpressbees');
+  return {
+    db: createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY, { auth: { autoRefreshToken: false, persistSession: false } }),
+    store: require('@netlify/blobs').getStore(N.STORE),
+    ndrList: (o) => xb.ndrList(o),
+    ndrCreate: (a) => xb.ndrCreate(a),
+    aiRead: (a) => N.aiRead(a),
+    normalizePhone: (p) => require('./utils/whatsapp').normalizePhone(p),
+    now: () => Date.now(),
+  };
+}
+
+async function allNdrs(deps) {
+  const seen = new Map();
+  for (let page = 1; page <= MAX_PAGES; page += 1) {
+    const rows = await deps.ndrList({ page, perPage: PER_PAGE });
+    let fresh = 0;
+    for (const r of rows || []) {
+      const awb = String(r.awb_number || '').trim();
+      if (!awb) continue;
+      if (!seen.has(awb)) fresh += 1;
+      // Several rows for one AWB: the latest attempt wins.
+      const prev = seen.get(awb);
+      if (!prev || (Number(r.total_attempts) || 0) >= (Number(prev.total_attempts) || 0)) seen.set(awb, { ...r, awb_number: awb });
+    }
+    if (!rows || rows.length < PER_PAGE || !fresh) break;
+  }
+  return [...seen.values()];
+}
+
+async function ordersByAwb(db, awbs) {
+  const map = new Map();
+  for (let i = 0; i < awbs.length; i += 150) {
+    const { data, error } = await db.from('orders').select('*').in('tracking_id', awbs.slice(i, i + 150));
+    if (error) throw new Error(`orders lookup failed: ${error.message}`);
+    for (const o of data || []) map.set(String(o.tracking_id).trim(), o);
+  }
+  return map;
+}
+
+async function messagesByPhone(deps, phones, sinceIso) {
+  const map = new Map();
+  const list = [...new Set(phones.filter(Boolean))];
+  for (let i = 0; i < list.length; i += 150) {
+    const { data, error } = await deps.db.from('bot_messages').select('customer_phone,message,created_at')
+      .in('customer_phone', list.slice(i, i + 150)).eq('role', 'user').gte('created_at', sinceIso).order('created_at', { ascending: true }).limit(2000);
+    if (error) { console.warn('[ndr] messages unreadable:', error.message); return map; }
+    for (const m of data || []) {
+      if (!map.has(m.customer_phone)) map.set(m.customer_phone, []);
+      map.get(m.customer_phone).push(m);
+    }
+  }
+  return map;
+}
+
+/** Every NDR with its order, AI read, decision and what was already sent. */
+async function build(deps, { aiBudget = AI_PER_RUN } = {}) {
+  const now = deps.now();
+  const ndrs = await allNdrs(deps);
+  const orders = await ordersByAwb(deps.db, ndrs.map((n) => n.awb_number));
+  const oldest = ndrs.reduce((m, n) => (n.event_date && n.event_date < m ? n.event_date : m), N.istDate(now));
+  const msgs = await messagesByPhone(deps, [...orders.values()].map((o) => deps.normalizePhone(o.customer_phone)), `${oldest}T00:00:00Z`);
+  const rows = [];
+  let aiCalls = 0;
+  for (const ndr of ndrs) {
+    const order = orders.get(ndr.awb_number) || null;
+    const key = N.actionKey(ndr);
+    const sent = await deps.store.get(key, { type: 'json' }).catch(() => null);
+    const phone = order ? deps.normalizePhone(order.customer_phone) : null;
+    const since = Date.parse(`${ndr.event_date}T00:00:00Z`) || 0;   // the failure day onwards
+    const mine = (msgs.get(phone) || []).filter((m) => Date.parse(m.created_at) >= since);
+    // The AI reads only what changed: new customer messages or a new attempt.
+    const aiKey = `ai:${ndr.awb_number}:${Number(ndr.total_attempts) || 0}:${mine.length}`;
+    let ai = await deps.store.get(aiKey, { type: 'json' }).catch(() => null);
+    const worthAsking = order && !sent && (mine.length || N.ruleReason(ndr.courier_remarks) === 'other');
+    if (!ai && worthAsking && aiCalls < aiBudget) {
+      aiCalls += 1;
+      ai = await deps.aiRead({ ndr, order, messages: mine, now });
+      if (ai) await deps.store.setJSON(aiKey, ai, { ttl: AI_TTL }).catch(() => {});
+    }
+    const d = N.decide({ ndr, order, ai: ai || {}, now });
+    rows.push({
+      awb: ndr.awb_number, event_date: ndr.event_date, remark: ndr.courier_remarks || '', attempts: Number(ndr.total_attempts) || 0,
+      order_id: order ? (order.razorpay_order_id || order.id) : null,
+      customer: order ? String(order.customer_name || '') : '', phone: order ? N.last10(order.customer_phone) : '',
+      address: order ? String(order.customer_address || '').slice(0, 300) : '',
+      status: order ? order.status : null, payment: order ? (order.payment_method || order.payment_mode || '') : '',
+      asked: order ? { choice: order.delivery_failed_choice || '', reason: order.delivery_failed_reason || '', date: order.delivery_failed_future_date || '', alt: order.delivery_failed_alt_phone || '', state: order.delivery_failed_state || '' } : null,
+      said: mine.slice(-3).map((m) => String(m.message).slice(0, 300)),
+      ai: ai ? { reason: ai.reason, summary: ai.summary } : null,
+      reason: d.reason, reason_label: N.REASONS[d.reason] || d.reason,
+      action: d.action, data: d.data || null, why: d.why, auto: !!d.auto, wait: !!d.wait, needs_owner: !!d.needs_owner,
+      sent,
+    });
+  }
+  return { rows, ai_calls: aiCalls };
+}
+
+/** Checks one requested action before it goes to XpressBees. */
+function validItem(item, today) {
+  const awb = String(item.awb || '').trim();
+  if (!/^\w{8,20}$/.test(awb)) return 'bad AWB';
+  const d = item.data || {};
+  if (item.action === 're-attempt') {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(d.re_attempt_date || ''))) return 'needs a date';
+    if (d.re_attempt_date <= today || d.re_attempt_date > N.addDays(today, N.MAX_FUTURE_DAYS)) return `date must be after today and within ${N.MAX_FUTURE_DAYS} days`;
+    return null;
+  }
+  if (item.action === 'change_phone') return /^[6-9]\d{9}$/.test(String(d.phone || '')) ? null : 'needs a 10-digit mobile';
+  if (item.action === 'change_address') return String(d.address_1 || '').trim().length >= 10 && String(d.name || '').trim() ? null : 'needs a name and the address';
+  return 'unknown action';
+}
+
+async function submit(deps, items, { by }) {
+  const now = deps.now();
+  const today = N.istDate(now);
+  const live = new Map((await allNdrs(deps)).map((n) => [n.awb_number, n]));
+  const results = [];
+  const send = [];
+  for (const it of items) {
+    const ndr = live.get(String(it.awb || '').trim());
+    const bad = !ndr ? 'not in the XpressBees NDR list any more' : validItem(it, today);
+    if (bad) { results.push({ awb: it.awb, ok: false, message: bad }); continue; }
+    const prior = await deps.store.get(N.actionKey(ndr), { type: 'json' }).catch(() => null);
+    if (prior && prior.ok) { results.push({ awb: it.awb, ok: false, message: `already sent (${prior.action}) for this attempt` }); continue; }
+    const data = it.action === 're-attempt' ? { re_attempt_date: it.data.re_attempt_date }
+      : it.action === 'change_phone' ? { phone: String(it.data.phone) }
+      : { name: String(it.data.name).slice(0, 80), address_1: String(it.data.address_1).slice(0, 120), address_2: String(it.data.address_2 || '').slice(0, 120) };
+    send.push({ ndr, payload: { awb: ndr.awb_number, action: it.action, action_data: data } });
+  }
+  for (let i = 0; i < send.length; i += 100) {
+    const chunk = send.slice(i, i + 100);
+    let answers = [];
+    try { answers = await deps.ndrCreate(chunk.map((s) => s.payload)); } catch (e) {
+      for (const s of chunk) results.push({ awb: s.ndr.awb_number, ok: false, message: String(e.message || e).slice(0, 200) });
+      continue;
+    }
+    const byAwb = new Map((answers || []).map((a) => [String(a.awb || '').trim(), a]));
+    for (const s of chunk) {
+      const a = byAwb.get(s.ndr.awb_number) || {};
+      const ok = a.status === true;
+      const rec = { ok, action: s.payload.action, data: s.payload.action_data, message: String(a.message || (ok ? 'submitted' : 'no answer for this AWB')).slice(0, 200), at: new Date(now).toISOString(), by };
+      // A refusal is kept too (so the page shows it) but does not block a retry.
+      await deps.store.setJSON(N.actionKey(s.ndr), rec, { ttl: 30 * 86400 }).catch(() => {});
+      results.push({ awb: s.ndr.awb_number, ...rec });
+    }
+  }
+  return results;
+}
+
+async function readSettings(deps) {
+  return (await deps.store.get(N.SETTINGS_KEY, { type: 'json' }).catch(() => null)) || { auto: false };
+}
+
+async function cronRun(deps) {
+  const settings = await readSettings(deps);
+  const { rows, ai_calls } = await build(deps);
+  const ready = rows.filter((r) => r.action && r.auto && !(r.sent && r.sent.ok));
+  if (!settings.auto) return { auto: false, ndrs: rows.length, ready: ready.length, ai_calls };
+  const results = ready.length ? await submit(deps, ready.map((r) => ({ awb: r.awb, action: r.action, data: r.data })), { by: 'auto' }) : [];
+  return { auto: true, ndrs: rows.length, sent: results.filter((r) => r.ok).length, refused: results.filter((r) => !r.ok), ai_calls };
+}
+
+exports.handler = async (event = {}, ctx, depsIn) => {
+  if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: CORS, body: '' };
+  // The Worker's cron calls carry no rawUrl; every HTTP request does.
+  const fromCron = !event.rawUrl;
+  const deps = depsIn || realDeps();
+  if (fromCron) {
+    try {
+      const out = await cronRun(deps);
+      console.log('[ndr]', JSON.stringify({ ...out, refused: (out.refused || []).length }));
+      return json(200, { ok: true, ...out });
+    } catch (e) { console.error('[ndr]', e); return json(500, { ok: false, error: e.message }); }
+  }
+  const block = requireAdmin(event, CORS); if (block) return block;
+  const p = getAdminPayload(event);
+  if (p && p.role && p.role !== 'owner') return json(403, { error: 'Only the owner can use the NDR manager.' });
+  let body = {};
+  try { body = JSON.parse(event.body || '{}') || {}; } catch { return json(400, { error: 'Invalid JSON' }); }
+  try {
+    if (!body.action || body.action === 'list') {
+      const { rows, ai_calls } = await build(deps);
+      return json(200, { ok: true, settings: await readSettings(deps), rows, ai_calls, reasons: N.REASONS });
+    }
+    if (body.action === 'settings') {
+      const cur = await readSettings(deps);
+      if (body.auto === undefined) return json(200, { ok: true, settings: cur });
+      const next = { ...cur, auto: body.auto === true, changed_at: new Date(deps.now()).toISOString() };
+      await deps.store.setJSON(N.SETTINGS_KEY, next);
+      return json(200, { ok: true, settings: next });
+    }
+    if (body.action === 'submit') {
+      const items = Array.isArray(body.items) ? body.items.slice(0, 300) : [];
+      if (!items.length) return json(400, { error: 'Nothing to send' });
+      return json(200, { ok: true, results: await submit(deps, items, { by: 'admin' }) });
+    }
+    return json(400, { error: 'Unknown action' });
+  } catch (e) {
+    console.error('[ndr]', e);
+    return json(500, { error: e.message });
+  }
+};
+
+exports._lib = { build, submit, validItem, cronRun, allNdrs };

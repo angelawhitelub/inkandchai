@@ -603,3 +603,9 @@
 # courier has not picked up 3+ days after ordering. Off until STOCK_DELAY_NOTIFY=on.
 [functions."stock-delay-notify-scheduled"]
   schedule = "0 7 * * *"
+
+# NDR manager: reads XpressBees' failed-delivery list, the customer's WhatsApp
+# answers and the AI read of both; sends re-attempt / change-phone to XpressBees
+# only when the owner's switch is ON (KV ndr/settings, default OFF). Owner, 3 Dec 2026.
+[functions."ndr-manager"]
+  schedule = "0 * * * *"

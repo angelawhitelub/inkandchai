@@ -86,7 +86,7 @@ crons = [
                    # trigger and is held off by ENABLED_JOBS in worker/scheduled-jobs.mjs)
   "0 * * * *",     # auto-recover-carts, deploy-drift-check, lifetime-sales-scheduled, pay-later-scheduled, unpicked-auto-cancel-scheduled, support-ticket-sla-scheduled,
                    # return-tracking-scheduled, courier-status-sync-scheduled, rto-reship-offer-scheduled, nimbuspost-closed-sweep-scheduled, rto-restock-scheduled,
-                   # xpressbees-closed-sweep-scheduled
+                   # xpressbees-closed-sweep-scheduled, ndr-manager
   "30 15 * * *",   # daily-unshipped-report, shipment-daily-report-scheduled, xpressbees-auto-ship (KV switch, default OFF)
   "*/2 * * * *",   # bot-order-followup-background
   "*/15 * * * *",  # auto-push-replacements-scheduled, xpressbees-queue-sweep-scheduled, double-booking-sweep-scheduled, duplicate-ask-scheduled, support-ticket-ai-scheduled
