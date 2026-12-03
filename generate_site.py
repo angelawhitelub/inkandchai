@@ -2566,6 +2566,9 @@ html[data-theme="light"] .btn-primary{
      on the carousel; delete the .page-h1 rule to make it visible. -->
 <h1 class="page-h1">Ink &amp; Chai — buy books online in India, in Hindi and English</h1>
 
+<!-- Sponsored strip above the carousel: public/js/home-sponsored.js, books set in netlify/functions/utils/home-sponsored.js -->
+<script src="/js/home-sponsored.js" defer></script>
+
 <!-- HERO PROMO CAROUSEL -->
 <div class="promo-carousel" id="promoCarousel">
 
