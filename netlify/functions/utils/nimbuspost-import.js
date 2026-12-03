@@ -52,7 +52,9 @@ function sanitizeForCourier(rawTitle) {
  * address is "refuse the order", not "invent one".
  */
 function sanitizeAddressText(raw, max = 200) {
-  return String(raw || '')
+  // Hindi is spelt out in Latin letters first; the ASCII filter below used to
+  // delete it and leave an empty address (IC-CW-20261128-3G3E5, 3 Dec 2026).
+  return require('./devanagari-latin').transliterate(String(raw || ''))
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^\x20-\x7E]/g, ' ')
