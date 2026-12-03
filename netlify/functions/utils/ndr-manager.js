@@ -184,7 +184,21 @@ async function aiRead({ ndr, order, messages = [], now = Date.now(), fetchImpl =
   } finally { clearTimeout(timer); }
 }
 
-/** Key that makes one action per AWB per failed attempt. */
-const actionKey = (ndr) => `a:${ndr.awb_number}:${Number(ndr.total_attempts) || 0}`;
+/**
+ * What was sent for an AWB lives under one key per AWB. It covers the current
+ * NDR when it went out on or after that failure's date; a later failed attempt
+ * (a newer event date) needs a new action.
+ *
+ * 4 Dec 2026: the key used to include total_attempts, but the AWB-filter reply
+ * and the list disagree on it, so the 01:00 run's 92 accepted actions were
+ * stored where nothing looked and would have been sent again at 02:00.
+ */
+const recordKey = (awb) => `a:${String(awb).trim()}`;
+const legacyKeys = (awb) => [0, 1, 2, 3].map((n) => `a:${String(awb).trim()}:${n}`);
+function covers(rec, ndr) {
+  if (!rec || !rec.ok || !rec.at) return false;
+  const sentDay = istDate(Date.parse(rec.at));
+  return sentDay >= String((ndr && ndr.event_date) || '');
+}
 
-module.exports = { STORE, SETTINGS_KEY, REASONS, MAX_ATTEMPTS, MAX_FUTURE_DAYS, ruleReason, decide, aiRead, actionKey, istDate, addDays, last10 };
+module.exports = { STORE, SETTINGS_KEY, REASONS, MAX_ATTEMPTS, MAX_FUTURE_DAYS, ruleReason, decide, aiRead, recordKey, legacyKeys, covers, istDate, addDays, last10 };

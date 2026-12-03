@@ -107,6 +107,17 @@ async function ndrsFor(deps, awbs) {
   return [...out.values()];
 }
 
+/** The latest record for an AWB, including ones kept under the old per-attempt keys. */
+async function readRecord(store, awb) {
+  const keys = [N.recordKey(awb), ...N.legacyKeys(awb)];
+  let best = null;
+  for (const k of keys) {
+    const r = await store.get(k, { type: 'json' }).catch(() => null);
+    if (r && (!best || String(r.at || '') > String(best.at || ''))) best = r;
+  }
+  return best;
+}
+
 async function ordersByAwb(db, awbs) {
   const map = new Map();
   for (let i = 0; i < awbs.length; i += 150) {
@@ -144,8 +155,9 @@ async function build(deps, { aiBudget = AI_PER_RUN } = {}) {
   let aiCalls = 0;
   for (const ndr of ndrs) {
     const order = orders.get(ndr.awb_number) || null;
-    const key = N.actionKey(ndr);
-    const sent = await deps.store.get(key, { type: 'json' }).catch(() => null);
+    const rec = await readRecord(deps.store, ndr.awb_number);
+    // Shown when it covers this failure, or when it was refused (so it can be retried).
+    const sent = rec && (N.covers(rec, ndr) || !rec.ok) ? rec : null;
     const phone = order ? deps.normalizePhone(order.customer_phone) : null;
     const since = Date.parse(`${ndr.event_date}T00:00:00Z`) || 0;   // the failure day onwards
     const mine = (msgs.get(phone) || []).filter((m) => Date.parse(m.created_at) >= since);
@@ -202,8 +214,8 @@ async function submit(deps, items, { by }) {
     const ndr = live.get(String(it.awb || '').trim());
     const bad = !ndr ? 'not in the XpressBees NDR list any more' : validItem(it, today);
     if (bad) { results.push({ awb: it.awb, ok: false, message: bad }); continue; }
-    const prior = await deps.store.get(N.actionKey(ndr), { type: 'json' }).catch(() => null);
-    if (prior && prior.ok) { results.push({ awb: it.awb, ok: false, message: `already sent (${prior.action}) for this attempt` }); continue; }
+    const prior = await readRecord(deps.store, ndr.awb_number);
+    if (N.covers(prior, ndr)) { results.push({ awb: it.awb, ok: false, message: `already sent (${prior.action}) after this failed attempt` }); continue; }
     const data = it.action === 're-attempt' ? { re_attempt_date: it.data.re_attempt_date }
       : it.action === 'change_phone' ? { phone: String(it.data.phone) }
       : { name: String(it.data.name).slice(0, 80), address_1: String(it.data.address_1).slice(0, 120), address_2: String(it.data.address_2 || '').slice(0, 120) };
@@ -222,7 +234,7 @@ async function submit(deps, items, { by }) {
       const ok = a.status === true;
       const rec = { ok, action: s.payload.action, data: s.payload.action_data, message: String(a.message || (ok ? 'submitted' : 'no answer for this AWB')).slice(0, 200), at: new Date(now).toISOString(), by };
       // A refusal is kept too (so the page shows it) but does not block a retry.
-      await deps.store.setJSON(N.actionKey(s.ndr), rec, { ttl: 30 * 86400 }).catch(() => {});
+      await deps.store.setJSON(N.recordKey(s.ndr.awb_number), { ...rec, event_date: s.ndr.event_date || null }, { ttl: 30 * 86400 }).catch(() => {});
       results.push({ awb: s.ndr.awb_number, ...rec });
     }
   }

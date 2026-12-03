@@ -143,3 +143,27 @@ test('AWB lookup finds our out-for-delivery parcels the capped list left out, an
   assert.deepEqual(all.map((n) => n.awb_number).sort(), ['143449611670124', '777']);
   assert.deepEqual(meta.by_awb, { asked: 1, found: 1 });
 });
+
+test('the AWB lookup disagreeing on attempts never causes a second send (4 Dec 01:00 bug)', async () => {
+  const deps = fakeDeps({ auto: true, ndrs: [ndr({ courier_remarks: 'Shipment Misroute' })], orders: [order()] });
+  // The AWB-filter reply has no total_attempts, the list says 1.
+  deps.ndrList = async ({ page, awbNumbers }) => (awbNumbers
+    ? [{ awb_number: '143449611670124', event_date: '2026-12-02', courier_remarks: 'Shipment Misroute' }]
+    : (page === 1 ? [ndr({ courier_remarks: 'Shipment Misroute' })] : []));
+  assert.equal((await fn._lib.cronRun(deps)).sent, 1);
+  assert.equal((await fn._lib.cronRun(deps)).sent, 0);
+  assert.equal(deps.created.length, 1);
+  const { rows } = await fn._lib.build(deps);
+  assert.equal(rows[0].sent.ok, true);
+});
+
+test('an action sent under the old per-attempt key still counts; a newer failure needs a new one', async () => {
+  const deps = fakeDeps({ auto: true, ndrs: [ndr({ courier_remarks: 'Shipment Misroute', event_date: '2026-12-02' })], orders: [order()] });
+  deps.kv.set('a:143449611670124:0', { ok: true, action: 're-attempt', at: '2026-12-03T19:00:30Z' });
+  assert.equal((await fn._lib.cronRun(deps)).sent, 0);
+  // The courier fails again on the 4th: a new action is due.
+  const again = fakeDeps({ auto: true, ndrs: [ndr({ courier_remarks: 'Shipment Misroute', event_date: '2026-12-05', total_attempts: '2' })], orders: [order()] });
+  again.kv.set('a:143449611670124:0', { ok: true, action: 're-attempt', at: '2026-12-03T19:00:30Z' });
+  again.now = () => Date.parse('2026-12-05T06:30:00Z');
+  assert.equal((await fn._lib.cronRun(again)).sent, 1);
+});
