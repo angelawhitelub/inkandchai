@@ -4124,7 +4124,10 @@ async function tkLoadAiBar() {
       + 'Automatic replies (only "where is my order?": moving with a fresh courier scan, or not shipped yet within 14 days, with the dispatch date and the cancel option My Orders really offers; facts only): '
       + (on ? '<strong style="color:#6dbf6d;">ON</strong>' : '<strong>OFF</strong>')
       + (owner ? ' <button class="btn-outline" style="margin-left:.4rem;" onclick="tkSetAuto(' + (!on) + ', this)">' + (on ? 'Turn off' : 'Turn on') + '</button>'
-        + ' <button class="btn-outline" onclick="tkAiPreview(this)">Preview</button>' : '');
+        + ' <button class="btn-outline" onclick="tkAiPreview(this)">Preview</button>' : '')
+      + '<br/>Auto-close tickets whose order is already settled (full refund completed, or cancelled cash on delivery); the customer gets the closing email + WhatsApp and can reply to reopen: '
+      + (d.settings && d.settings.close ? '<strong style="color:#6dbf6d;">ON</strong>' : '<strong>OFF</strong>')
+      + (owner ? ' <button class="btn-outline" style="margin-left:.4rem;" onclick="tkSetClose(' + !(d.settings && d.settings.close) + ', this)">' + (d.settings && d.settings.close ? 'Turn off' : 'Turn on') + '</button>' : '');
   } catch (e) { bar.style.display = 'none'; }
 }
 
@@ -4139,6 +4142,16 @@ async function tkSetAuto(on, btn) {
   tkLoadAiBar();
 }
 
+async function tkSetClose(on, btn) {
+  btn.disabled = true;
+  try {
+    const res = await adminFetch(TK_API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'ai_settings', close: on }) });
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.error || res.status);
+  } catch (e) { alert('Could not change it: ' + e.message); }
+  tkLoadAiBar();
+}
+
 async function tkAiPreview(btn) {
   const orig = btn.textContent; btn.disabled = true; btn.textContent = 'Checking…';
   try {
@@ -4147,7 +4160,8 @@ async function tkAiPreview(btn) {
     if (!res.ok || d.ok === false) throw new Error(d.error || res.status);
     if (d.skipped) { alert(d.skipped); return; }
     const lines = (d.drafted || []).map(r => r.ticket + ' — ' + r.intent + (r.auto_ok ? ' — WOULD AUTO-REPLY' : ' — suggestion only (' + (r.why || '') + ')'));
-    alert('Waiting on us: ' + d.waiting + ' · already have a suggestion: ' + d.already + '\nNext ' + lines.length + ' (preview, nothing sent):\n\n' + (lines.join('\n') || 'none'));
+    const closing = (d.would_close || []).map(r => r.ticket + ' — ' + (r.kind === 'refunded' ? 'refunded' : 'COD cancelled'));
+    alert((closing.length ? 'Would auto-close ' + closing.length + ':\n' + closing.slice(0, 15).join('\n') + (closing.length > 15 ? '\n…' : '') + '\n\n' : '') + 'Waiting on us: ' + d.waiting + ' · already have a suggestion: ' + d.already + '\nNext ' + lines.length + ' (preview, nothing sent):\n\n' + (lines.join('\n') || 'none'));
   } catch (e) { alert('Preview failed: ' + e.message); }
   finally { btn.disabled = false; btn.textContent = orig; }
 }
