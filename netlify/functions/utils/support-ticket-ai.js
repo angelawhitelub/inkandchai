@@ -112,7 +112,9 @@ const STATUS_INTENTS = new Set(['where_is_order', 'delivery_date']);
 const NOT_SHIPPED_INTENTS = new Set(['where_is_order', 'delivery_date', 'not_shipped_delay']);
 const MAX_UNSHIPPED_AUTO_DAYS = 14;   // older than this, a person looks at it
 // Bump when autoEligible changes: stored drafts judged under older rules are judged again.
-const RULES = 2;
+const RULES = 3;
+// A courier scan that means trouble: a person answers, never the template.
+const PROBLEM_SCAN = /exception|undeliver|fail|ndr|lost|damag|held|hold|misrout|refus|return|rto|cancel|delay|attempt|incorrect|wrong|not\s*reachable|unable/i;
 
 /** May this ticket be answered without a person? (The model never decides this.) */
 function autoEligible({ ticket, order, intent, now = Date.now() }) {
@@ -120,6 +122,7 @@ function autoEligible({ ticket, order, intent, now = Date.now() }) {
   const st = orderStage(order, now);
   if (st.code === 'moving') {
     if (!STATUS_INTENTS.has(intent)) return { ok: false, why: 'not a plain status question' };
+    if (PROBLEM_SCAN.test(String(order.last_courier_status || ''))) return { ok: false, why: `courier problem: "${order.last_courier_status}"` };
     const at = order.last_courier_status_at ? new Date(order.last_courier_status_at).getTime() : 0;
     if (!at || now - at > FRESH_SCAN_MS) return { ok: false, why: 'no courier scan in the last 3 days' };
     return { ok: true, kind: 'moving' };

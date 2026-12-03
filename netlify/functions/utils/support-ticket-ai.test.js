@@ -143,3 +143,10 @@ test('not-shipped text: handling-time hold gives the planned dispatch date', () 
   assert.match(txt, /6 Dec/);
   assert.doesNotMatch(txt, /publisher/);
 });
+
+test('autoEligible: a courier problem scan is never auto-answered', () => {
+  const t = { category: 'not_received' };
+  for (const scan of ['exception', 'Undelivered', 'Delivery attempted', 'Shipment held', 'NDR raised']) {
+    assert.strictEqual(AI.autoEligible({ ticket: t, order: { ...moving, last_courier_status: scan }, intent: 'where_is_order', now: NOW }).ok, false, scan);
+  }
+});
