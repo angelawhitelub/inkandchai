@@ -4146,6 +4146,14 @@ async function loadNdr() {
     document.getElementById('ndrAuto').checked = on;
     const st = document.getElementById('ndrAutoState');
     st.textContent = on ? 'ON' : 'OFF'; st.style.color = on ? '#6dbf6d' : '#e06060';
+    const lr = d.last_run;
+    if (lr) {
+      const t = new Date(lr.at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+      const line = lr.state === 'error' ? `<span style="color:#e06060;">Last hourly run ${esc(t)} failed: ${esc(lr.error || '')}</span>`
+        : lr.state === 'running' ? `<span style="color:#c98a36;">Hourly run started ${esc(t)} and has not finished (${Math.round((Date.now() - Date.parse(lr.at)) / 60000)} min).</span>`
+        : `<span style="color:var(--cream-dim);">Last hourly run ${esc(t)}: ${lr.auto ? `${lr.sent || 0} sent, ${lr.refused || 0} refused by XpressBees` : `switch off, ${lr.ready || 0} would have been sent`} · ${lr.ndrs} NDRs · ${Math.round((lr.ms || 0) / 1000)} s</span>`;
+      msg.innerHTML = line + (msg.innerHTML ? '<br>' + msg.innerHTML : '');
+    }
     renderNdr();
   } catch (e) {
     list.innerHTML = '<div style="color:#e06060;">Could not read the NDR list: ' + esc(e.message) + '</div>';

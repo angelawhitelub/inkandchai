@@ -248,11 +248,20 @@ exports.handler = async (event = {}, ctx, depsIn) => {
   const fromCron = !event.rawUrl;
   const deps = depsIn || realDeps();
   if (fromCron) {
+    const started = Date.now();
+    const mark = (rec) => deps.store.setJSON('last_run', { at: new Date(started).toISOString(), ms: Date.now() - started, ...rec }).catch(() => {});
+    await mark({ state: 'running' });
     try {
       const out = await cronRun(deps);
-      console.log('[ndr]', JSON.stringify({ ...out, refused: (out.refused || []).length }));
+      const brief = { ...out, refused: (out.refused || []).length, refusals: (out.refused || []).slice(0, 5).map((r) => `${r.awb}: ${r.message}`) };
+      console.log('[ndr]', JSON.stringify(brief));
+      await mark({ state: 'done', ...brief });
       return json(200, { ok: true, ...out });
-    } catch (e) { console.error('[ndr]', e); return json(500, { ok: false, error: e.message }); }
+    } catch (e) {
+      console.error('[ndr]', e);
+      await mark({ state: 'error', error: String(e.message || e).slice(0, 300) });
+      return json(500, { ok: false, error: e.message });
+    }
   }
   const block = requireAdmin(event, CORS); if (block) return block;
   const p = getAdminPayload(event);
@@ -262,7 +271,8 @@ exports.handler = async (event = {}, ctx, depsIn) => {
   try {
     if (!body.action || body.action === 'list') {
       const { rows, ai_calls, capped, by_awb } = await build(deps);
-      return json(200, { ok: true, settings: await readSettings(deps), rows, ai_calls, capped, by_awb, reasons: N.REASONS });
+      const lastRun = await deps.store.get('last_run', { type: 'json' }).catch(() => null);
+      return json(200, { ok: true, settings: await readSettings(deps), rows, ai_calls, capped, by_awb, last_run: lastRun, reasons: N.REASONS });
     }
     if (body.action === 'settings') {
       const cur = await readSettings(deps);
