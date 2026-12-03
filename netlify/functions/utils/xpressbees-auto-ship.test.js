@@ -335,3 +335,18 @@ test('panel Ship errors are re-checked a few minutes later; late AWBs are saved'
   assert.deepEqual(job.auto.recovered, [{ order_id: 'O8', awb: '1434', notified: true }]);
   assert.match(auto.summaryLines({ ...job, booked: [], failed: [] }).at(-1), /1<\/b> had shipped after all/);
 });
+
+// ── a real admin run before 9 PM IST skips that night's scheduled run ───────
+
+test('manual real run before 9 PM IST skips tonight only; after 9 PM it skips nothing', () => {
+  const at = (iso) => Date.parse(iso);
+  const morning = auto.manualMark(at('2026-12-03T05:30:00Z'));            // 11:00 IST
+  assert.equal(morning.day, '2026-12-03');
+  assert.equal(auto.skipScheduled(morning, at('2026-12-03T15:30:00Z')), true);    // 9 PM same day
+  assert.equal(auto.skipScheduled(morning, at('2026-12-04T15:30:00Z')), false);   // next day runs
+  assert.equal(auto.manualMark(at('2026-12-03T15:31:00Z')), null);        // 9:01 PM IST: too late to matter
+  const lateNight = auto.manualMark(at('2026-12-03T18:45:00Z'));          // 00:15 IST on the 4th
+  assert.equal(lateNight.day, '2026-12-04');
+  assert.equal(auto.skipScheduled(lateNight, at('2026-12-04T15:30:00Z')), true);
+  assert.equal(auto.skipScheduled(null), false);
+});

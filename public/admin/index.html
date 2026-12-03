@@ -1355,9 +1355,11 @@ select,input,textarea{font-size:1rem;}
     <p class="hint" style="margin:0.45rem 0 0.7rem;">Every night at 9:00 PM: <b>1</b> removes cancelled / shipped-elsewhere rows from the XpressBees panel's Pending, <b>2</b> prices every unshipped order of the <b>last 7 days</b> on Surface Xpressbees 0.5 kg (same holds as the 🐝 Book button), <b>3</b> if the wallet is short of that freight + ₹200, recharges the difference <b>from COD remittance</b> (at least ₹1,000, never more than the remittance due), <b>4</b> books them — customers get the shipped WhatsApp + email, <b>5</b> pushes the orders XpressBees cannot serve to the NimbusPost panel, <b>6</b> prices every ready order of the last 7 days waiting in NimbusPost's New tab, <b>7</b> if the NimbusPost wallet is short of that (+18% GST) + ₹200, recharges the difference <b>from NimbusPost COD remittance</b>, <b>8</b> books them on <b>Delhivery Surface DT</b>, else <b>DTDC Surface</b>, else <b>Ekart</b>, else <b>Shadowfax</b> — customers get the shipped WhatsApp + email. You get one email with every step. Address / phone problems are left for you.</p>
     <div style="display:flex;gap:0.6rem;flex-wrap:wrap;align-items:center;">
       <button class="btn-outline" type="button" id="autoShipDryBtn" onclick="autoShipStart(true)" title="Runs every step as a check only: no panel rows removed, no recharge, nothing booked or pushed, nobody messaged.">🔍 Dry run now (changes nothing)</button>
-      <button class="btn-outline" type="button" id="autoShipRunBtn" onclick="autoShipStart(false)" style="border-color:rgba(228,0,43,0.55);color:#ff6a5e;" title="Runs the real thing now instead of waiting for 9 PM: recharges, books and notifies customers.">▶ Run for real now</button>
+      <button class="btn-outline" type="button" id="autoShipRunBtn" onclick="autoShipStart(false)" style="border-color:rgba(228,0,43,0.55);color:#ff6a5e;" title="Runs the real thing now: recharges, books and notifies customers. Started before 9 PM, tonight's 9 PM run is skipped (it runs again tomorrow).">▶ Auto-ship now (for real)</button>
       <button class="btn-outline" type="button" onclick="loadAutoShip(true)" style="padding:0.3rem 0.8rem;font-size:0.56rem;">↻</button>
     </div>
+    <p class="hint" style="margin:0.45rem 0 0;">Ship any time with <b>Auto-ship now</b>. If you run it before 9:00 PM, that night's 9 PM run is skipped; the schedule carries on from the next day.</p>
+    <div id="autoShipSkip" style="display:none;margin-top:0.5rem;font-size:0.74rem;color:#6dbf6d;"></div>
     <div id="autoShipStatus" style="margin-top:0.7rem;font-size:0.72rem;color:var(--cream);line-height:1.6;"></div>
   </div>
 
@@ -12597,6 +12599,11 @@ function renderAutoShip(d) {
   const job = d.job;
   const running = job && job.state === 'running';
   ['autoShipDryBtn', 'autoShipRunBtn'].forEach(id => { const b = document.getElementById(id); if (b) b.disabled = !!running; });
+  const skip = document.getElementById('autoShipSkip');
+  if (skip) {
+    skip.style.display = d.skip_tonight ? '' : 'none';
+    skip.textContent = d.skip_tonight ? `✓ Shipped from here at ${when(d.skip_tonight)}: tonight's 9 PM run is skipped. It runs again tomorrow at 9 PM.` : '';
+  }
   let html = '';
   if (running) {
     const phase = { clear: 'Clearing the XpressBees panel', list: 'Finding orders', preview: `Pricing ${job.pcursor} of ${job.checking}`, fund: 'Checking the wallet', book: `Booking ${job.cursor} of ${job.booking}`, np: 'Pushing to NimbusPost', np_list: 'NimbusPost: finding orders waiting in New', np_quote: `NimbusPost: pricing ${job.nqcursor || 0} of ${(job.npq || []).length || '…'}`, np_fund: 'NimbusPost: checking the wallet', np_book: `NimbusPost: booking ${job.nbcursor || 0} of ${(job.npb_ids || []).length}`, verify: `Re-checking ${(job.recheck_ids || []).length} panel Ship error(s) for a late AWB (3 min after booking)` }[job.phase] || job.phase;
@@ -12632,7 +12639,8 @@ async function autoShipToggle(box) {
   finally { box.disabled = false; }
 }
 async function autoShipStart(dry) {
-  if (!dry && !confirm('Run Auto-ship for real NOW?\n\nIt removes cancelled panel rows, may recharge the wallet from COD remittance, books every serviceable order on XpressBees (customers are notified), pushes the rest to NimbusPost, then recharges NimbusPost from its COD remittance if short and books the orders waiting there on Delhivery DT / DTDC / Ekart / Shadowfax (customers notified).')) return;
+  const beforeNine = (() => { const p = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', hour12: false }).format(new Date()); return Number(p) < 21; })();
+  if (!dry && !confirm('Run Auto-ship for real NOW?\n\n' + (beforeNine ? "Tonight's 9 PM run will be skipped (it runs again tomorrow).\n\n" : '') + 'It removes cancelled panel rows, may recharge the wallet from COD remittance, books every serviceable order on XpressBees (customers are notified), pushes the rest to NimbusPost, then recharges NimbusPost from its COD remittance if short and books the orders waiting there on Delhivery DT / DTDC / Ekart / Shadowfax (customers notified).')) return;
   try { await autoShipCall({ action: 'start', dry_run: !!dry }); }
   catch (e) { alert('Could not start: ' + e.message); }
   loadAutoShip();

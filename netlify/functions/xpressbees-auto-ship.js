@@ -50,6 +50,21 @@ const CORS = {
 const json = (statusCode, body) => ({ statusCode, headers: CORS, body: JSON.stringify(body) });
 const KEY = 'auto-ship';
 const KEY_LAST = 'auto-ship:last';
+// Owner, 3 Dec: a real run started from the admin before 9 PM IST stands in
+// for that night's scheduled run (the 9 PM run is skipped that day only).
+const KEY_MANUAL = 'auto-ship:manual';
+const SCHEDULE_MIN = 21 * 60;           // 9:00 PM IST, wrangler cron "30 15 * * *"
+const IST_MS = 330 * 60 * 1000;
+const istDay = (ms) => new Date(ms + IST_MS).toISOString().slice(0, 10);
+const istMinute = (ms) => { const d = new Date(ms + IST_MS); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
+// The record a real admin run leaves, or null when it is too late to matter today.
+function manualMark(now = Date.now()) {
+  return istMinute(now) < SCHEDULE_MIN ? { day: istDay(now), at: new Date(now).toISOString(), by: 'admin' } : null;
+}
+// Should the scheduled run at `now` stand down for an earlier real run today?
+function skipScheduled(mark, now = Date.now()) {
+  return !!(mark && mark.day && mark.day === istDay(now));
+}
 const BUFFER = 200;
 const SURFACE_05 = '1';              // XpressBees courier id of Surface Xpressbees 0.5 kg
 const DAYS = 7;                       // owner, 30 Nov: only orders of the last 7 days
@@ -519,6 +534,11 @@ exports.handler = async (event = {}) => {
   if (fromCron) {
     const sw = await readSwitch();
     if (!sw.on) { console.log('[auto-ship] switch is OFF, nothing done'); return json(200, { on: false }); }
+    const mark = await kv().get(KEY_MANUAL, { type: 'json' }).catch(() => null);
+    if (skipScheduled(mark)) {
+      console.log('[auto-ship] a real run was started from the admin earlier today at', mark.at, '- 9 PM run skipped');
+      return json(200, { on: true, skipped: 'manual_run_today', manual_at: mark.at });
+    }
     try {
       const { status, data } = await start({ dryRun: false, by: 'schedule' });
       if (status === 200) return json(200, data);
@@ -542,7 +562,8 @@ exports.handler = async (event = {}) => {
       let job = null;
       try { const { data } = await require('./xpressbees-ship').jobCall({ action: 'status' }); job = data.job && data.job.mode === 'auto' ? data.job : null; } catch { /* runner unavailable */ }
       if (job) job = { state: job.state, phase: job.phase, dry_run: job.dry_run, by: job.by, started_at: job.started_at, finished_at: job.finished_at, last_error: job.last_error, lines: summaryLines(job), pcursor: job.pcursor || 0, checking: (job.preview_ids || []).length, cursor: job.cursor || 0, booking: job.phase === 'book' ? (job.order_ids || []).length : 0 };
-      return json(200, { ...sw, last, job });
+      const manual = await kv().get(KEY_MANUAL, { type: 'json' }).catch(() => null);
+      return json(200, { ...sw, last, job, skip_tonight: skipScheduled(manual) ? manual.at : null });
     }
     // Owner: send the finished run's summary email again (books nothing, moves no money).
     if (body.action === 'resend_email') {
@@ -573,8 +594,12 @@ exports.handler = async (event = {}) => {
       return json(200, { on });
     }
     if (body.action === 'start') {
-      const { status, data } = await start({ dryRun: body.dry_run !== false, by: 'admin' });
-      return json(status, status === 200 ? { started: true, dry_run: body.dry_run !== false } : data);
+      const dryRun = body.dry_run !== false;
+      const { status, data } = await start({ dryRun, by: 'admin' });
+      if (status !== 200) return json(status, data);
+      const mark = dryRun ? null : manualMark();
+      if (mark) await kv().setJSON(KEY_MANUAL, mark, { ttl: 2 * 24 * 3600 }).catch((e) => console.error('[auto-ship] could not record the manual run:', e.message));
+      return json(200, { started: true, dry_run: dryRun, skip_tonight: mark ? mark.at : null });
     }
     return json(400, { error: 'Unknown action' });
   } catch (e) {
@@ -582,4 +607,4 @@ exports.handler = async (event = {}) => {
   }
 };
 
-exports.lib = { VERIFY_DELAY, NP_WAIT, npLines, failReasons, step, clear, candidates, fund, pushNp, tally, slim, finished, summaryLines, summaryHtml, readSwitch, SURFACE_05, BUFFER };
+exports.lib = { VERIFY_DELAY, NP_WAIT, npLines, failReasons, step, clear, candidates, fund, pushNp, tally, slim, finished, summaryLines, summaryHtml, readSwitch, SURFACE_05, BUFFER, manualMark, skipScheduled, istDay };
