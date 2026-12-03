@@ -55,7 +55,27 @@ async function run(deps, { dryRun }) {
     if (budget <= 0) break;
     const key = `s:${t.id}`;
     const have = await store.get(key, { type: 'json' }).catch(() => null);
-    if (have && have.for === AI.messageKey(t)) { out.already += 1; continue; }
+    if (have && have.for === AI.messageKey(t)) {
+      // Drafted while auto was off and judged safe then: re-check against the
+      // order as it is NOW and send the fact template (owner switched auto on).
+      if (!(settings.auto || dryRun) || !have.auto_ok || have.sent_at) { out.already += 1; continue; }
+      budget -= 1;
+      try {
+        const { data: order } = await deps.db.from('orders').select(AI.ORDER_COLUMNS).eq('razorpay_order_id', t.order_id).limit(1).maybeSingle();
+        const elig = AI.autoEligible({ ticket: t, order, intent: have.intent, now });
+        if (!elig.ok) { out.already += 1; continue; }
+        const text = AI.autoReplyText({ ticket: t, order });
+        if (dryRun) { out.would_send.push({ ticket: t.ticket_no, text }); continue; }
+        const res = await A.staffReply(deps, { id: t.id, message: text, status: 'in_progress' });
+        if (res.status !== 200) { out.failed.push({ ticket: t.ticket_no, error: res.body && res.body.error }); continue; }
+        await deps.db.from('support_ticket_events').insert({ ticket_id: t.id, actor: 'system', kind: 'note', internal: true,
+          body: '🤖 The reply above was sent automatically (order on its way, fresh courier scan).', attachments: [], created_at: new Date(now + 1).toISOString() })
+          .then(() => {}, () => {});
+        await store.setJSON(key, { ...have, auto_text: text, sent_at: new Date(now).toISOString() }, { ttl: 30 * 86400 });
+        out.sent.push(t.ticket_no);
+      } catch (e) { out.failed.push({ ticket: t.ticket_no, error: e.message }); }
+      continue;
+    }
     budget -= 1;
     try {
       const events = await A.loadEvents(deps, t.id);
