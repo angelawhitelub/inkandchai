@@ -25,9 +25,14 @@ const SPONSORED = {
     'aab-e-hayat-novel-in-roman-urdu-roman-english-by-umera-ahmad',
     'peer-e-kamil-aab-e-hayat-by-umera-ahmed-roman-urdu-roman-english-edition-combo-o',
   ],
-  // Card names: the full catalogue title (owner, 4 Dec: "complete name should
-  // be shown"). A slug listed here would override it.
-  names: {},
+  // Card names: the catalogue titles run to 150 characters of marketplace
+  // keywords and looked bad on phones; owner, 4 Dec: keep the relevant part,
+  // "in Roman English (Roman Urdu)".
+  names: {
+    'peer-e-kamil-in-roman-english-by-umera-ahmad': 'Peer-e-Kamil in Roman English (Roman Urdu)',
+    'aab-e-hayat-novel-in-roman-urdu-roman-english-by-umera-ahmad': 'Aab-e-Hayat in Roman English (Roman Urdu)',
+    'peer-e-kamil-aab-e-hayat-by-umera-ahmed-roman-urdu-roman-english-edition-combo-o': 'Peer-e-Kamil & Aab-e-Hayat Combo in Roman English (Roman Urdu)',
+  },
 };
 
 function moneyText(value) {
