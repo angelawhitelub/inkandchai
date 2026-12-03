@@ -329,7 +329,8 @@ test('panel Ship errors are re-checked a few minutes later; late AWBs are saved'
     if (out.delay) delay = out.delay;
     if (out.done) break;
   }
-  assert.equal(delay, auto.VERIFY_DELAY);
+  // Counted from book_done_at with the real clock, so a millisecond or two may have passed.
+  assert.ok(delay <= auto.VERIFY_DELAY && delay > auto.VERIFY_DELAY - 2000, `delay ${delay}`);
   assert.deepEqual(asked, ['O8']);                       // the address problem is not re-checked
   assert.deepEqual(job.auto.recovered, [{ order_id: 'O8', awb: '1434', notified: true }]);
   assert.match(auto.summaryLines({ ...job, booked: [], failed: [] }).at(-1), /1<\/b> had shipped after all/);
