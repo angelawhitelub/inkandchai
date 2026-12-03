@@ -213,7 +213,8 @@ test('a Devanagari customer name never becomes "Hindi Book"', async () => {
   const o = await toWooOrder(base({ amount_paise: 49900, status: 'cod_pending', customer_name: '\u0930\u093e\u0939\u0941\u0932 \u0936\u0930\u094d\u092e\u093e' }));
   const full = `${o.shipping.first_name} ${o.shipping.last_name}`.trim();
   assert.ok(!/Hindi Book/.test(full), 'the book-title fallback must never name a person');
-  assert.equal(full, 'Customer', 'an unrenderable name falls back to Customer');
+  // Spelt out in Latin letters since 3 Dec 2026 (was 'Customer' when Hindi was deleted).
+  assert.equal(full.toLowerCase(), 'rahul sharma', 'a Hindi name is transliterated, not dropped');
 });
 
 test('an address is never replaced by the book-title fallback', async () => {
