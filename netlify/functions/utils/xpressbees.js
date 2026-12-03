@@ -61,17 +61,37 @@ async function xbFetch(path, { method = 'GET', token, body, ms = TIMEOUT_MS } = 
   }
 }
 
+// The token is also kept in KV so every Worker isolate shares one login:
+// XpressBees' /users/login is slow (9 s timeouts seen 3 Dec 2026), and logging
+// in per click made the label button say "no label" when the login timed out.
+const KV_STORE = 'xb-auth';
+const KV_KEY = 'token';
+const LOGIN_TIMEOUT_MS = 20000;
+function kv() { try { return require('@netlify/blobs').getStore(KV_STORE); } catch { return null; } }
+
 async function login({ force = false } = {}) {
   if (!force && _token.value && Date.now() - _token.at < TOKEN_TTL_MS) return _token.value;
+  if (!force) {
+    try {
+      const st = kv();
+      const got = st ? await st.get(KV_KEY, { type: 'json' }) : null;
+      if (got && got.value && Date.now() - got.at < TOKEN_TTL_MS) { _token = got; return got.value; }
+    } catch { /* fall through to a fresh login */ }
+  }
   const email = process.env.XPRESSBEES_EMAIL;
   const password = process.env.XPRESSBEES_PASSWORD;
   if (!email || !password) throw new Error('XPRESSBEES_EMAIL / XPRESSBEES_PASSWORD are not configured on the Worker.');
 
-  const { data, raw } = await xbFetch('/users/login', { method: 'POST', body: { email, password } });
+  let res = await xbFetch('/users/login', { method: 'POST', body: { email, password }, ms: LOGIN_TIMEOUT_MS });
+  if (res.httpStatus === 599 || res.httpStatus >= 500) {
+    res = await xbFetch('/users/login', { method: 'POST', body: { email, password }, ms: LOGIN_TIMEOUT_MS });
+  }
+  const { data, raw } = res;
   if (!data || data.status !== true || !data.data) {
     throw new Error(`XpressBees login failed: ${data?.message || raw}`);
   }
   _token = { value: data.data, at: Date.now() };
+  try { const st = kv(); if (st) await st.setJSON(KV_KEY, _token, { ttl: Math.round(TOKEN_TTL_MS / 1000) }); } catch { /* memory cache still works */ }
   return _token.value;
 }
 

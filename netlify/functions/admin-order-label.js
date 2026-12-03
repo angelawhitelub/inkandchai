@@ -137,7 +137,10 @@ async function xpressBeesLabel(awb, deps = {}) {
   } catch (e) {
     // A refused login is a real failure; anything else means XpressBees has no label for it.
     if (/refused the API login/.test(String(e.message))) throw e;
-    return { notFound: true, reason: String(e.message || e).slice(0, 200) };
+    const reason = String(e.message || e).slice(0, 200);
+    // XpressBees not answering is not "no label": say so, so the admin offers a retry.
+    if (/timed out|login failed|HTTP 5\d\d|fetch failed|network/i.test(reason)) return { notFound: true, unavailable: true, reason };
+    return { notFound: true, reason };
   }
   const pdf = await pickLabelPage(bytes, awb).catch(() => null);
   if (!pdf) return { notFound: true, reason: `the label XpressBees returned does not show AWB ${awb}` };
@@ -167,12 +170,14 @@ const sourceOrder = (courier) => (/xpress\s*bees/i.test(String(courier || '')) ?
 
 async function findLabel(awb, courier, deps = {}) {
   const tried = [];
+  const unavailable = [];
   for (const src of sourceOrder(courier)) {
     const got = await (deps.sources?.[src] || SOURCES[src])(awb, deps[src] || {});
     if (got.pdf) return { pdf: await fitToThermal(got.pdf).catch(() => got.pdf), source: src };
     tried.push(`${NAMES[src]}: ${got.reason}`);
+    if (got.unavailable) unavailable.push(NAMES[src]);
   }
-  return { tried };
+  return { tried, unavailable };
 }
 
 const BULK_MAX = 200;
@@ -309,6 +314,10 @@ exports.handler = async (event = {}) => {
     const got = await findLabel(awb, q.courier);
     if (!got.pdf) {
       console.warn('[order-label]', awb, JSON.stringify(got.tried));
+      if (got.unavailable && got.unavailable.length) {
+        return json(503, { retry: true, tried: got.tried,
+          error: `${got.unavailable.join(' and ')} did not answer in time, so we could not fetch the label for AWB ${awb}. This is not "no label": try again in a minute.` });
+      }
       return json(404, { not_found: true, tried: got.tried,
         error: `No label for AWB ${awb} in XpressBees or NimbusPost. If DTDC or Delhivery booked it directly, download it from that courier.` });
     }

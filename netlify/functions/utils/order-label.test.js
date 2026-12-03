@@ -141,3 +141,15 @@ test('fitToThermal: an A4 page with the label in its corner becomes one 4 × 6 p
   const blankBytes = await blank.save();
   assert.equal(await fitToThermal(blankBytes), blankBytes);
 });
+
+test('findLabel: a courier that timed out is reported as unavailable, not "no label"', async () => {
+  const { findLabel } = require('../admin-order-label')._test;
+  const got = await findLabel('143449611670124', 'Xpressbees', {
+    sources: {
+      xpressbees: async () => ({ notFound: true, unavailable: true, reason: 'XpressBees login failed: XpressBees /users/login timed out after 9s' }),
+      nimbuspost: async () => ({ notFound: true, reason: 'AWB not found in NimbusPost' }),
+    },
+  });
+  assert.deepStrictEqual(got.unavailable, ['XpressBees']);
+  assert.strictEqual(got.pdf, undefined);
+});

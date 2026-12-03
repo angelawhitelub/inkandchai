@@ -18137,6 +18137,11 @@ async function downloadOrderLabel(btn) {
       return;
     }
     const data = await res.json().catch(() => ({}));
+    if (data.retry) {
+      // The courier did not answer in time: the label may well exist (3 Dec 2026).
+      if (confirm(data.error + '\n\nTry again now?')) { btn.disabled = false; btn.innerHTML = orig; return downloadOrderLabel(btn); }
+      return;
+    }
     if (data.not_found) {
       if (confirm((data.error || ('No label found for AWB ' + awb + '.')) + '\n\nOpen the NimbusPost panel searched to this AWB anyway?')) openNimbusLabel(awb);
       return;
