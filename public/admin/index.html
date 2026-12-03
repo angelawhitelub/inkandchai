@@ -4139,7 +4139,9 @@ async function loadNdr() {
   try {
     const d = await ndrCall({ action: 'list' });
     _ndrRows = d.rows || [];
-    if (d.capped) msg.innerHTML = `<span style="color:#c98a36;">XpressBees returned the same ${d.capped} parcels on every page, so there may be more NDRs in the panel than shown here.</span>`;
+    const extra = d.by_awb && d.by_awb.found ? ` ${d.by_awb.found} more found by looking up our own out-for-delivery AWBs.` : '';
+    if (d.by_awb && d.by_awb.error) msg.innerHTML = `<span style="color:#c98a36;">XpressBees' list shows at most ${d.capped || 250}; the lookup by our own AWBs failed (${esc(d.by_awb.error)}), so some NDRs may be missing.</span>`;
+    else if (extra) msg.innerHTML = `<span style="color:var(--cream-dim);">${extra.trim()}</span>`;
     const on = !!(d.settings && d.settings.auto);
     document.getElementById('ndrAuto').checked = on;
     const st = document.getElementById('ndrAutoState');

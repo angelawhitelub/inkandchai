@@ -72,14 +72,14 @@ function fakeDeps({ ndrs, orders, auto = false, msgs = [] }) {
   const kv = new Map(auto ? [['settings', { auto: true }]] : []);
   const created = [];
   const table = (rows) => {
-    const q = { _rows: rows, select() { return q; }, in(col, vals) { q._rows = q._rows.filter((r) => vals.includes(r[col])); return q; }, eq(c, v) { q._rows = q._rows.filter((r) => r[c] === v); return q; }, gte() { return q; }, order() { return q; }, limit() { return Promise.resolve({ data: q._rows, error: null }); }, then(res) { return Promise.resolve({ data: q._rows, error: null }).then(res); } };
+    const q = { _rows: rows, select() { return q; }, in(col, vals) { q._rows = q._rows.filter((r) => vals.includes(r[col])); return q; }, eq(c, v) { q._rows = q._rows.filter((r) => r[c] === v); return q; }, gte() { return q; }, not() { return q; }, order() { return q; }, limit() { return Promise.resolve({ data: q._rows, error: null }); }, then(res) { return Promise.resolve({ data: q._rows, error: null }).then(res); } };
     return q;
   };
   return {
     created, kv,
     db: { from: (t) => table(t === 'orders' ? orders : msgs) },
     store: { get: async (k) => (kv.has(k) ? kv.get(k) : null), setJSON: async (k, v) => { kv.set(k, v); } },
-    ndrList: async ({ page }) => (page === 1 ? ndrs : []),
+    ndrList: async ({ page, awbNumbers }) => (awbNumbers ? ndrs.filter((n) => awbNumbers.includes(n.awb_number)) : (page === 1 ? ndrs : [])),
     ndrCreate: async (a) => { created.push(...a); return a.map((x) => ({ status: true, awb: x.awb, message: 'NDR Submitted Successfully' })); },
     aiRead: async () => null,
     normalizePhone: (p) => '91' + String(p).replace(/\D/g, '').slice(-10),
@@ -128,4 +128,18 @@ test('a page number that is ignored is flagged, not looped', async () => {
   const meta = {};
   const all = await fn._lib.allNdrs(deps, meta);
   assert.equal(all.length, 250); assert.equal(meta.capped, 250); assert.equal(meta.pages, 2);
+});
+
+test('AWB lookup finds our out-for-delivery parcels the capped list left out, and nothing else', async () => {
+  const hidden = ndr({ awb_number: '777', courier_remarks: 'Shipment Misroute' });
+  const deps = fakeDeps({ ndrs: [ndr()], orders: [
+    order(), order({ id: 'u7', tracking_id: '777', courier_name: 'XpressBees', status: 'out_for_delivery' }),
+    order({ id: 'u8', tracking_id: '888', courier_name: 'Delhivery', status: 'out_for_delivery' }),
+  ] });
+  // The plain list never shows 777; only the AWB filter does.
+  deps.ndrList = async ({ page, awbNumbers }) => (awbNumbers ? [hidden, ndr({ awb_number: '999' })] : (page === 1 ? [ndr()] : []));
+  const meta = {};
+  const all = await fn._lib.allNdrs(deps, meta);
+  assert.deepEqual(all.map((n) => n.awb_number).sort(), ['143449611670124', '777']);
+  assert.deepEqual(meta.by_awb, { asked: 1, found: 1 });
 });

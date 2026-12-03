@@ -61,7 +61,50 @@ async function allNdrs(deps, meta = {}) {
     if (rows && rows.length >= PER_PAGE && !fresh) meta.capped = seen.size;
     if (!rows || rows.length < PER_PAGE || !fresh) break;
   }
+  // The plain list stops at 250 (3 Dec 2026), so also ask by AWB for our own
+  // XpressBees parcels that look stuck at delivery and the list did not show.
+  if (deps.db) {
+    try {
+      const mine = (await ourOpenAwbs(deps.db, deps.now())).filter((a) => !seen.has(a));
+      const extra = await ndrsFor(deps, mine);
+      for (const r of extra) seen.set(r.awb_number, r);
+      meta.by_awb = { asked: mine.length, found: extra.length };
+    } catch (e) {
+      console.warn('[ndr] AWB lookup skipped:', e.message);
+      meta.by_awb = { error: String(e.message || e).slice(0, 160) };
+    }
+  }
   return [...seen.values()];
+}
+
+const AWB_BATCH = 50;
+const FAILED_SCAN = /exception|undeliver|ndr|fail|not deliver|refus|attempt|reschedul|future delivery|not available|door ?lock/i;
+
+/** Our XpressBees AWBs of the last 30 days that may carry an NDR. */
+async function ourOpenAwbs(db, now) {
+  const since = new Date(now - 30 * 86400000).toISOString();
+  const { data, error } = await db.from('orders').select('tracking_id,courier_name,status,last_courier_status')
+    .in('status', ['out_for_delivery', 'shipped', 'in_transit']).gte('created_at', since).not('tracking_id', 'is', null).limit(5000);
+  if (error) throw new Error(`orders lookup failed: ${error.message}`);
+  return [...new Set((data || []).filter((o) => /xpress/i.test(String(o.courier_name || '')))
+    .filter((o) => o.status === 'out_for_delivery' || FAILED_SCAN.test(String(o.last_courier_status || '')))
+    .map((o) => String(o.tracking_id).trim()).filter(Boolean))];
+}
+
+/** NDR rows for exactly these AWBs (anything else XpressBees sends back is dropped). */
+async function ndrsFor(deps, awbs) {
+  const out = new Map();
+  for (let i = 0; i < awbs.length; i += AWB_BATCH) {
+    const want = new Set(awbs.slice(i, i + AWB_BATCH));
+    const rows = await deps.ndrList({ awbNumbers: [...want], perPage: PER_PAGE });
+    for (const r of rows || []) {
+      const awb = String(r.awb_number || '').trim();
+      if (!want.has(awb)) continue;
+      const prev = out.get(awb);
+      if (!prev || (Number(r.total_attempts) || 0) >= (Number(prev.total_attempts) || 0)) out.set(awb, { ...r, awb_number: awb });
+    }
+  }
+  return [...out.values()];
 }
 
 async function ordersByAwb(db, awbs) {
@@ -130,7 +173,7 @@ async function build(deps, { aiBudget = AI_PER_RUN } = {}) {
       sent,
     });
   }
-  return { rows, ai_calls: aiCalls, capped: meta.capped || null };
+  return { rows, ai_calls: aiCalls, capped: meta.capped || null, by_awb: meta.by_awb || null };
 }
 
 /** Checks one requested action before it goes to XpressBees. */
@@ -151,7 +194,8 @@ function validItem(item, today) {
 async function submit(deps, items, { by }) {
   const now = deps.now();
   const today = N.istDate(now);
-  const live = new Map((await allNdrs(deps)).map((n) => [n.awb_number, n]));
+  const awbs = [...new Set(items.map((it) => String(it.awb || '').trim()).filter(Boolean))];
+  const live = new Map((await ndrsFor(deps, awbs)).map((n) => [n.awb_number, n]));
   const results = [];
   const send = [];
   for (const it of items) {
@@ -217,8 +261,8 @@ exports.handler = async (event = {}, ctx, depsIn) => {
   try { body = JSON.parse(event.body || '{}') || {}; } catch { return json(400, { error: 'Invalid JSON' }); }
   try {
     if (!body.action || body.action === 'list') {
-      const { rows, ai_calls, capped } = await build(deps);
-      return json(200, { ok: true, settings: await readSettings(deps), rows, ai_calls, capped, reasons: N.REASONS });
+      const { rows, ai_calls, capped, by_awb } = await build(deps);
+      return json(200, { ok: true, settings: await readSettings(deps), rows, ai_calls, capped, by_awb, reasons: N.REASONS });
     }
     if (body.action === 'settings') {
       const cur = await readSettings(deps);
@@ -239,4 +283,4 @@ exports.handler = async (event = {}, ctx, depsIn) => {
   }
 };
 
-exports._lib = { build, submit, validItem, cronRun, allNdrs };
+exports._lib = { build, submit, validItem, cronRun, allNdrs, ndrsFor, ourOpenAwbs };
