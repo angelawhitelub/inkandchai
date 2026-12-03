@@ -168,6 +168,24 @@ function monthBucket(units) {
   return `${Math.floor(n / 1000)}K+`;
 }
 
+/**
+ * { slug: "2K+" } for every book with a label, the monthly badge book cards
+ * show (sold-counts). `hidden` = slugs the owner shows without a count.
+ */
+function monthLabels(doc, hidden = new Set()) {
+  const month = {};
+  const y = (doc && doc.yesterday) || {};
+  // A duplicated listing shows its original's units too (yesterday.carried).
+  const slugs = new Set([...Object.keys(y.counts || {}), ...Object.keys(y.carried || {})]);
+  for (const slug of slugs) {
+    const key = String(slug).toLowerCase();
+    if (hidden.has(key)) continue;
+    const label = monthBucket(monthlyUnits(doc, key));
+    if (label) month[key] = label;
+  }
+  return month;
+}
+
 /** The product-page line, or '' below MONTH_SHOW_MIN. */
 function boughtLine(units) {
   const label = monthBucket(units);
@@ -187,6 +205,6 @@ function soldLine(units) {
 module.exports = {
   countLifetimeSales, newTally, addOrders, finishTally, publishLifetimeSales, readLifetimeSales, soldLine, titleKey,
   slugOf, cartOf,
-  cleanSalesSlug, carriedCounts, unitsSold, monthlyUnits, monthBucket, boughtLine,
+  cleanSalesSlug, carriedCounts, unitsSold, monthlyUnits, monthBucket, monthLabels, boughtLine,
   SOLD_STATUSES, SHOW_ON_PAGE_MIN, STORE, KEY,
 };

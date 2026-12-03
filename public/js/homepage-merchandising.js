@@ -71,7 +71,9 @@
     const bestGrid = document.getElementById('home-bestsellers');
     if (newGrid) newGrid.innerHTML = newArrivals.slice(0, 5).map(book => card(book, 'NEW')).join('');
     if (bestGrid) bestGrid.innerHTML = bestsellers.slice(0, 5)
-      .map(book => card(book, `${book.sales_qty || 0} sold`)).join('');
+      // Owner, 4 Dec 2026: no real sold count; the card's own line shows the
+      // product page's "2K+ bought in past month" badge (book-card JS).
+      .map(book => card(book, '')).join('');
   }
 
   function staticNewArrivals() {

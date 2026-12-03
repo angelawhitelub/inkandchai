@@ -4501,7 +4501,7 @@ document.querySelectorAll('.stat-num').forEach(el => {
   statObs.observe(el);
 });
 </script>
-<script src="/js/homepage-merchandising.js?v=20260910" defer></script>
+<script src="/js/homepage-merchandising.js?v=20261204" defer></script>
 <script src="/js/ink-ai.js" defer></script>
 </body>
 </html>
@@ -4582,17 +4582,18 @@ _BOOK_CARD_JS = r"""
     return (off < MIN_WORTH_SHOWING || off > MAX_CREDIBLE_OFF) ? 0 : off;
   }
 
-  /* Lifetime units sold ("🔥 445 sold"), for books with 10+ sold: the same
-     number the product page and Reader Bestsellers show. Loaded once per page
-     from sold-counts; cards drawn before it arrives are filled in after. */
-  var SOLD_KEY = 'iac_sold_counts';
+  /* "🔥 2K+ bought in past month": the product page's badge (yesterday's units
+     x 30, rounded down, none under 50). Owner, 4 Dec 2026: cards no longer show
+     the real sold count. Loaded once per page from sold-counts; cards drawn
+     before it arrives are filled in after. */
+  var SOLD_KEY = 'iac_month_bought';
   var soldCounts = null;
   try { soldCounts = JSON.parse(sessionStorage.getItem(SOLD_KEY) || 'null'); } catch (e) {}
 
   function soldLine(b) {
-    var n = soldCounts && b && b.slug ? soldCounts[String(b.slug).toLowerCase()] : 0;
-    return n ? '<div class="iac-sold" style="font-size:.72rem;font-weight:600;color:#c4621a;margin:.15rem 0 .1rem;">'
-      + '🔥 ' + Number(n).toLocaleString('en-IN') + ' sold</div>' : '';
+    var label = soldCounts && b && b.slug ? soldCounts[String(b.slug).toLowerCase()] : '';
+    return label ? '<div class="iac-sold" style="font-size:.72rem;font-weight:600;color:#c4621a;margin:.15rem 0 .1rem;">'
+      + '🔥 ' + esc(label) + ' bought in past month</div>' : '';
   }
 
   function fillSoldLines(root) {
@@ -4613,8 +4614,8 @@ _BOOK_CARD_JS = r"""
 
   if (window.fetch) {
     fetch('/.netlify/functions/sold-counts').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
-      if (!d || !d.counts) return;
-      soldCounts = d.counts;
+      if (!d || !d.month) return;
+      soldCounts = d.month;
       try { sessionStorage.setItem(SOLD_KEY, JSON.stringify(soldCounts)); } catch (e) {}
       fillSoldLines();
     }).catch(function () {});
