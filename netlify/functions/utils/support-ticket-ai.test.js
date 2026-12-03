@@ -178,3 +178,9 @@ test('autoClose refuses unsettled or sensitive cases', () => {
   assert.strictEqual(AI.autoClose({ ticket: tk(), order: { status: 'cancelled', razorpay_payment_id: 'pay_x', amount_paise: 100, refund_state: 'PENDING' } }).ok, false);
   assert.strictEqual(AI.autoClose({ ticket: tk(), order: { status: 'paid', razorpay_payment_id: 'pay_x' } }).ok, false);
 });
+
+test('autoClose never quotes our internal REFUND-… key as a reference', () => {
+  const c = AI.autoClose({ ticket: tk(), order: refunded({ refund_id: 'REFUND-IC-20261114-JSPIG-A0' }) });
+  assert.doesNotMatch(c.text, /REFUND-IC/);
+  assert.doesNotMatch(c.text, /reference/);
+});

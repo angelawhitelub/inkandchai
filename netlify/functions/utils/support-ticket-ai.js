@@ -286,7 +286,8 @@ function autoClose({ ticket, order }) {
     const amount = Number(order.refund_amount_paise) || Number(order.amount_paise) || 0;
     if (!amount || (order.amount_paise && amount < Number(order.amount_paise))) return { ok: false, why: 'part refund' };
     const when = order.refund_updated_at || order.refunded_at || order.refund_at || order.refund_issued_at;
-    const ref = order.refund_utr || order.refund_id || order.phonepe_refund_id || '';
+    // Only references a bank or Razorpay recognises; our own REFUND-… keys mean nothing to the customer.
+    const ref = order.refund_utr || (/^rfnd_/.test(String(order.refund_id || '')) ? order.refund_id : '');
     return { ok: true, kind: 'refunded', text: [
       `Your order ${id} was cancelled and a full refund of ${inr(amount)} was issued${when ? ` on ${fmtDay(when)}` : ''} to your original payment method${ref ? ` (refund reference ${ref})` : ''}.`,
       'Banks usually take 5-7 business days to show it in your account.',
