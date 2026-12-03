@@ -2567,7 +2567,7 @@ html[data-theme="light"] .btn-primary{
 <h1 class="page-h1">Ink &amp; Chai — buy books online in India, in Hindi and English</h1>
 
 <!-- Sponsored strip above the carousel: public/js/home-sponsored.js, books set in netlify/functions/utils/home-sponsored.js -->
-<script src="/js/home-sponsored.js" defer></script>
+<script src="/js/home-sponsored.js?v=2" defer></script>
 
 <!-- HERO PROMO CAROUSEL -->
 <div class="promo-carousel" id="promoCarousel">

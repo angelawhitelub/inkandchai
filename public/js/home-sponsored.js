@@ -27,7 +27,7 @@
     '.home-spons-sub{margin:0;max-width:34rem;font-size:.92rem;line-height:1.5;color:var(--cream-dim,#b5a595);}',
     '.home-spons-books{display:grid;grid-template-columns:repeat(3,150px);gap:1.1rem;}',
     '.home-spons-books .book-card{min-width:0;}',
-    '.home-spons-books .book-name{font-size:.82rem;line-height:1.3;}',
+    '.home-spons-books .book-name{font-size:.82rem;line-height:1.3;display:block !important;-webkit-line-clamp:unset !important;line-clamp:unset !important;overflow:visible !important;white-space:normal !important;max-height:none !important;}',
     '@media(max-width:760px){',
     '  .home-spons{grid-template-columns:1fr;gap:.9rem;padding:1rem 16px 1.1rem;}',
     '  .home-spons-sub{font-size:.85rem;}',
@@ -71,6 +71,13 @@
       + '</div>'
       + '<div class="home-spons-books">' + books.slice(0, 3).map(card).join('') + '</div>';
     anchor.parentNode.insertBefore(box, anchor);
+    // Covers start at opacity 0 and fade in once marked loaded; the page marks
+    // the grids it drew at start-up, before this strip existed, so mark ours.
+    Array.prototype.forEach.call(box.querySelectorAll('.book-cover img'), function (img) {
+      img.setAttribute('data-iac-img', '1');
+      if (img.complete && img.naturalWidth > 0) img.classList.add('loaded');
+      else img.addEventListener('load', function () { img.classList.add('loaded'); }, { once: true });
+    });
     if (window.iacSyncQuickAdds) window.iacSyncQuickAdds(box);
   }
 
