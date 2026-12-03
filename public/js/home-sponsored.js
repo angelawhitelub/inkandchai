@@ -33,6 +33,8 @@
     '  .home-spons-sub{font-size:.85rem;}',
     '  .home-spons-books{grid-template-columns:repeat(3,minmax(0,1fr));gap:.65rem;}',
     '  .home-spons-books .book-name{font-size:.74rem;}',
+    '  #homeSponsored .book-price{font-size:.92rem !important;white-space:nowrap;}',
+    '  #homeSponsored .book-price .iac-orig{font-size:.7rem !important;}',
     '}',
   ].join('\n');
 

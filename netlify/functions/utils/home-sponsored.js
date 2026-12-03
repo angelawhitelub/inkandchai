@@ -28,9 +28,9 @@ const SPONSORED = {
   // Shorter card names: the catalogue titles run to 150 characters of
   // marketplace keywords, which a cover-sized card cannot hold.
   names: {
-    'peer-e-kamil-in-roman-english-by-umera-ahmad': 'Peer-e-Kamil (Roman English)',
-    'aab-e-hayat-novel-in-roman-urdu-roman-english-by-umera-ahmad': 'Aab-e-Hayat (Roman English)',
-    'peer-e-kamil-aab-e-hayat-by-umera-ahmed-roman-urdu-roman-english-edition-combo-o': 'Peer-e-Kamil + Aab-e-Hayat: both books',
+    'peer-e-kamil-in-roman-english-by-umera-ahmad': 'Peer-e-Kamil',
+    'aab-e-hayat-novel-in-roman-urdu-roman-english-by-umera-ahmad': 'Aab-e-Hayat',
+    'peer-e-kamil-aab-e-hayat-by-umera-ahmed-roman-urdu-roman-english-edition-combo-o': 'Both books (combo)',
   },
 };
 
