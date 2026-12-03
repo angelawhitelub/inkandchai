@@ -218,3 +218,17 @@ test('NDR actions are capped at their 100-per-request limit', async () => {
     assert.equal(built.payload.order_number, 'IC-R-CW-20260917-NQR');
   });
 }
+
+test('panel order list: a timeout is retried once, then read normally', async () => {
+  const { panelOrders } = require('./xpressbees');
+  let calls = 0;
+  const read = async () => (++calls === 1
+    ? { httpStatus: 599, data: null, raw: 'XpressBees /orders timed out after 25s' }
+    : { httpStatus: 200, data: { status: true, data: [{ id: 1, order_number: 'IC-1' }] } });
+  const out = await panelOrders({}, { read });
+  assert.strictEqual(calls, 2);
+  assert.strictEqual(out.rows.length, 1);
+  let n = 0;
+  await assert.rejects(panelOrders({}, { read: async () => { n += 1; return { httpStatus: 599, data: null, raw: 'timed out' }; } }), /order list failed/);
+  assert.strictEqual(n, 2);
+});

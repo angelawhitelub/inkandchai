@@ -213,13 +213,18 @@ async function ndrCreate(actions) {
  * gap is why 133 orders imported COD -- 66 of them already paid -- and
  * nothing noticed for two days.
  */
-async function panelOrders({ page = 1, perPage = 100, params = {} } = {}) {
+// The list is slow (a 9 s timeout blocked 75 NimbusPost bookings in the
+// 3 Dec auto-ship via the booking guard): longer timeout, one retry.
+const PANEL_LIST_TIMEOUT_MS = 25000;
+async function panelOrders({ page = 1, perPage = 100, params = {} } = {}, deps = {}) {
   const qs = new URLSearchParams({
     page: String(page),
     per_page: String(Math.min(250, Number(perPage) || 100)),
     ...params,
   });
-  const out = await withAuth((token) => xbFetch(`/orders?${qs}`, { token }));
+  const read = deps.read || (() => withAuth((token) => xbFetch(`/orders?${qs}`, { token, ms: PANEL_LIST_TIMEOUT_MS })));
+  let out = await read();
+  if (out.httpStatus === 599 || (out.httpStatus >= 500 && out.httpStatus < 600)) out = await read();
   if (!out.data) throw new Error(`XpressBees order list failed: ${out.raw}`);
   if (out.data.status === false) throw new Error(`XpressBees order list failed: ${out.data.message || out.raw}`);
   const d = out.data.data;
