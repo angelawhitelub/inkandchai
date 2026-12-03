@@ -4139,6 +4139,7 @@ async function loadNdr() {
   try {
     const d = await ndrCall({ action: 'list' });
     _ndrRows = d.rows || [];
+    if (d.capped) msg.innerHTML = `<span style="color:#c98a36;">XpressBees returned the same ${d.capped} parcels on every page, so there may be more NDRs in the panel than shown here.</span>`;
     const on = !!(d.settings && d.settings.auto);
     document.getElementById('ndrAuto').checked = on;
     const st = document.getElementById('ndrAutoState');

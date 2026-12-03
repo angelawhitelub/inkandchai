@@ -63,7 +63,7 @@ function ruleReason(remark) {
   if (/otp/.test(r)) return 'otp_issue';
   if (/future|reschedul|later date|next day|asked for .*deliver|requested .*deliver/.test(r)) return 'future_delivery';
   if (/cash|cod amount|amount not ready|no money/.test(r)) return 'cod_not_ready';
-  if (/address|incomplete|not found|wrong pin|locat|landmark|untraceable/.test(r)) return 'address_issue';
+  if (/address|incomplete|not found|pin ?code|wrong pin|locat|landmark|untraceable/.test(r)) return 'address_issue';
   if (/phone|not reachable|switch(ed)? off|not answer|unreachable|no response|not responding|call/.test(r)) return 'phone_unreachable';
   if (/misrout|out of (delivery )?area|oda|weather|vehicle|holiday|not attempted|no attempt|bad weather|restricted|entry/.test(r)) return 'courier_issue';
   if (/not available|unavailable|door ?lock|premises closed|office closed|shop closed|not at home|customer not/.test(r)) return 'customer_unavailable';
@@ -120,6 +120,9 @@ function decide({ ndr, order, ai = {}, now = Date.now() }) {
     };
   }
 
+  // A wrong / long / incomplete address fails again however often it is tried.
+  if (reason === 'address_issue') return none('Courier says the address is a problem: get the customer\'s full address and send it as a new address', { needs_owner: true });
+
   if (choice === 'want' || order.delivery_failed_reason === 'nobody_came') {
     return { action: 're-attempt', data: { re_attempt_date: tomorrow }, why: order.delivery_failed_reason === 'nobody_came' ? 'Customer says nobody came: re-attempt tomorrow' : 'Customer still wants it: re-attempt tomorrow', auto: true, reason };
   }
@@ -127,8 +130,6 @@ function decide({ ndr, order, ai = {}, now = Date.now() }) {
   if (reason === 'courier_issue') {
     return { action: 're-attempt', data: { re_attempt_date: tomorrow }, why: 'Courier-side failure: re-attempt tomorrow', auto: true, reason };
   }
-
-  if (reason === 'address_issue') return none('Courier says the address is a problem: needs the customer\'s full address', { needs_owner: true });
 
   // Customer-side remark and no answer yet: give the WhatsApp question a day.
   const failedAt = Date.parse(`${ndr.event_date}T12:00:00Z`) || now;

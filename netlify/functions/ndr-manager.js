@@ -24,7 +24,7 @@ const CORS = {
 };
 const json = (statusCode, body) => ({ statusCode, headers: CORS, body: JSON.stringify(body) });
 const MAX_PAGES = 20;
-const PER_PAGE = 100;
+const PER_PAGE = 250;   // XpressBees' most per page
 const AI_PER_RUN = 40;
 const AI_TTL = 14 * 86400;
 
@@ -42,10 +42,11 @@ function realDeps() {
   };
 }
 
-async function allNdrs(deps) {
+async function allNdrs(deps, meta = {}) {
   const seen = new Map();
   for (let page = 1; page <= MAX_PAGES; page += 1) {
     const rows = await deps.ndrList({ page, perPage: PER_PAGE });
+    meta.pages = page;
     let fresh = 0;
     for (const r of rows || []) {
       const awb = String(r.awb_number || '').trim();
@@ -55,6 +56,9 @@ async function allNdrs(deps) {
       const prev = seen.get(awb);
       if (!prev || (Number(r.total_attempts) || 0) >= (Number(prev.total_attempts) || 0)) seen.set(awb, { ...r, awb_number: awb });
     }
+    // A full page that adds nothing new: the page number is being ignored and
+    // there may be more than one page holds. Shown on the admin page.
+    if (rows && rows.length >= PER_PAGE && !fresh) meta.capped = seen.size;
     if (!rows || rows.length < PER_PAGE || !fresh) break;
   }
   return [...seen.values()];
@@ -88,7 +92,8 @@ async function messagesByPhone(deps, phones, sinceIso) {
 /** Every NDR with its order, AI read, decision and what was already sent. */
 async function build(deps, { aiBudget = AI_PER_RUN } = {}) {
   const now = deps.now();
-  const ndrs = await allNdrs(deps);
+  const meta = {};
+  const ndrs = await allNdrs(deps, meta);
   const orders = await ordersByAwb(deps.db, ndrs.map((n) => n.awb_number));
   const oldest = ndrs.reduce((m, n) => (n.event_date && n.event_date < m ? n.event_date : m), N.istDate(now));
   const msgs = await messagesByPhone(deps, [...orders.values()].map((o) => deps.normalizePhone(o.customer_phone)), `${oldest}T00:00:00Z`);
@@ -125,7 +130,7 @@ async function build(deps, { aiBudget = AI_PER_RUN } = {}) {
       sent,
     });
   }
-  return { rows, ai_calls: aiCalls };
+  return { rows, ai_calls: aiCalls, capped: meta.capped || null };
 }
 
 /** Checks one requested action before it goes to XpressBees. */
@@ -212,8 +217,8 @@ exports.handler = async (event = {}, ctx, depsIn) => {
   try { body = JSON.parse(event.body || '{}') || {}; } catch { return json(400, { error: 'Invalid JSON' }); }
   try {
     if (!body.action || body.action === 'list') {
-      const { rows, ai_calls } = await build(deps);
-      return json(200, { ok: true, settings: await readSettings(deps), rows, ai_calls, reasons: N.REASONS });
+      const { rows, ai_calls, capped } = await build(deps);
+      return json(200, { ok: true, settings: await readSettings(deps), rows, ai_calls, capped, reasons: N.REASONS });
     }
     if (body.action === 'settings') {
       const cur = await readSettings(deps);

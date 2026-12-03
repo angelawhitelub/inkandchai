@@ -113,3 +113,19 @@ test('submit checks the live list and the data before anything goes out', async 
   assert.equal(ok[0].ok, true);
   assert.deepEqual(deps.created[0], { awb: '143449611670124', action: 'change_phone', action_data: { phone: '9876543210' } });
 });
+
+test('an address problem never gets a plain re-attempt, even when the customer wants it', () => {
+  const d = N.decide({ ndr: ndr({ courier_remarks: 'Long Pincode' }), order: order({ delivery_failed_choice: 'want' }), now: NOW });
+  assert.equal(d.action, null); assert.equal(d.needs_owner, true);
+  // A new number from the customer still goes through.
+  assert.equal(N.decide({ ndr: ndr({ courier_remarks: 'Wrong Pincode' }), order: order({ delivery_failed_alt_phone: '9876543210' }), now: NOW }).action, 'change_phone');
+});
+
+test('a page number that is ignored is flagged, not looped', async () => {
+  const same = Array.from({ length: 250 }, (_, i) => ndr({ awb_number: String(1e12 + i) }));
+  const deps = fakeDeps({ ndrs: [], orders: [] });
+  deps.ndrList = async () => same;
+  const meta = {};
+  const all = await fn._lib.allNdrs(deps, meta);
+  assert.equal(all.length, 250); assert.equal(meta.capped, 250); assert.equal(meta.pages, 2);
+});
