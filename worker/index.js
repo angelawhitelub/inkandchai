@@ -28,6 +28,7 @@ import catalogRender from '../netlify/functions/utils/catalog-content-render.js'
 import soldOutUtil from '../netlify/functions/utils/sold-out.js';
 import scarcityUtil from '../netlify/functions/utils/scarcity.js';
 import releaseDate from '../netlify/functions/utils/release-date.js';
+import bookThemes from '../netlify/functions/utils/book-themes.js';
 import shipHolidays from '../netlify/functions/utils/ship-holidays.js';
 import busyShip from '../netlify/functions/utils/busy-ship.js';
 import customSitemap from '../netlify/functions/utils/custom-sitemap.js';
@@ -690,6 +691,17 @@ const OLD_HANDLING_SUB = "'Allow ' + handling + ' extra ' + (handling === 1 ? 'd
 const UPPERCASE_PRODUCT_SLUGS = { '5-hindi-bestsellers-combo-set-of-5-books-mbo-5': '5-hindi-bestsellers-combo-set-of-5-books-MBO-5' };
 const PDP_CSS_TAG = '<link rel="stylesheet" href="/css/pdp.css?v=20261127">';
 const NEW_FAQ_SHIPPING = 'Free shipping applies on prepaid orders above ₹399 and on cash-on-delivery orders of ₹499 or more.';
+// Per-book page themes (utils/book-themes.js; owner, 4 Dec 2026: "Spiritual
+// night" on the three Umera Ahmed Roman English pages). Other pages pass through.
+function withBookTheme(response, slug) {
+  const t = bookThemes.themeFor(slug);
+  if (!t || !response || response.status !== 200) return response;
+  return new HTMLRewriter()
+    .on('html', { element(el) { el.setAttribute('data-book-theme', t.theme); el.setAttribute('data-book-accent', t.accent); } })
+    .on('head', { element(el) { el.append(bookThemes.headHtml(t), { html: true }); } })
+    .transform(response);
+}
+
 function withShippingCopy(response) {
   let noted = false;
   // Wide screens (pdp.css ≥1440px): everything from "About this book" to the end
@@ -1401,7 +1413,7 @@ export default {
       let page = entry ? withRelease(rewriteCatalogPage(assetResponse, entry), entry) : assetResponse;
       if ((await soldOutSet(env, ctx, url.origin)).has(contentSlug)) page = markSoldOutPage(page);
       page = await withFreeDelivery(await withCodRule(withShippingCopy(withWeeklyPrice(page, contentSlug)), contentSlug, env, ctx, url.origin), contentSlug, env, ctx, url.origin);
-      return withReadingLists(await withShipHolidays(await withQtySelector(await withScarcity(await withSoldCount(page, contentSlug), contentSlug, env, ctx, url.origin)), env, contentSlug), contentSlug, env);
+      return withBookTheme(await withReadingLists(await withShipHolidays(await withQtySelector(await withScarcity(await withSoldCount(page, contentSlug), contentSlug, env, ctx, url.origin)), env, contentSlug), contentSlug, env), contentSlug);
     }
 
     // Admin-created products have no generated page: the catalogue books are
@@ -1419,9 +1431,9 @@ export default {
           { cache: caches.default, key: staleProductKey(url.origin, slug), waitUntil: (p) => ctx.waitUntil(p) },
         );
         if (rendered.status === 200 && (await soldOutSet(env, ctx, url.origin)).has(slug.toLowerCase())) {
-          return withReadingLists(await withShipHolidays(await withQtySelector(await withScarcity(await withSoldCount(await withFreeDelivery(await withCodRule(withShippingCopy(withWeeklyPrice(markSoldOutPage(rendered), slug)), slug, env, ctx, url.origin), slug, env, ctx, url.origin), slug), slug, env, ctx, url.origin)), env, slug), slug, env);
+          return withBookTheme(await withReadingLists(await withShipHolidays(await withQtySelector(await withScarcity(await withSoldCount(await withFreeDelivery(await withCodRule(withShippingCopy(withWeeklyPrice(markSoldOutPage(rendered), slug)), slug, env, ctx, url.origin), slug, env, ctx, url.origin), slug), slug, env, ctx, url.origin)), env, slug), slug, env), slug);
         }
-        if (rendered.status !== 404) return withReadingLists(await withShipHolidays(await withQtySelector(await withScarcity(await withSoldCount(await withFreeDelivery(await withCodRule(rendered.status === 200 ? withShippingCopy(withWeeklyPrice(rendered, slug)) : rendered, slug, env, ctx, url.origin), slug, env, ctx, url.origin), slug), slug, env, ctx, url.origin)), env, slug), slug, env);
+        if (rendered.status !== 404) return withBookTheme(await withReadingLists(await withShipHolidays(await withQtySelector(await withScarcity(await withSoldCount(await withFreeDelivery(await withCodRule(rendered.status === 200 ? withShippingCopy(withWeeklyPrice(rendered, slug)) : rendered, slug, env, ctx, url.origin), slug, env, ctx, url.origin), slug), slug, env, ctx, url.origin)), env, slug), slug, env), slug);
       }
       // A 404 must never be stored at the edge. Cloudflare caches them per
       // colo, so one transient miss during a deploy or an origin blip pins a

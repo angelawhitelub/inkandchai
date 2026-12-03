@@ -1,0 +1,184 @@
+/*
+ * "Spiritual night" product page theme (owner, 4 Dec 2026), for the Umera
+ * Ahmed Roman English pages listed in netlify/functions/utils/book-themes.js.
+ * The Worker puts data-book-theme="night" on <html> and removes the light
+ * default for the page, so the site's dark palette applies and these rules
+ * retune it. The starfield, moon and shooting stars are drawn by
+ * /js/book-theme-night.js. Bump VERSION in book-themes.js on any change.
+ */
+
+html[data-book-theme="night"] {
+  --bg: #060a1c;
+  --panel: #0c1330;
+  --gold: #e6c977;
+  --gold-light: #f7e6ad;
+  --copper: #d39a62;
+  --cream: #eef0fb;
+  --muted: #aab2d0;
+  --border: rgba(230, 201, 119, .22);
+  --ink-blue: #16224a;
+  --glass-bg: rgba(10, 16, 40, .66);
+  --glass-border: rgba(230, 201, 119, .26);
+  --glass-shadow: 0 18px 60px rgba(0, 0, 0, .5);
+  --glass-highlight: inset 0 1px rgba(255, 255, 255, .08);
+  /* The site's theme tokens (theme-*.css, pdp.css) used by the boxes and text. */
+  --t-paper: #060a1c; --t-surface: rgba(14, 22, 52, .78); --t-surface-2: rgba(24, 34, 74, .85);
+  --t-ink: #eef0fb; --t-ink-2: #d3d8ee; --t-muted: #a9b0cc;
+  --t-line: rgba(230, 201, 119, .14); --t-line-2: rgba(230, 201, 119, .24);
+  --t-brand: #e6c977; --t-btn: #f2dea0; --t-btn-ink: #1a1306;
+  --night-glow: rgba(150, 170, 255, .28);
+  --night-top: #141d4a;
+  --night-mid: #0a1030;
+  color-scheme: dark;
+}
+/* Aab-e-Hayat: the same night, over deep emerald water. */
+html[data-book-theme="night"][data-book-accent="aab"] {
+  --bg: #03110f;
+  --panel: #08201b;
+  --ink-blue: #0d2a24;
+  --glass-bg: rgba(5, 26, 22, .66);
+  --t-paper: #03110f; --t-surface: rgba(8, 36, 30, .78); --t-surface-2: rgba(14, 50, 42, .85);
+  --night-glow: rgba(120, 230, 190, .22);
+  --night-top: #0c3a33;
+  --night-mid: #062019;
+}
+
+/* The sky is painted on <html>; body stays clear so the starfield canvas
+   (z-index -1, between the two) shows through without moving any element. */
+html[data-book-theme="night"] {
+  background:
+    radial-gradient(1200px 700px at 78% -8%, var(--night-top) 0%, transparent 62%),
+    radial-gradient(900px 600px at 8% 30%, rgba(80, 60, 150, .18) 0%, transparent 60%),
+    linear-gradient(180deg, var(--night-mid) 0%, var(--bg) 55%, var(--bg) 100%) !important;
+  background-attachment: fixed !important;
+}
+html[data-book-theme="night"] body { background: transparent !important; color: var(--cream); }
+
+/* The sky sits behind everything; the page sits above it. */
+#bookNightSky {
+  position: fixed; inset: 0; width: 100%; height: 100%;
+  z-index: -1; pointer-events: none; display: block;
+}
+
+/* Their light/dark switch would fight the theme on this page only. */
+html[data-book-theme="night"] .theme-btn { display: none !important; }
+
+/* Crescent moon: tap it for a shower of shooting stars. */
+.bn-moon {
+  position: absolute; top: 120px; right: clamp(14px, 4vw, 64px);
+  width: clamp(54px, 7vw, 92px); height: clamp(54px, 7vw, 92px);
+  z-index: 2; cursor: pointer; border: 0; padding: 0; background: none;
+  filter: drop-shadow(0 0 18px rgba(247, 230, 173, .55)) drop-shadow(0 0 46px var(--night-glow));
+  animation: bn-bob 7s ease-in-out infinite;
+  -webkit-tap-highlight-color: transparent;
+}
+.bn-moon svg { width: 100%; height: 100%; display: block; }
+.bn-moon:focus-visible { outline: 2px solid var(--gold); outline-offset: 6px; border-radius: 50%; }
+.bn-moon-tip {
+  position: absolute; right: 100%; top: 50%; transform: translate(-10px, -50%);
+  white-space: nowrap; font: 600 .7rem/1 'Plus Jakarta Sans', sans-serif; letter-spacing: .12em;
+  text-transform: uppercase; color: var(--gold-light); opacity: .85;
+  background: rgba(6, 10, 28, .55); border: 1px solid var(--border); border-radius: 999px; padding: .38rem .7rem;
+  transition: opacity .6s ease;
+}
+.bn-moon.bn-used .bn-moon-tip { opacity: 0; }
+@keyframes bn-bob { 0%, 100% { transform: translateY(0) rotate(-4deg); } 50% { transform: translateY(-8px) rotate(3deg); } }
+
+/* Cover: a slow halo, as if lit by the moon. */
+html[data-book-theme="night"] .cover {
+  background: linear-gradient(160deg, rgba(255, 255, 255, .05), rgba(255, 255, 255, .01)) !important;
+  border-color: var(--glass-border) !important;
+  box-shadow: 0 30px 90px rgba(0, 0, 0, .55), 0 0 0 1px rgba(230, 201, 119, .12), 0 0 80px var(--night-glow) !important;
+  animation: bn-halo 6s ease-in-out infinite;
+}
+@keyframes bn-halo {
+  0%, 100% { box-shadow: 0 30px 90px rgba(0, 0, 0, .55), 0 0 0 1px rgba(230, 201, 119, .12), 0 0 60px var(--night-glow); }
+  50% { box-shadow: 0 30px 90px rgba(0, 0, 0, .55), 0 0 0 1px rgba(230, 201, 119, .22), 0 0 110px var(--night-glow); }
+}
+html[data-book-theme="night"] .gallery-slide img { transition: transform .5s ease; }
+
+/* Title: moonlit gold. */
+html[data-book-theme="night"] body main.wrap > section:not(.cover) > h1 {
+  background: linear-gradient(100deg, #fff8e2 0%, var(--gold-light) 38%, var(--gold) 62%, #fff4d2 100%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent !important;
+  text-shadow: none;
+  filter: drop-shadow(0 0 18px rgba(247, 230, 173, .18));
+  animation: bn-shimmer 9s ease-in-out infinite;
+}
+@keyframes bn-shimmer { 0%, 100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }
+
+/* A small line under the title. */
+.bn-tag {
+  display: inline-flex; align-items: center; gap: .45rem; margin: 0 0 0 .7rem; vertical-align: middle; white-space: nowrap;
+  font: 600 .72rem/1 'Plus Jakarta Sans', sans-serif; letter-spacing: .16em; text-transform: uppercase;
+  color: var(--gold-light); border: 1px solid var(--border); border-radius: 999px; padding: .4rem .8rem;
+  background: rgba(255, 255, 255, .03);
+}
+.bn-tag b { font-weight: 700; color: var(--gold); }
+
+/* Panels and boxes: glass over the night. */
+html[data-book-theme="night"] .promo,
+html[data-book-theme="night"] .trust > span,
+html[data-book-theme="night"] .ship-by-box,
+html[data-book-theme="night"] .eta-block,
+html[data-book-theme="night"] .details,
+html[data-book-theme="night"] .desc,
+html[data-book-theme="night"] #shipBy,
+html[data-book-theme="night"] #staticShipBy,
+html[data-book-theme="night"] .trust > *,
+html[data-book-theme="night"] .eta-zone input {
+  background: var(--glass-bg) !important;
+  border-color: var(--glass-border) !important;
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+}
+html[data-book-theme="night"] .price { color: var(--gold-light) !important; text-shadow: 0 0 22px rgba(247, 230, 173, .25); }
+html[data-book-theme="night"] .orig { color: var(--muted) !important; }
+
+/* Buy Now: a warm lamp. Add to Cart: a gold outline. */
+html[data-book-theme="night"] .primary {
+  background: linear-gradient(135deg, #f7e6ad 0%, #e6c977 45%, #c9a14a 100%) !important;
+  color: #1a1306 !important; border: 0 !important;
+  box-shadow: 0 10px 34px rgba(230, 201, 119, .32), inset 0 1px rgba(255, 255, 255, .5) !important;
+  position: relative; overflow: hidden;
+}
+html[data-book-theme="night"] .primary::after {
+  content: ''; position: absolute; top: 0; left: -60%; width: 40%; height: 100%;
+  background: linear-gradient(100deg, transparent, rgba(255, 255, 255, .55), transparent);
+  transform: skewX(-20deg); animation: bn-sweep 4.5s ease-in-out infinite;
+}
+@keyframes bn-sweep { 0%, 60% { left: -60%; } 100% { left: 130%; } }
+html[data-book-theme="night"] .secondary {
+  background: rgba(255, 255, 255, .03) !important;
+  color: var(--gold-light) !important; border: 1px solid var(--gold) !important;
+}
+html[data-book-theme="night"] .secondary:hover { background: rgba(230, 201, 119, .1) !important; }
+html[data-book-theme="night"] .actions { background: rgba(6, 10, 28, .86) !important; border-color: var(--glass-border) !important; }
+html[data-book-theme="night"][data-book-accent="aab"] .actions { background: rgba(3, 17, 15, .88) !important; }
+
+/* Headings in the description. */
+html[data-book-theme="night"] .desc h2,
+html[data-book-theme="night"] .desc h3 { color: var(--gold-light) !important; }
+html[data-book-theme="night"] .desc li::marker { color: var(--gold); }
+
+/* Little gold sparks the pointer leaves behind (drawn by the script). */
+.bn-spark {
+  position: fixed; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%;
+  pointer-events: none; z-index: 40;
+  background: radial-gradient(circle, #fff9e0 0%, rgba(247, 230, 173, .9) 40%, rgba(230, 201, 119, 0) 70%);
+  animation: bn-spark .9s ease-out forwards;
+}
+@keyframes bn-spark { to { transform: translate(var(--dx, 0), var(--dy, 14px)) scale(.2); opacity: 0; } }
+
+/* Phones: the moon sits on the cover frame's top corner (the header covers the sky). */
+html[data-book-theme="night"] .cover { position: relative; }
+.cover > .bn-moon { top: 10px; right: 12px; width: 58px; height: 58px; z-index: 5; }
+@media (max-width: 760px) {
+  .bn-moon-tip { display: none; }
+  .bn-tag { font-size: .62rem; padding: .3rem .6rem; margin-left: .4rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bn-moon, html[data-book-theme="night"] .cover, html[data-book-theme="night"] main.wrap h1,
+  html[data-book-theme="night"] .primary::after { animation: none !important; }
+}
