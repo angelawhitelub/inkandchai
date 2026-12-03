@@ -95,12 +95,25 @@ exports.handler = async (event) => {
 
   if (personal) { headers['Cache-Control'] = 'private, no-store'; headers['Netlify-CDN-Cache-Control'] = 'private, no-store'; }
   try {
+    // Everything below used to run one after another: the hidden/deleted
+    // lists, then discovery, then the custom_products search, ~0.9 s per
+    // uncached keystroke (4 Dec 2026). They do not depend on each other, so the
+    // database search starts at once and runs alongside the rest.
+    const typed = q.length >= 2;
+    const supabase = typed && process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_KEY
+      ? createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY) : null;
+    const customRows = supabase
+      ? findCandidates(supabase, q).then(rows => ({ rows }), e => ({ error: e }))
+      : Promise.resolve({ rows: [] });
     // Deleted books, plus the ones the owner hid from search (utils/search-hidden).
-    const gone = await unsearchableSlugSet(await deletedSlugSet());
+    const [gone, notListed] = await Promise.all([
+      deletedSlugSet().then(unsearchableSlugSet),
+      notListedSlugSet(),
+    ]);
     // Suggestions must answer even when discovery cannot: its lookups are
     // bounded, and this bounds the whole thing again.
     // "For you" and bestseller picks are browsing; a typed search is not.
-    const notPicked = new Set([...gone, ...await notListedSlugSet()]);
+    const notPicked = new Set([...gone, ...notListed]);
     const fallback = () => discovery.choose(getCatalog(), [], prefs, notPicked);
     const picks = await discovery.withTimeout(discovery.discover(getCatalog(), prefs, notPicked).catch(fallback), 6000, null) || fallback();
     const clean = r => ({title:r.title,author:r.author,price:r.price,mrp:r.mrp>r.price?r.mrp:0,img:r.img,url:r.url});
@@ -115,11 +128,12 @@ exports.handler = async (event) => {
     }
 
     // 2) custom_products (Supabase) — title match, capped
-    if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_KEY) {
+    if (supabase) {
       try {
-        const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
         {
-          const data = await findCandidates(supabase, q);
+          const found = await customRows;
+          if (found.error) throw found.error;
+          const data = found.rows;
           for (const r of (data || [])) {
             const price = parseFloat(r.price_inr || 0) || 0;
             if (!r.title || price <= 0) continue;

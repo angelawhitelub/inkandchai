@@ -122,7 +122,7 @@
     const id='search-suggestions-'+(++serial);host.id=overlay?'srchResults':id;
     host.setAttribute('role','region');host.setAttribute('aria-label','Book suggestions');
     input.setAttribute('autocomplete','off');input.setAttribute('aria-controls',host.id);input.setAttribute('aria-expanded','false');input.setAttribute('aria-autocomplete','list');
-    let timer,recordTimer,abort,version=0,selection=-1,lastQuery='',lastCount=null;
+    let timer,recordTimer,abort,version=0,selection=-1,lastQuery='',lastCount=null,personal=null;
     function close(){version++;clearTimeout(timer);clearTimeout(recordTimer);abort?.abort();host.style.display='none';input.setAttribute('aria-expanded','false');input.removeAttribute('aria-activedescendant');selection=-1;}
     function commit(q=input.value.trim()){rememberQuery(q);event('search',q,q===lastQuery?lastCount:null,source);}
     function settings(){return '<div class="sugg-settings"><button type="button" data-clear>Clear history</button><button type="button" data-private aria-pressed="'+(!allowed())+'">Private search: '+(allowed()?'off':'on')+'</button><a href="/privacy-policy/#search-privacy">Search privacy</a></div>';}
@@ -143,11 +143,11 @@
         const ask='<button type="button" class="sugg-request" data-request>'+(none?'Request “'+esc(q)+'”':'Can’t find the book you want? Request it')+'<small>'+(none?'We don’t have it yet. Tell us and we’ll try to get it for you.':'Tell us the title and we’ll try to get it for you.')+'</small></button>';
         if(!data.results?.length)html+='<div class="sugg-info">'+(data.warning||data.partial?'Some search results could not load. Try again or browse the catalogue.':'No close match for “'+esc(q)+'” yet. Try an author or fewer words, or explore these books.')+'</div>';
         if(none)html+=ask;
-        if((data.results||[]).length<4)html+=section('You may also like',data.for_you,3)+section('Bestsellers this month',data.bestsellers,4)+section('Explore books',data.featured,3);
+        if((data.results||[]).length<4){const more=personal||data;html+=section('You may also like',more.for_you,3)+section('Bestsellers this month',more.bestsellers||data.bestsellers,4)+section('Explore books',more.featured||data.featured,3);}
         html+='<a class="sugg-foot" href="/?q='+encodeURIComponent(q)+'" data-all>See all results for “'+esc(q)+'” →</a>';
         if(!none)html+=ask;
       }
-      host.innerHTML=html+settings();host.style.display='block';input.setAttribute('aria-expanded','true');
+      host.innerHTML=html+settings();host.removeAttribute('aria-busy');host.style.display='block';input.setAttribute('aria-expanded','true');
       host.querySelectorAll('.sugg-row').forEach((r,i)=>r.id=id+'-'+i);
       clearTimeout(recordTimer);
       if(q.length>=2&&!data.warning)recordTimer=setTimeout(()=>{if(input.value.trim()===q&&document.activeElement===input)commit(q);},1200);
@@ -156,16 +156,16 @@
       for(const [other,ctl] of controllers)if(other!==input)ctl.close();
       const q=String(raw||'').trim().slice(0,120),p=prefs(),key=JSON.stringify([q,p]);
       clearTimeout(timer);clearTimeout(recordTimer);abort?.abort();const v=++version;
-      host.innerHTML='<div class="sugg-info" role="status">Finding your next read…</div>';host.style.display='block';input.setAttribute('aria-expanded','true');
+      if(host.style.display==='none'||!host.querySelector('.sugg-row'))host.innerHTML='<div class="sugg-info" role="status">Finding your next read…</div>';else host.setAttribute('aria-busy','true');host.style.display='block';input.setAttribute('aria-expanded','true');
       const existing=cache.get(key);if(existing&&Date.now()-existing.at<120000){draw(existing.data,q);return;}
       timer=setTimeout(async()=>{
         abort=new AbortController();
         const params=new URLSearchParams({v:'20261005-discovery',q});
-        if(p.interests?.length)params.set('interests',JSON.stringify(p.interests));if(p.viewed?.length)params.set('viewed',p.viewed.join(','));
+        if(q.length<2){if(p.interests?.length)params.set('interests',JSON.stringify(p.interests));if(p.viewed?.length)params.set('viewed',p.viewed.join(','));}
         try{
           const res=await fetch('/.netlify/functions/search-suggest?'+params,{signal:abort.signal,credentials:'omit'});if(!res.ok)throw Error('unavailable');const data=await res.json();
           if(v!==version||input.value.trim().slice(0,120)!==q)return;
-          if(!data.warning){if(cache.size>30)cache.delete(cache.keys().next().value);cache.set(key,{data,at:Date.now()});}draw(data,q);
+          if(!data.warning){if(cache.size>30)cache.delete(cache.keys().next().value);cache.set(key,{data,at:Date.now()});if(q.length<2)personal=data;}draw(data,q);
         }catch(e){if(v===version&&e.name!=='AbortError')draw({results:[],warning:true},q);}
       },q?200:0);
     }
