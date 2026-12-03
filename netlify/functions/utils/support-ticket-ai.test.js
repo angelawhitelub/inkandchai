@@ -150,3 +150,31 @@ test('autoEligible: a courier problem scan is never auto-answered', () => {
     assert.strictEqual(AI.autoEligible({ ticket: t, order: { ...moving, last_courier_status: scan }, intent: 'where_is_order', now: NOW }).ok, false, scan);
   }
 });
+
+// ── Auto-close ─────────────────────────────────────────────────────────────
+const tk = (over = {}) => ({ status: 'open', category: 'not_received', ...over });
+const refunded = (over = {}) => ({ razorpay_order_id: 'IC-20261113-TAECK', status: 'refunded', razorpay_payment_id: 'pay_x', amount_paise: 23900, refund_state: 'COMPLETED', refund_updated_at: '2026-12-03T04:20:00Z', refund_id: 'rfnd_1', ...over });
+
+test('autoClose: fully refunded prepaid order closes with amount, date and reference', () => {
+  const c = AI.autoClose({ ticket: tk(), order: refunded() });
+  assert.strictEqual(c.ok, true);
+  assert.match(c.text, /full refund of ₹239 was issued on 3 Dec/);
+  assert.match(c.text, /rfnd_1/);
+});
+
+test('autoClose: cancelled COD closes, nothing charged', () => {
+  const c = AI.autoClose({ ticket: tk({ category: 'change_cancel' }), order: { razorpay_order_id: 'IC-1', status: 'cancelled', amount_paise: 30000 } });
+  assert.strictEqual(c.ok, true);
+  assert.match(c.text, /nothing was charged/);
+});
+
+test('autoClose refuses unsettled or sensitive cases', () => {
+  assert.strictEqual(AI.autoClose({ ticket: tk(), order: refunded({ refund_state: 'PENDING' }) }).ok, false);
+  assert.strictEqual(AI.autoClose({ ticket: tk(), order: refunded({ refund_state: 'FAILED' }) }).ok, false);
+  assert.strictEqual(AI.autoClose({ ticket: tk(), order: refunded({ status: 'partially_refunded' }) }).ok, false);
+  assert.strictEqual(AI.autoClose({ ticket: tk(), order: refunded({ refund_amount_paise: 10000 }) }).ok, false);
+  assert.strictEqual(AI.autoClose({ ticket: tk({ category: 'damaged_wrong' }), order: refunded() }).ok, false);
+  assert.strictEqual(AI.autoClose({ ticket: tk({ status: 'waiting_customer' }), order: refunded() }).ok, false);
+  assert.strictEqual(AI.autoClose({ ticket: tk(), order: { status: 'cancelled', razorpay_payment_id: 'pay_x', amount_paise: 100, refund_state: 'PENDING' } }).ok, false);
+  assert.strictEqual(AI.autoClose({ ticket: tk(), order: { status: 'paid', razorpay_payment_id: 'pay_x' } }).ok, false);
+});

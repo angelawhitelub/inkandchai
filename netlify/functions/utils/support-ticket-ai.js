@@ -263,11 +263,47 @@ async function draft({ ticket, events, order, now = Date.now(), fetchImpl = fetc
   } finally { clearTimeout(timer); }
 }
 
+// ── Auto-close (owner, 3 Dec 2026: "such cases should be auto closed") ─────
+// Tickets whose order is already settled: fully refunded (refund completed),
+// or a cancelled cash-on-delivery order (nothing was charged). Only for topics
+// that a settled order answers; damage / missing / returns stay with a person.
+const CLOSE_TOPICS = new Set(['not_received', 'refund_payment', 'change_cancel', 'general', 'other']);
+const REFUND_DONE = new Set(['', 'COMPLETED', 'PROCESSED']);
+// Bump when the drafting prompt or its facts change: older drafts are written again.
+const DRAFT_V = 2;
+
+function autoClose({ ticket, order }) {
+  if (!ticket || !['open', 'in_progress'].includes(ticket.status)) return { ok: false, why: 'ticket not open' };
+  if (!CLOSE_TOPICS.has(ticket.category)) return { ok: false, why: 'topic needs a person' };
+  if (!order) return { ok: false, why: 'no order' };
+  const s = String(order.status || '').toLowerCase();
+  const state = String(order.refund_state || '').toUpperCase();
+  const paid = !!String(order.razorpay_payment_id || '').trim();
+  const id = order.razorpay_order_id;
+  if (paid && (s === 'refunded' || (s === 'cancelled' && (state === 'COMPLETED' || state === 'PROCESSED')))) {
+    if (!REFUND_DONE.has(state)) return { ok: false, why: `refund ${state.toLowerCase()}` };
+    if (s === 'cancelled' && !order.refund_amount_paise) return { ok: false, why: 'refund amount unknown' };
+    const amount = Number(order.refund_amount_paise) || Number(order.amount_paise) || 0;
+    if (!amount || (order.amount_paise && amount < Number(order.amount_paise))) return { ok: false, why: 'part refund' };
+    const when = order.refund_updated_at || order.refunded_at || order.refund_at || order.refund_issued_at;
+    const ref = order.refund_utr || order.refund_id || order.phonepe_refund_id || '';
+    return { ok: true, kind: 'refunded', text: [
+      `Your order ${id} was cancelled and a full refund of ${inr(amount)} was issued${when ? ` on ${fmtDay(when)}` : ''} to your original payment method${ref ? ` (refund reference ${ref})` : ''}.`,
+      'Banks usually take 5-7 business days to show it in your account.',
+      'If you cannot see it after that, reply to this ticket with a screenshot of your statement and we will trace it with the bank for you.',
+    ].join(' ') };
+  }
+  if (!paid && s === 'cancelled') {
+    return { ok: true, kind: 'cod_cancelled', text: `Your order ${id} was cancelled. As it was cash on delivery, nothing was charged, so there is nothing to refund. If you would still like the book, you are welcome to place a new order at https://inkandchai.in, and if anything else is wrong, just reply to this ticket.` };
+  }
+  return { ok: false, why: 'order not settled' };
+}
+
 /** Key of the customer message a suggestion answers. */
 const messageKey = (t) => String(t.last_customer_at || t.created_at || '');
 
 module.exports = {
   MODEL, STORE, SETTINGS_KEY, ORDER_COLUMNS, NEVER_AUTO,
   orderStage, orderSummary, trackUrl, needsReply, lastStaffReplies,
-  autoEligible, autoReplyText, cancelOption, factsText, draft, messageKey, MAX_UNSHIPPED_AUTO_DAYS, RULES,
+  autoEligible, autoReplyText, cancelOption, factsText, draft, messageKey, MAX_UNSHIPPED_AUTO_DAYS, RULES, autoClose, DRAFT_V,
 };

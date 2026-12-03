@@ -141,7 +141,7 @@ async function readSuggestion(deps, ticket) {
   if (!st || ticket.status === 'closed') return null;
   try {
     const s = await st.get(`s:${ticket.id}`, { type: 'json' });
-    return s && s.for === AI.messageKey(ticket) ? s : null;
+    return s && s.for === AI.messageKey(ticket) && (s.v === AI.DRAFT_V || s.sent_at) ? s : null;
   } catch { return null; }
 }
 
@@ -154,7 +154,7 @@ async function suggest(deps, body, now) {
   let hold = null;
   try { hold = order ? (await require('./utils/preorder-hold').preorderChecker(deps.db, now))(order) : null; } catch { hold = null; }
   const elig = AI.autoEligible({ ticket, order, intent: d.intent, now });
-  const rec = { for: AI.messageKey(ticket), at: new Date(now).toISOString(), rules: AI.RULES, ...d, auto_ok: elig.ok, auto_why: elig.why || null,
+  const rec = { for: AI.messageKey(ticket), at: new Date(now).toISOString(), rules: AI.RULES, v: AI.DRAFT_V, ...d, auto_ok: elig.ok, auto_why: elig.why || null,
     auto_text: elig.ok ? AI.autoReplyText({ ticket, order, now, hold }) : null };
   const st = aiStore(deps);
   if (st) await st.setJSON(`s:${ticket.id}`, rec, { ttl: 30 * 86400 }).catch(() => {});
@@ -165,12 +165,15 @@ async function aiSettings(deps, body, event) {
   const st = aiStore(deps);
   if (!st) return json(503, { error: 'Storage is not available' });
   const cur = (await st.get(AI.SETTINGS_KEY, { type: 'json' }).catch(() => null)) || { auto: false };
-  if (body.auto === undefined) return json(200, { ok: true, settings: cur });
+  if (body.auto === undefined && body.close === undefined) return json(200, { ok: true, settings: cur });
   // Only the owner turns automatic replies on or off.
   // A legacy admin key is owner access; a signed staff token is not.
   const p = getAdminPayload(event);
   if (p && p.role && p.role !== 'owner') return json(403, { error: 'Only the owner can change this.' });
-  const next = { auto: body.auto === true, changed_at: new Date().toISOString() };
+  const next = { ...cur,
+    ...(body.auto !== undefined ? { auto: body.auto === true } : {}),
+    ...(body.close !== undefined ? { close: body.close === true } : {}),
+    changed_at: new Date().toISOString() };
   await st.setJSON(AI.SETTINGS_KEY, next);
   return json(200, { ok: true, settings: next });
 }

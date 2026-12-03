@@ -28,7 +28,8 @@ const CORS = {
   'Cache-Control': 'no-store',
 };
 const json = (statusCode, body) => ({ statusCode, headers: CORS, body: JSON.stringify(body) });
-const MAX_PER_RUN = 20;
+const MAX_PER_RUN = 30;
+const CLOSE_PER_RUN = 30;
 const PREVIEW_MAX = 8;
 
 async function run(deps, { dryRun }) {
@@ -53,14 +54,44 @@ async function run(deps, { dryRun }) {
   let holdFor = () => null;
   try { holdFor = await (deps.preorderChecker || require('./utils/preorder-hold').preorderChecker)(deps.db, now); } catch (e) { console.warn('[ticket-ai] holds unreadable:', e.message); }
 
-  const out = { auto: !!settings.auto, waiting: waiting.length, drafted: [], sent: [], would_send: [], failed: [], already: 0 };
+  const out = { auto: !!settings.auto, close: !!settings.close, waiting: waiting.length, drafted: [], sent: [], would_send: [], closed: [], would_close: [], failed: [], already: 0 };
+
+  // Auto-close: tickets whose order is already settled (utils/support-ticket-ai autoClose).
+  const closedIds = new Set();
+  if (settings.close || dryRun) {
+    const orderIds = [...new Set((tickets || []).map((t) => t.order_id).filter((x) => x && !/^ENQ-/.test(x)))];
+    const orders = new Map();
+    for (let i = 0; i < orderIds.length; i += 100) {
+      const { data, error: oe } = await deps.db.from('orders').select('*').in('razorpay_order_id', orderIds.slice(i, i + 100));
+      if (oe) throw new Error(`orders: ${oe.message}`);
+      for (const o of data || []) orders.set(o.razorpay_order_id, o);
+    }
+    let left = dryRun ? 500 : CLOSE_PER_RUN;
+    for (const t of tickets || []) {
+      if (left <= 0) break;
+      const c = AI.autoClose({ ticket: t, order: orders.get(t.order_id) });
+      if (!c.ok) continue;
+      left -= 1;
+      if (dryRun) { out.would_close.push({ ticket: t.ticket_no, kind: c.kind, text: c.text }); closedIds.add(t.id); continue; }
+      try {
+        const res = await A.staffClose(deps, { id: t.id, resolution: c.text });
+        if (res.status !== 200) { out.failed.push({ ticket: t.ticket_no, error: res.body && res.body.error }); continue; }
+        await deps.db.from('support_ticket_events').insert({ ticket_id: t.id, actor: 'system', kind: 'note', internal: true,
+          body: `🤖 Closed automatically: the order is already ${c.kind === 'refunded' ? 'fully refunded' : 'cancelled (cash on delivery, nothing charged)'}. The customer can reply to reopen it.`,
+          attachments: [], created_at: new Date(now + 1).toISOString() }).then(() => {}, () => {});
+        out.closed.push(t.ticket_no);
+        closedIds.add(t.id);
+      } catch (e) { out.failed.push({ ticket: t.ticket_no, error: e.message }); }
+    }
+  }
   let budget = dryRun ? PREVIEW_MAX : MAX_PER_RUN;     // new AI drafts (OpenAI calls)
   let recheck = dryRun ? 300 : 60;                     // re-checks of stored drafts (no AI)
   for (const t of waiting) {
     if (budget <= 0 && recheck <= 0) break;
+    if (closedIds.has(t.id)) continue;
     const key = `s:${t.id}`;
     const have = await store.get(key, { type: 'json' }).catch(() => null);
-    if (have && have.for === AI.messageKey(t)) {
+    if (have && have.for === AI.messageKey(t) && have.v === AI.DRAFT_V) {
       // Drafted while auto was off and judged safe then: re-check against the
       // order as it is NOW and send the fact template (owner switched auto on).
       if (!(settings.auto || dryRun) || have.sent_at || (!have.auto_ok && have.rules === AI.RULES) || recheck <= 0) { out.already += 1; continue; }
@@ -91,7 +122,7 @@ async function run(deps, { dryRun }) {
       const { data: order } = await deps.db.from('orders').select('*').eq('razorpay_order_id', t.order_id).limit(1).maybeSingle();
       const d = await (deps.aiDraft || AI.draft)({ ticket: t, events, order, now });
       const elig = AI.autoEligible({ ticket: t, order, intent: d.intent, now });
-      const rec = { for: AI.messageKey(t), at: new Date(now).toISOString(), rules: AI.RULES, ...d, auto_ok: elig.ok, auto_why: elig.why || null,
+      const rec = { for: AI.messageKey(t), at: new Date(now).toISOString(), rules: AI.RULES, v: AI.DRAFT_V, ...d, auto_ok: elig.ok, auto_why: elig.why || null,
         auto_text: elig.ok ? AI.autoReplyText({ ticket: t, order, now, hold: order ? holdFor(order) : null }) : null };
       const row = { ticket: t.ticket_no, intent: d.intent, summary: d.summary, auto_ok: elig.ok, why: elig.why || null };
       if (dryRun) { out.drafted.push(row); if (elig.ok) out.would_send.push({ ticket: t.ticket_no, text: rec.auto_text }); continue; }
