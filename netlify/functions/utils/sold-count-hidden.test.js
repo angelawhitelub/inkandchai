@@ -25,14 +25,16 @@ const soldCounts = require('../sold-counts').handler;
 const admin = require('../admin-search-hidden').handler;
 
 test('hiding a sold count drops it from sold-counts only, and the search/browse lists are untouched', async () => {
-  blobs.set('catalog:lifetime-sales', { counts: { 'loved-book': 120, 'quiet-book': 45 } });
+  blobs.set('catalog:lifetime-sales', { counts: { 'loved-book': 120, 'quiet-book': 45 }, yesterday: { day: '2026-12-03', counts: { 'loved-book': 4, 'quiet-book': 3 } } });
   const post = (body) => admin({ httpMethod: 'POST', body: JSON.stringify(body) }).then((r) => ({ status: r.statusCode, body: JSON.parse(r.body) }));
   const r = await post({ slug: '/product/quiet-book/', hidden: true, title: 'Quiet Book', scope: 'sold' });
   assert.equal(r.status, 200);
   assert.equal(r.body.hidden, true);
   assert.ok(purged.some((u) => u.endsWith('/.netlify/functions/sold-counts')));
-  const counts = JSON.parse((await soldCounts()).body).counts;
-  assert.deepEqual(counts, { 'loved-book': 120 });
+  // Cards get the monthly label only (owner, 4 Dec 2026), never the real count.
+  const out = JSON.parse((await soldCounts()).body);
+  assert.deepEqual(out.month, { 'loved-book': '100+' });
+  assert.equal(out.counts, undefined);
   assert.deepEqual(await H.readHidden(), []);
   assert.deepEqual(await H.browse.readHidden(), []);
   const one = await admin({ httpMethod: 'GET', queryStringParameters: { scope: 'sold', slug: 'quiet-book' } });
