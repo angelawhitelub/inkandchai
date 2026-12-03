@@ -49,41 +49,50 @@ async function run(deps, { dryRun }) {
   const replies = AI.lastStaffReplies(evRows);
   const waiting = (tickets || []).filter((t) => AI.needsReply(t, replies.get(t.id)));
 
+  // Pre-order / handling-time holds give the planned dispatch date for the reply.
+  let holdFor = () => null;
+  try { holdFor = await (deps.preorderChecker || require('./utils/preorder-hold').preorderChecker)(deps.db, now); } catch (e) { console.warn('[ticket-ai] holds unreadable:', e.message); }
+
   const out = { auto: !!settings.auto, waiting: waiting.length, drafted: [], sent: [], would_send: [], failed: [], already: 0 };
-  let budget = dryRun ? PREVIEW_MAX : MAX_PER_RUN;
+  let budget = dryRun ? PREVIEW_MAX : MAX_PER_RUN;     // new AI drafts (OpenAI calls)
+  let recheck = dryRun ? 300 : 60;                     // re-checks of stored drafts (no AI)
   for (const t of waiting) {
-    if (budget <= 0) break;
+    if (budget <= 0 && recheck <= 0) break;
     const key = `s:${t.id}`;
     const have = await store.get(key, { type: 'json' }).catch(() => null);
     if (have && have.for === AI.messageKey(t)) {
       // Drafted while auto was off and judged safe then: re-check against the
       // order as it is NOW and send the fact template (owner switched auto on).
-      if (!(settings.auto || dryRun) || !have.auto_ok || have.sent_at) { out.already += 1; continue; }
-      budget -= 1;
+      if (!(settings.auto || dryRun) || have.sent_at || (!have.auto_ok && have.rules === AI.RULES) || recheck <= 0) { out.already += 1; continue; }
+      recheck -= 1;
       try {
-        const { data: order } = await deps.db.from('orders').select(AI.ORDER_COLUMNS).eq('razorpay_order_id', t.order_id).limit(1).maybeSingle();
+        const { data: order } = await deps.db.from('orders').select('*').eq('razorpay_order_id', t.order_id).limit(1).maybeSingle();
         const elig = AI.autoEligible({ ticket: t, order, intent: have.intent, now });
-        if (!elig.ok) { out.already += 1; continue; }
-        const text = AI.autoReplyText({ ticket: t, order });
+        if (!elig.ok) {
+          if (!dryRun) await store.setJSON(key, { ...have, auto_ok: false, auto_why: elig.why, rules: AI.RULES }, { ttl: 30 * 86400 }).catch(() => {});
+          out.already += 1; continue;
+        }
+        const text = AI.autoReplyText({ ticket: t, order, now, hold: order ? holdFor(order) : null });
         if (dryRun) { out.would_send.push({ ticket: t.ticket_no, text }); continue; }
         const res = await A.staffReply(deps, { id: t.id, message: text, status: 'in_progress' });
         if (res.status !== 200) { out.failed.push({ ticket: t.ticket_no, error: res.body && res.body.error }); continue; }
         await deps.db.from('support_ticket_events').insert({ ticket_id: t.id, actor: 'system', kind: 'note', internal: true,
           body: '🤖 The reply above was sent automatically (order on its way, fresh courier scan).', attachments: [], created_at: new Date(now + 1).toISOString() })
           .then(() => {}, () => {});
-        await store.setJSON(key, { ...have, auto_text: text, sent_at: new Date(now).toISOString() }, { ttl: 30 * 86400 });
+        await store.setJSON(key, { ...have, auto_ok: true, auto_text: text, rules: AI.RULES, sent_at: new Date(now).toISOString() }, { ttl: 30 * 86400 });
         out.sent.push(t.ticket_no);
       } catch (e) { out.failed.push({ ticket: t.ticket_no, error: e.message }); }
       continue;
     }
+    if (budget <= 0) continue;
     budget -= 1;
     try {
       const events = await A.loadEvents(deps, t.id);
-      const { data: order } = await deps.db.from('orders').select(AI.ORDER_COLUMNS).eq('razorpay_order_id', t.order_id).limit(1).maybeSingle();
+      const { data: order } = await deps.db.from('orders').select('*').eq('razorpay_order_id', t.order_id).limit(1).maybeSingle();
       const d = await (deps.aiDraft || AI.draft)({ ticket: t, events, order, now });
       const elig = AI.autoEligible({ ticket: t, order, intent: d.intent, now });
-      const rec = { for: AI.messageKey(t), at: new Date(now).toISOString(), ...d, auto_ok: elig.ok, auto_why: elig.why || null,
-        auto_text: elig.ok ? AI.autoReplyText({ ticket: t, order }) : null };
+      const rec = { for: AI.messageKey(t), at: new Date(now).toISOString(), rules: AI.RULES, ...d, auto_ok: elig.ok, auto_why: elig.why || null,
+        auto_text: elig.ok ? AI.autoReplyText({ ticket: t, order, now, hold: order ? holdFor(order) : null }) : null };
       const row = { ticket: t.ticket_no, intent: d.intent, summary: d.summary, auto_ok: elig.ok, why: elig.why || null };
       if (dryRun) { out.drafted.push(row); if (elig.ok) out.would_send.push({ ticket: t.ticket_no, text: rec.auto_text }); continue; }
       if (settings.auto && elig.ok) {

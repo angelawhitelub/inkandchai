@@ -108,21 +108,61 @@ function lastStaffReplies(events) {
 }
 
 const STATUS_INTENTS = new Set(['where_is_order', 'delivery_date']);
+// Owner, 3 Dec 2026: "allow auto replies for not shipped orders too".
+const NOT_SHIPPED_INTENTS = new Set(['where_is_order', 'delivery_date', 'not_shipped_delay']);
+const MAX_UNSHIPPED_AUTO_DAYS = 14;   // older than this, a person looks at it
+// Bump when autoEligible changes: stored drafts judged under older rules are judged again.
+const RULES = 2;
 
 /** May this ticket be answered without a person? (The model never decides this.) */
 function autoEligible({ ticket, order, intent, now = Date.now() }) {
   if (!ticket || NEVER_AUTO.has(ticket.category)) return { ok: false, why: 'topic needs a person' };
-  if (!STATUS_INTENTS.has(intent)) return { ok: false, why: 'not a plain status question' };
   const st = orderStage(order, now);
-  if (st.code !== 'moving') return { ok: false, why: `order is "${st.label}"` };
-  const at = order.last_courier_status_at ? new Date(order.last_courier_status_at).getTime() : 0;
-  if (!at || now - at > FRESH_SCAN_MS) return { ok: false, why: 'no courier scan in the last 3 days' };
-  return { ok: true };
+  if (st.code === 'moving') {
+    if (!STATUS_INTENTS.has(intent)) return { ok: false, why: 'not a plain status question' };
+    const at = order.last_courier_status_at ? new Date(order.last_courier_status_at).getTime() : 0;
+    if (!at || now - at > FRESH_SCAN_MS) return { ok: false, why: 'no courier scan in the last 3 days' };
+    return { ok: true, kind: 'moving' };
+  }
+  if (st.code === 'not_shipped' || st.code === 'booked') {
+    if (!NOT_SHIPPED_INTENTS.has(intent)) return { ok: false, why: 'not a plain status question' };
+    if (/^IC-R-/i.test(String(order.razorpay_order_id || ''))) return { ok: false, why: 'replacement order' };
+    if (order.cancellation_requested_at || order.late_cancel_at) return { ok: false, why: 'a cancel request is open' };
+    const days = Math.floor((now - new Date(order.created_at).getTime()) / DAY);
+    if (!(days <= MAX_UNSHIPPED_AUTO_DAYS)) return { ok: false, why: `not shipped for ${days} days` };
+    return { ok: true, kind: 'not_shipped' };
+  }
+  return { ok: false, why: `order is "${st.label}"` };
+}
+
+const inr = (paise) => `₹${Math.round((Number(paise) || 0) / 100)}`;
+const MY_ORDERS = 'https://inkandchai.in/?orders=1';
+
+/**
+ * Can the customer cancel this from My Orders right now? Mirrors get-my-orders:
+ * the unpicked rule, then a booked COD order 7+ days old. COD that is not
+ * booked yet has cancel-order's own button.
+ */
+function cancelOption(order, now = Date.now()) {
+  const U = require('./unpicked-cancel');
+  let uc = U.quoteUnpickedCancel(order, now);
+  if (!uc.eligible) {
+    const any = U.quoteUnpickedCancel(order, now, { anyPayment: true });
+    if (any.eligible && any.hasAwb) uc = any;
+  }
+  if (uc.eligible) return { now: true, refundPaise: uc.refundPaise, partialCod: uc.partialCod };
+  const s = String(order.status || '').toLowerCase();
+  const paid = !!String(order.razorpay_payment_id || '').trim();
+  if (!paid && ['cod_pending', 'confirmed'].includes(s) && !String(order.tracking_id || '').trim()) return { now: true, refundPaise: 0, cod: true };
+  if (paid && uc.reason === 'too_soon') return { from: U.unpickedCancelFrom(order) };
+  return null;
 }
 
 /** The only text ever sent automatically: facts from the order, nothing invented. */
-function autoReplyText({ ticket, order }) {
+function autoReplyText({ ticket, order, now = Date.now(), hold = null }) {
   const first = String(ticket.customer_name || '').trim().split(/\s+/)[0] || 'there';
+  const st = orderStage(order, now);
+  if (st.code !== 'moving') return notShippedText({ first, order, now, hold });
   const lines = [
     `Hi ${first}, thank you for writing to us.`,
     `Your order ${order.razorpay_order_id} is on its way with ${order.courier_name || 'the courier'}${order.tracking_id ? ` (AWB ${order.tracking_id})` : ''}.`,
@@ -131,6 +171,32 @@ function autoReplyText({ ticket, order }) {
     'Delivery usually takes 1-2 business days in Delhi NCR, 2-3 in other metros and 3-5 elsewhere, counted from dispatch.',
     'If it does not reach you in that time, just reply here and we will chase the courier for you.',
   ];
+  return lines.join('\n');
+}
+
+function notShippedText({ first, order, now, hold }) {
+  const id = order.razorpay_order_id;
+  const lines = [`Hi ${first}, thank you for writing to us, and sorry for the wait.`];
+  if (hold && hold.release) {
+    const books = (hold.titles || []).map((t) => String(t).replace(/\s\+\d+ days?$/, '')).filter(Boolean);
+    const what = books.length ? books.join(', ') : 'a book in it';
+    lines.push(hold.kind === 'preorder'
+      ? `Your order ${id} (placed ${fmtDay(order.created_at)}) includes ${what}, a pre-order: it is handed to the courier from ${fmtDay(hold.release)}, once it is released.`
+      : `Your order ${id} (placed ${fmtDay(order.created_at)}) includes ${what}, which needs extra preparation time, so it is planned to be handed to the courier on ${fmtDay(hold.release)}. This is planned, not a delay.`);
+    lines.push('Delivery time counts from that date, and you will get the tracking link by email and WhatsApp as soon as it ships.');
+  } else {
+    lines.push(`Your order ${id} (placed ${fmtDay(order.created_at)}) has not been handed to the courier yet. This almost always means a book in it is still on its way to us from the publisher.`);
+    lines.push('We ship it as soon as it arrives, and you will get the tracking link by email and WhatsApp.');
+  }
+  const c = cancelOption(order, now);
+  if (c && c.now && c.refundPaise > 0) {
+    lines.push(`If you would rather not wait, you can cancel it now and get ${c.partialCod ? 'the advance you paid' : 'a full refund of'} ${inr(c.refundPaise)} back: sign in at ${MY_ORDERS} (My Orders), open this order and cancel it. The refund goes back to your original payment method.`);
+  } else if (c && c.now) {
+    lines.push(`As it is cash on delivery, nothing has been charged. If you would rather not wait, you can cancel it from My Orders: ${MY_ORDERS}`);
+  } else if (c && c.from && c.from > now) {
+    lines.push(`If it has still not been picked up by ${fmtDay(c.from)}, you can cancel it from My Orders (${MY_ORDERS}) for a full refund.`);
+  }
+  lines.push('If you have any other question, just reply here.');
   return lines.join('\n');
 }
 
@@ -200,5 +266,5 @@ const messageKey = (t) => String(t.last_customer_at || t.created_at || '');
 module.exports = {
   MODEL, STORE, SETTINGS_KEY, ORDER_COLUMNS, NEVER_AUTO,
   orderStage, orderSummary, trackUrl, needsReply, lastStaffReplies,
-  autoEligible, autoReplyText, factsText, draft, messageKey,
+  autoEligible, autoReplyText, cancelOption, factsText, draft, messageKey, MAX_UNSHIPPED_AUTO_DAYS, RULES,
 };

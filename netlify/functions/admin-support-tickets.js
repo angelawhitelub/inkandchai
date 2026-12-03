@@ -149,11 +149,13 @@ async function suggest(deps, body, now) {
   const { data: ticket } = await deps.db.from('support_tickets').select('*').eq('id', body.id).maybeSingle();
   if (!ticket) return json(404, { error: 'Ticket not found' });
   const events = await A.loadEvents(deps, ticket.id);
-  const { data: order } = await deps.db.from('orders').select(AI.ORDER_COLUMNS).eq('razorpay_order_id', ticket.order_id).limit(1).maybeSingle();
+  const { data: order } = await deps.db.from('orders').select('*').eq('razorpay_order_id', ticket.order_id).limit(1).maybeSingle();
   const d = await (deps.aiDraft || AI.draft)({ ticket, events, order, now });
+  let hold = null;
+  try { hold = order ? (await require('./utils/preorder-hold').preorderChecker(deps.db, now))(order) : null; } catch { hold = null; }
   const elig = AI.autoEligible({ ticket, order, intent: d.intent, now });
-  const rec = { for: AI.messageKey(ticket), at: new Date(now).toISOString(), ...d, auto_ok: elig.ok, auto_why: elig.why || null,
-    auto_text: elig.ok ? AI.autoReplyText({ ticket, order }) : null };
+  const rec = { for: AI.messageKey(ticket), at: new Date(now).toISOString(), rules: AI.RULES, ...d, auto_ok: elig.ok, auto_why: elig.why || null,
+    auto_text: elig.ok ? AI.autoReplyText({ ticket, order, now, hold }) : null };
   const st = aiStore(deps);
   if (st) await st.setJSON(`s:${ticket.id}`, rec, { ttl: 30 * 86400 }).catch(() => {});
   return json(200, { ok: true, suggestion: rec });

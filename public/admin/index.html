@@ -4121,7 +4121,7 @@ async function tkLoadAiBar() {
     const owner = typeof adminRole === 'undefined' || adminRole === 'owner';
     bar.style.display = '';
     bar.innerHTML = '🤖 <strong>AI helper</strong>: every ticket waiting on us gets a suggested reply (open the ticket → <em>Use this reply</em>). '
-      + 'Automatic replies (only "where is my order?" on orders moving with a fresh courier scan, facts only): '
+      + 'Automatic replies (only "where is my order?": moving with a fresh courier scan, or not shipped yet within 14 days, with the dispatch date and the cancel option My Orders really offers; facts only): '
       + (on ? '<strong style="color:#6dbf6d;">ON</strong>' : '<strong>OFF</strong>')
       + (owner ? ' <button class="btn-outline" style="margin-left:.4rem;" onclick="tkSetAuto(' + (!on) + ', this)">' + (on ? 'Turn off' : 'Turn on') + '</button>'
         + ' <button class="btn-outline" onclick="tkAiPreview(this)">Preview</button>' : '');
@@ -4129,7 +4129,7 @@ async function tkLoadAiBar() {
 }
 
 async function tkSetAuto(on, btn) {
-  if (on && !confirm('Turn ON automatic replies?\n\nOnly plain "where is my order?" tickets whose order is moving with a courier scan from the last 3 days get an automatic email reply: order ID, courier, AWB, latest scan and the tracking link. Refunds, damage, missing books, returns and everything else stay with the team.')) return;
+  if (on && !confirm('Turn ON automatic replies?\n\nOnly plain "where is my order?" tickets get an automatic email reply: orders moving with a courier scan from the last 3 days (courier, AWB, latest scan, tracking link) and orders not shipped yet within 14 days of ordering (planned dispatch date if the book has extra handling time, and the cancel option My Orders offers). Refunds, damage, missing books, returns and everything else stay with the team.')) return;
   btn.disabled = true;
   try {
     const res = await adminFetch(TK_API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'ai_settings', auto: on }) });
