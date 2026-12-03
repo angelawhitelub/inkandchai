@@ -16,14 +16,16 @@ async function findCandidates(client, raw, catalogOnly=false) {
   }
   let exact=base();
   for(const term of terms)exact=exact.or(`title.ilike.%${pattern(term)}%,author.ilike.%${pattern(term)}%`);
-  const first=await exact.limit(240);if(first.error)throw first.error;
-  const rows=first.data||[];
-  if(rows.length>=24)return rows;
   // Broader candidates support partial titles and misspellings. Relevance is
   // checked in JS, so matching a short fragment alone never becomes a result.
+  // Both queries start together: run one after the other they cost two
+  // database round trips per keystroke (0.5-1.7 s from the Worker, 4 Dec 2026).
   const fragments=[...new Set(terms.filter(w=>w.length>=3).flatMap(w=>[pattern(w),...(w.length>=5?[w.slice(0,3),w.slice(-3)]:[])]))];
-  if(!fragments.length)return rows;
-  const extra=await base().or(fragments.flatMap(w=>[`title.ilike.%${w}%`,`author.ilike.%${w}%`]).join(',')).limit(240);
+  const broad=fragments.length?base().or(fragments.flatMap(w=>[`title.ilike.%${w}%`,`author.ilike.%${w}%`]).join(',')).limit(240):null;
+  const [first,extra]=await Promise.all([exact.limit(240),broad||Promise.resolve(null)]);
+  if(first.error)throw first.error;
+  const rows=first.data||[];
+  if(rows.length>=24||!extra)return rows;
   if(extra.error)throw extra.error;
   const seen=new Set(rows.map(r=>r.slug));
   for(const row of extra.data||[])if(!seen.has(row.slug)){seen.add(row.slug);rows.push(row);}
