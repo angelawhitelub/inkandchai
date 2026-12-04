@@ -72,11 +72,11 @@ const model = M.train(tr.X, tr.y);
 const gbm = M.trainGbm(tr.X, tr.y);
 
 /** Of the top K books each day, how many really broke out (precision), and how many breakouts were caught (recall). */
-function evaluate(scoreFn, K = 20) {
+function evaluate(scoreFn, K = 20, keep = () => true) {
   let hits = 0, picked = 0, found = 0, total = 0;
   for (const s of testS) {
-    const ranked = s.X.map((x, i) => ({ i, sc: scoreFn(x) })).sort((a, b) => b.sc - a.sc).slice(0, K);
-    const pos = s.y.reduce((a, b) => a + b, 0);
+    const ranked = s.X.map((x, i) => ({ i, sc: scoreFn(x) })).filter((r) => keep(s.X[r.i])).sort((a, b) => b.sc - a.sc).slice(0, K);
+    const pos = s.y.filter((v, i) => keep(s.X[i])).reduce((a, b) => a + b, 0);
     const h = ranked.filter((r) => s.y[r.i]).length;
     hits += h; picked += ranked.length; found += h; total += pos;
   }
@@ -88,6 +88,14 @@ const results = {
   gbm: evaluate((x) => M.predict(gbm, x).p),
   rule_most_copies_this_week: evaluate((x) => x[idx('u7')] + 1e-3 * x[idx('u3')]),
   rule_fastest_growing: evaluate((x) => x[idx('week_vs_month')] + 0.01 * x[idx('u7')]),
+};
+// "Upcoming" only: books not already selling 4+ a day (they cannot double).
+const small = (x) => Math.expm1(x[idx('u28')]) < M.UPCOMING_MAX_U28;
+results.upcoming_only = {
+  logistic: evaluate((x) => M.predict(model, x).p, 20, small),
+  gbm: evaluate((x) => M.predict(gbm, x).p, 20, small),
+  rule_most_copies_this_week: evaluate((x) => x[idx('u7')] + 1e-3 * x[idx('u3')], 20, small),
+  rule_fastest_growing: evaluate((x) => x[idx('week_vs_month')] + 0.01 * x[idx('u7')], 20, small),
 };
 const base = testS.flatMap((s) => s.y);
 results.breakout_rate = +(base.reduce((a, b) => a + b, 0) / Math.max(1, base.length)).toFixed(4);

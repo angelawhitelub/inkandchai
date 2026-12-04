@@ -75,6 +75,11 @@ test('breakout model: features, label and a shipped model that scores', () => {
   const lifted = BM.scoreAll(model, S, t, { limit: 2, trend: new Map([['author:a', 1]]) });
   assert.strictEqual(lifted[0].slug, 'steady');
   assert.match(lifted[0].why[0], /in the news/);
+  // A book already selling 4+ a day is not "upcoming" and stays off the list.
+  for (let n = 12; n < 40; n++) for (let k = 0; k < 5; k++) rows.push({ at: day(n), status: 'delivered', items: [{ slug: 'big', author: 'C', qty: 1 }] });
+  const S2 = BM.buildSeries(rows);
+  assert.ok(!BM.scoreAll(model, S2, t, { limit: 10 }).some((b) => b.slug === 'big'));
+  assert.ok(BM.scoreAll(model, S2, t, { limit: 10, maxU28: Infinity }).some((b) => b.slug === 'big'));
 });
 
 test('the job is registered everywhere a cron needs to be', () => {

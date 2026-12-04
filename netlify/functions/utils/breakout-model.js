@@ -22,6 +22,8 @@ const DAY = 86400e3;
 const IST = 5.5 * 3600e3;
 const MIN_UNITS = 12;          // a breakout is at least this many copies in 14 days
 const HORIZON = 14;
+// Already a bestseller (4+ copies a day over 4 weeks): not "upcoming", left out of the list.
+const UPCOMING_MAX_U28 = 120;
 
 // Orders that are not demand: free replacements and clones, and cancelled orders
 // (duplicates, test and fake orders are cancelled).
@@ -308,11 +310,13 @@ function predict(model, x) {
  * Score every active book on day t. Returns the top `limit`, best first:
  * [{ slug, p, why, u7, u28, author }].
  */
-function scoreAll(model, S, t, { trend = new Map(), limit = 30, exclude = new Set() } = {}) {
+function scoreAll(model, S, t, { trend = new Map(), limit = 30, exclude = new Set(), maxU28 = UPCOMING_MAX_U28 } = {}) {
   const aIdx = authorIndex(S);
   const out = [];
   for (const slug of activeSlugs(S, t)) {
     if (exclude.has(slug)) continue;
+    // Already a bestseller: we know about it, it is not "upcoming".
+    if (sumRange(S.days.get(slug), t - 28, t) >= maxU28) continue;
     const a = S.author.get(slug);
     const r = predict(model, features(S, slug, t, { aIdx }));
     // Outside news (trend radar) is not in the learned weights: we have no
@@ -325,7 +329,7 @@ function scoreAll(model, S, t, { trend = new Map(), limit = 30, exclude = new Se
 }
 
 module.exports = {
-  MIN_UNITS, HORIZON, FEATURES, FEATURE_NAMES, SKIP_STATUS,
+  MIN_UNITS, HORIZON, UPCOMING_MAX_U28, FEATURES, FEATURE_NAMES, SKIP_STATUS,
   istDay, dayIso, normAuthor, buildSeries, authorIndex, features, brokeOut, activeSlugs,
   sumRange, train, trainGbm, predict, scoreAll, sigmoid,
 };

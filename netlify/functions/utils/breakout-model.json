@@ -1,5 +1,5 @@
 {
-  "trained_at": "2026-12-04T21:43:11.608Z",
+  "trained_at": "2026-12-04T21:52:14.834Z",
   "history": "2026-04-30 .. 2026-12-05",
   "rows": 49912,
   "breakouts": 607,
@@ -24,6 +24,28 @@
       "precision_at_k": 0.124,
       "recall_at_k": 0.21,
       "k": 20
+    },
+    "upcoming_only": {
+      "logistic": {
+        "precision_at_k": 0.126,
+        "recall_at_k": 0.223,
+        "k": 20
+      },
+      "gbm": {
+        "precision_at_k": 0.114,
+        "recall_at_k": 0.202,
+        "k": 20
+      },
+      "rule_most_copies_this_week": {
+        "precision_at_k": 0.126,
+        "recall_at_k": 0.223,
+        "k": 20
+      },
+      "rule_fastest_growing": {
+        "precision_at_k": 0.119,
+        "recall_at_k": 0.21,
+        "k": 20
+      }
     },
     "breakout_rate": 0.0168,
     "test_window": "2026-10-10 .. 2026-11-21",
