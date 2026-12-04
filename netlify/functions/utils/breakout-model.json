@@ -1,0 +1,89 @@
+{
+  "trained_at": "2026-12-04T21:43:11.608Z",
+  "history": "2026-04-30 .. 2026-12-05",
+  "rows": 49912,
+  "breakouts": 607,
+  "definition": "next 14 days >= 12 copies and >= 2x the previous 14 days + 4",
+  "test": {
+    "logistic": {
+      "precision_at_k": 0.129,
+      "recall_at_k": 0.218,
+      "k": 20
+    },
+    "gbm": {
+      "precision_at_k": 0.124,
+      "recall_at_k": 0.21,
+      "k": 20
+    },
+    "rule_most_copies_this_week": {
+      "precision_at_k": 0.119,
+      "recall_at_k": 0.202,
+      "k": 20
+    },
+    "rule_fastest_growing": {
+      "precision_at_k": 0.124,
+      "recall_at_k": 0.21,
+      "k": 20
+    },
+    "breakout_rate": 0.0168,
+    "test_window": "2026-10-10 .. 2026-11-21",
+    "top20_per_day_breakouts": 11.8
+  },
+  "features": [
+    "u1",
+    "u3",
+    "u7",
+    "u28",
+    "week_vs_month",
+    "days3_vs_week",
+    "buyers7",
+    "age",
+    "is_new",
+    "author28",
+    "author_trend",
+    "bulk"
+  ],
+  "mean": [
+    0.11673,
+    0.2786,
+    0.52134,
+    1.25761,
+    -0.00613,
+    -0.00747,
+    0.5163,
+    3.50966,
+    0.23509,
+    0.41086,
+    0.00248,
+    0.00128
+  ],
+  "std": [
+    0.35092,
+    0.54694,
+    0.72123,
+    0.8561,
+    0.63254,
+    0.4964,
+    0.71289,
+    1.08146,
+    0.42406,
+    1.13141,
+    0.32658,
+    0.03579
+  ],
+  "weights": [
+    0.09203,
+    -1.08021,
+    -0.20829,
+    1.93632,
+    0.87905,
+    0.72501,
+    0.02739,
+    -0.17088,
+    -0.06339,
+    0.14785,
+    -0.03218,
+    -0.23729
+  ],
+  "bias": -0.88457
+}

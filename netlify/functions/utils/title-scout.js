@@ -34,6 +34,7 @@ const SOURCE_LABEL = {
   amazon_new_release: 'Amazon new release',
   customer_request: 'Customers asked',
   author_followup: 'Author sells here',
+  trend_spike: 'In the news',
 };
 
 // How far a nightly scout run goes (each search or product page is one fetch).
@@ -232,8 +233,18 @@ function scoreCandidate(c, { demand = null, units = new Map() } = {}) {
     reasons.push(`${d.customers} customer${d.customers === 1 ? '' : 's'} asked (${(d.sources || []).join(' + ') || 'requests'})`);
   }
 
+  // Trend radar (trend-radar-scheduled): the news is pushing this book now.
+  const tr = c.demand && c.demand.trend;
+  const age = tr && tr.day ? (Date.now() - Date.parse(tr.day)) / 86400e3 : 0;
+  if (tr && !(age > 30)) {
+    // News fades: full points for two weeks, half until a month, then none.
+    const ratio = Math.max(1, Number(tr.ratio) || 1);
+    score += Math.round(Math.min(40, 15 + 5 * Math.log2(ratio)) * (age > 14 ? 0.5 : 1));
+    reasons.push(`in the news: ${tr.topic} (${Math.round(ratio)}× usual readers)${tr.why ? ` — ${tr.why}` : ''}`);
+  }
+
   const rank = Number(c.best_rank);
-  if (rank > 0 && c.source !== 'customer_request' && c.source !== 'author_followup') {
+  if (rank > 0 && c.source !== 'customer_request' && c.source !== 'author_followup' && c.source !== 'trend_spike') {
     const weight = c.source === 'amazon_new_release' ? 0.7 : 1;
     score += Math.round(30 * weight * Math.max(0, 1 - (rank - 1) / 100));
     reasons.push(`#${rank} on Amazon ${c.source === 'amazon_new_release' ? 'new releases' : 'bestsellers'}${c.source_list ? ` (${c.source_list})` : ''}`);
@@ -300,7 +311,8 @@ async function rescorePending(supabase, { demand = [], units = new Map(), now = 
     if (canScore) {
       const d = demandFor(c, demand);
       const { score, reasons } = scoreCandidate(c, { demand: d, units });
-      const dem = d || c.demand || null;
+      // Customer demand is recomputed each night; a news reason (trend radar) is kept with it.
+      const dem = d ? { ...d, ...(c.demand && c.demand.trend ? { trend: c.demand.trend } : {}) } : (c.demand || null);
       scored.push({ ...c, score, score_reasons: reasons, demand: dem });
       const same = c.score === score && JSON.stringify(c.score_reasons || []) === JSON.stringify(reasons)
         && JSON.stringify(c.demand || null) === JSON.stringify(dem);

@@ -543,6 +543,13 @@
 [functions."title-scout-scheduled"]
   schedule = "30 21 * * *"
 
+# Trend radar: 02:45 UTC (08:15 IST). Wikipedia spikes from India + worldwide and
+# the news behind them -> books we sell to push, books we don't drafted into the
+# review queue (trend_spike), and the breakout model over our own orders.
+# Publishes nothing; one owner email when there is something to act on.
+[functions."trend-radar-scheduled"]
+  schedule = "45 2 * * *"
+
 # Nightly 03:30 IST: AI similarity vectors for "You may also like" (utils/ai-related.js).
 # Embeds only new or changed books; no messages, no product changes.
 [functions."ai-related-scheduled"]
