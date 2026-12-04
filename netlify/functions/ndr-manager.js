@@ -8,6 +8,11 @@
  *                                             sends those actions to XpressBees
  *   POST {action:'settings', auto?}           automatic sending switch (default OFF)
  *
+ * NimbusPost (owner, 5 Dec 2026): its open NDRs (GET /v2/ndr tab=pending_action)
+ * join the same list with courier 'nimbuspost', go through the same rules, and
+ * are sent one by one to POST /v2/ndr/{awb}/action (re-attempt, with a new
+ * phone or address when that is the action). We never send 'rto'.
+ *
  * Cron (hourly): reads the NDR list, keeps the AI reads, and only when the
  * switch is ON sends the actions marked automatic, once per AWB per attempt.
  */
@@ -39,11 +44,76 @@ function realDeps() {
     aiRead: (a) => N.aiRead(a),
     normalizePhone: (p) => require('./utils/whatsapp').normalizePhone(p),
     now: () => Date.now(),
+    ...npDeps(),
+  };
+}
+
+/** NimbusPost calls, or nothing when its API key is not set. */
+function npDeps() {
+  const np = require('./utils/nimbuspost-v2');
+  if (!np.configured()) return {};
+  const call = np.makeV2Caller();
+  return {
+    npNdrList: (o) => np.ndrList(call, o),
+    npNdrAction: (awb, body) => np.ndrAction(call, awb, body),
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+  };
+}
+
+const NP_GAP_MS = 1100;   // NimbusPost: 60 requests a minute per key
+// NimbusPost reason codes, used when a row has no remark text.
+const NP_CODES = {
+  UND01: 'Address Incomplete/Incorrect', UND02: 'COD amount not ready', UND03: 'Customer not Available', UND04: 'Customer not Contactable',
+  UND05: 'Customer Refused Delivery', UND06: 'Customer requested future delivery', UND07: 'Door/Premises/Office Closed', UND08: 'Entry Restricted Area',
+  UND09: 'Out of Delivery Area', UND10: 'Payment/Qty/Bill Dispute', UND11: 'Customer did not show ID card', UND12: 'Customer Requested Open Delivery',
+  UND13: 'Customer Requested Self Pickup', UND14: 'Customer Refused Delivery - OTP Verified', UND15: 'Delivery Exception', UND16: 'Local Holiday',
+  UND17: 'Act of God/Natural Calamity', UND18: 'Not Attempted', UND19: 'OTP Not Available',
+};
+
+/** A NimbusPost NDR row in the XpressBees shape the rules read. */
+function npToNdr(r) {
+  const hist = Array.isArray(r && r.reason_history) ? r.reason_history : [];
+  const lastCode = hist.length ? String(hist[hist.length - 1].remarks_code || hist[0].remarks_code || '') : String(r?.remarks_code || r?.failure_reason || '');
+  const when = Date.parse(r?.last_attempt_date || '') || null;
+  return {
+    awb_number: String(r?.awb || r?.awb_number || '').trim(),
+    event_date: when ? N.istDate(when) : '',
+    courier_remarks: String(r?.remarks || NP_CODES[lastCode] || lastCode || ''),
+    total_attempts: Number(r?.attempt_count) || 0,
+    courier: 'nimbuspost',
+    courier_name: String(r?.courier_name || r?.courier || ''),
+    np_actions: Array.isArray(r?.available_actions) ? r.available_actions.map(String) : null,
+    np_order: String(r?.order_id || r?.order_number || ''),
   };
 }
 
 async function allNdrs(deps, meta = {}) {
   const seen = new Map();
+  try {
+    await xbNdrs(deps, meta, seen);
+  } catch (e) {
+    // XpressBees down: still manage NimbusPost's, and say so on the page.
+    if (!deps.npNdrList) throw e;
+    meta.xb_error = String(e.message || e).slice(0, 200);
+  }
+  if (deps.npNdrList) {
+    try {
+      let added = 0;
+      for (const r of await deps.npNdrList({})) {
+        const n = npToNdr(r);
+        if (!n.awb_number || seen.has(n.awb_number)) continue;
+        seen.set(n.awb_number, n); added += 1;
+      }
+      meta.np = { count: added };
+    } catch (e) {
+      meta.np = { error: String(e.message || e).slice(0, 200) };
+    }
+  }
+  if (!meta.xb_error) await xbNdrsBackstop(deps, meta, seen);
+  return [...seen.values()];
+}
+
+async function xbNdrs(deps, meta, seen) {
   for (let page = 1; page <= MAX_PAGES; page += 1) {
     const rows = await deps.ndrList({ page, perPage: PER_PAGE });
     meta.pages = page;
@@ -61,6 +131,9 @@ async function allNdrs(deps, meta = {}) {
     if (rows && rows.length >= PER_PAGE && !fresh) meta.capped = seen.size;
     if (!rows || rows.length < PER_PAGE || !fresh) break;
   }
+}
+
+async function xbNdrsBackstop(deps, meta, seen) {
   // The plain list stops at 250 (3 Dec 2026), so also ask by AWB for our own
   // XpressBees parcels that look stuck at delivery and the list did not show.
   if (deps.db) {
@@ -170,9 +243,13 @@ async function build(deps, { aiBudget = AI_PER_RUN } = {}) {
       ai = await deps.aiRead({ ndr, order, messages: mine, now });
       if (ai) await deps.store.setJSON(aiKey, ai, { ttl: AI_TTL }).catch(() => {});
     }
-    const d = N.decide({ ndr, order, ai: ai || {}, now });
+    let d = N.decide({ ndr, order, ai: ai || {}, now });
+    // NimbusPost says per row what it will take; no re-attempt offered = nothing to send.
+    if (d.action && ndr.np_actions && !ndr.np_actions.includes('reattempt')) {
+      d = { action: null, why: `NimbusPost offers no re-attempt for this one (${ndr.np_actions.join(', ') || 'no actions'})`, auto: false, reason: d.reason };
+    }
     rows.push({
-      awb: ndr.awb_number, event_date: ndr.event_date, remark: ndr.courier_remarks || '', attempts: Number(ndr.total_attempts) || 0,
+      awb: ndr.awb_number, courier: ndr.courier || 'xpressbees', courier_name: ndr.courier_name || '', event_date: ndr.event_date, remark: ndr.courier_remarks || '', attempts: Number(ndr.total_attempts) || 0,
       order_id: order ? (order.razorpay_order_id || order.id) : null,
       customer: order ? String(order.customer_name || '') : '', phone: order ? N.last10(order.customer_phone) : '',
       address: order ? String(order.customer_address || '').slice(0, 300) : '',
@@ -185,7 +262,7 @@ async function build(deps, { aiBudget = AI_PER_RUN } = {}) {
       sent,
     });
   }
-  return { rows, ai_calls: aiCalls, capped: meta.capped || null, by_awb: meta.by_awb || null };
+  return { rows, ai_calls: aiCalls, capped: meta.capped || null, by_awb: meta.by_awb || null, np: meta.np || null, xb_error: meta.xb_error || null };
 }
 
 /** Checks one requested action before it goes to XpressBees. */
@@ -207,18 +284,27 @@ async function submit(deps, items, { by }) {
   const now = deps.now();
   const today = N.istDate(now);
   const awbs = [...new Set(items.map((it) => String(it.awb || '').trim()).filter(Boolean))];
-  const live = new Map((await ndrsFor(deps, awbs)).map((n) => [n.awb_number, n]));
+  const live = new Map();
+  let xbErr = null;
+  try { for (const n of await ndrsFor(deps, awbs)) live.set(n.awb_number, n); } catch (e) { xbErr = e; }
+  const rest = awbs.filter((a) => !live.has(a));
+  if (rest.length && deps.npNdrList) {
+    for (const r of await deps.npNdrList({ awbs: rest })) { const n = npToNdr(r); if (rest.includes(n.awb_number)) live.set(n.awb_number, n); }
+  }
+  if (xbErr && !live.size) throw xbErr;
   const results = [];
   const send = [];
+  const npSend = [];
   for (const it of items) {
     const ndr = live.get(String(it.awb || '').trim());
-    const bad = !ndr ? 'not in the XpressBees NDR list any more' : validItem(it, today);
+    const bad = !ndr ? 'not in the courier\'s NDR list any more' : validItem(it, today);
     if (bad) { results.push({ awb: it.awb, ok: false, message: bad }); continue; }
     const prior = await readRecord(deps.store, ndr.awb_number);
     if (N.covers(prior, ndr)) { results.push({ awb: it.awb, ok: false, message: `already sent (${prior.action}) after this failed attempt` }); continue; }
     const data = it.action === 're-attempt' ? { re_attempt_date: it.data.re_attempt_date }
       : it.action === 'change_phone' ? { phone: String(it.data.phone) }
       : { name: String(it.data.name).slice(0, 80), address_1: String(it.data.address_1).slice(0, 120), address_2: String(it.data.address_2 || '').slice(0, 120) };
+    if (ndr.courier === 'nimbuspost') { npSend.push({ ndr, action: it.action, data }); continue; }
     send.push({ ndr, payload: { awb: ndr.awb_number, action: it.action, action_data: data } });
   }
   for (let i = 0; i < send.length; i += 100) {
@@ -238,7 +324,24 @@ async function submit(deps, items, { by }) {
       results.push({ awb: s.ndr.awb_number, ...rec });
     }
   }
+  // NimbusPost: one call per AWB, kept under its 60-a-minute limit.
+  for (let i = 0; i < npSend.length; i += 1) {
+    const s = npSend[i];
+    if (i && deps.sleep) await deps.sleep(NP_GAP_MS);
+    let a;
+    try { a = await deps.npNdrAction(s.ndr.awb_number, npBody(s.action, s.data, today)); } catch (e) { a = { ok: false, message: String(e.message || e).slice(0, 200) }; }
+    const rec = { ok: !!a.ok, action: s.action, data: s.data, message: String(a.message || '').slice(0, 200), at: new Date(now).toISOString(), by, courier: 'nimbuspost' };
+    await deps.store.setJSON(N.recordKey(s.ndr.awb_number), { ...rec, event_date: s.ndr.event_date || null }, { ttl: 30 * 86400 }).catch(() => {});
+    results.push({ awb: s.ndr.awb_number, ...rec });
+  }
   return results;
+}
+
+/** Our action in NimbusPost's words. Every one is a re-attempt; we never send 'rto'. */
+function npBody(action, data, today) {
+  if (action === 're-attempt') return { action: 'reattempt', preferred_date: data.re_attempt_date };
+  if (action === 'change_phone') return { action: 'reattempt', preferred_date: N.addDays(today, 1), updated_phone: data.phone };
+  return { action: 'reattempt', preferred_date: N.addDays(today, 1), updated_address: { address: data.address_1, ...(data.address_2 ? { address_2: data.address_2 } : {}) }, remarks: `Deliver to ${data.name}` };
 }
 
 async function readSettings(deps) {
@@ -249,9 +352,9 @@ async function cronRun(deps) {
   const settings = await readSettings(deps);
   const { rows, ai_calls } = await build(deps);
   const ready = rows.filter((r) => r.action && r.auto && !(r.sent && r.sent.ok));
-  if (!settings.auto) return { auto: false, ndrs: rows.length, ready: ready.length, ai_calls };
+  if (!settings.auto) return { auto: false, ndrs: rows.length, np_ndrs: rows.filter((r) => r.courier === 'nimbuspost').length, ready: ready.length, ai_calls };
   const results = ready.length ? await submit(deps, ready.map((r) => ({ awb: r.awb, action: r.action, data: r.data })), { by: 'auto' }) : [];
-  return { auto: true, ndrs: rows.length, sent: results.filter((r) => r.ok).length, refused: results.filter((r) => !r.ok), ai_calls };
+  return { auto: true, ndrs: rows.length, np_ndrs: rows.filter((r) => r.courier === 'nimbuspost').length, sent: results.filter((r) => r.ok).length, refused: results.filter((r) => !r.ok), ai_calls };
 }
 
 exports.handler = async (event = {}, ctx, depsIn) => {
@@ -282,9 +385,9 @@ exports.handler = async (event = {}, ctx, depsIn) => {
   try { body = JSON.parse(event.body || '{}') || {}; } catch { return json(400, { error: 'Invalid JSON' }); }
   try {
     if (!body.action || body.action === 'list') {
-      const { rows, ai_calls, capped, by_awb } = await build(deps);
+      const { rows, ai_calls, capped, by_awb, np, xb_error } = await build(deps);
       const lastRun = await deps.store.get('last_run', { type: 'json' }).catch(() => null);
-      return json(200, { ok: true, settings: await readSettings(deps), rows, ai_calls, capped, by_awb, last_run: lastRun, reasons: N.REASONS });
+      return json(200, { ok: true, settings: await readSettings(deps), rows, ai_calls, capped, by_awb, np, xb_error, last_run: lastRun, reasons: N.REASONS });
     }
     if (body.action === 'settings') {
       const cur = await readSettings(deps);
@@ -305,4 +408,4 @@ exports.handler = async (event = {}, ctx, depsIn) => {
   }
 };
 
-exports._lib = { build, submit, validItem, cronRun, allNdrs, ndrsFor, ourOpenAwbs };
+exports._lib = { build, submit, validItem, cronRun, allNdrs, ndrsFor, ourOpenAwbs, npToNdr, npBody };

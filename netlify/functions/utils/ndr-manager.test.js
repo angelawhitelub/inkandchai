@@ -167,3 +167,76 @@ test('an action sent under the old per-attempt key still counts; a newer failure
   again.now = () => Date.parse('2026-12-05T06:30:00Z');
   assert.equal((await fn._lib.cronRun(again)).sent, 1);
 });
+
+// ── NimbusPost (5 Dec 2026) ─────────────────────────────────────────────────
+
+const npRow = (o = {}) => ({ awb: '7D111222333', attempt_count: 1, last_attempt_date: '2026-12-02T08:00:00.000Z', remarks: 'Not Attempted', available_actions: ['reattempt', 'rto'], ...o });
+function npDeps(base, rows) {
+  const sent = [];
+  base.npNdrList = async ({ awbs } = {}) => (awbs ? rows.filter((r) => awbs.includes(r.awb)) : rows);
+  base.npNdrAction = async (awb, body) => { sent.push({ awb, body }); return { ok: true, message: 'accepted (action_taken)' }; };
+  base.sleep = async () => {};
+  base.npSent = sent;
+  return base;
+}
+
+test('NimbusPost NDRs join the list in the same shape and go through the same rules', async () => {
+  const n = fn._lib.npToNdr(npRow({ remarks: '', reason_history: [{ remarks_code: 'UND05' }] }));
+  assert.deepEqual([n.awb_number, n.event_date, n.courier_remarks, n.total_attempts, n.courier], ['7D111222333', '2026-12-02', 'Customer Refused Delivery', 1, 'nimbuspost']);
+  const deps = npDeps(fakeDeps({ ndrs: [ndr({ courier_remarks: 'Shipment Misroute' })], orders: [order(), order({ id: 'u3', razorpay_order_id: 'IC-3', tracking_id: '7D111222333' })] }), [npRow()]);
+  const { rows, np } = await fn._lib.build(deps);
+  assert.deepEqual(np, { count: 1 });
+  const r = rows.find((x) => x.awb === '7D111222333');
+  assert.equal(r.courier, 'nimbuspost'); assert.equal(r.action, 're-attempt'); assert.equal(r.order_id, 'IC-3');
+  // An AWB XpressBees already listed is not counted twice.
+  const dup = npDeps(fakeDeps({ ndrs: [ndr()], orders: [order()] }), [npRow({ awb: '143449611670124' })]);
+  assert.equal((await fn._lib.build(dup)).rows.length, 1);
+});
+
+test('NimbusPost gets re-attempt (with phone / address), never rto, once per attempt', async () => {
+  const deps = npDeps(fakeDeps({ auto: true, ndrs: [], orders: [order({ tracking_id: '7D111222333' })] }), [npRow()]);
+  const out = await fn._lib.cronRun(deps);
+  assert.equal(out.sent, 1); assert.equal(deps.created.length, 0);   // nothing went to XpressBees
+  assert.deepEqual(deps.npSent[0], { awb: '7D111222333', body: { action: 'reattempt', preferred_date: '2026-12-04' } });
+  assert.equal((await fn._lib.cronRun(deps)).sent, 0);
+  assert.deepEqual(fn._lib.npBody('change_phone', { phone: '9876543210' }, '2026-12-03'), { action: 'reattempt', preferred_date: '2026-12-04', updated_phone: '9876543210' });
+  assert.equal(fn._lib.npBody('change_address', { name: 'A', address_1: '12 MG Road, near park', address_2: '' }, '2026-12-03').updated_address.address, '12 MG Road, near park');
+  for (const a of ['re-attempt', 'change_phone', 'change_address']) assert.equal(fn._lib.npBody(a, { re_attempt_date: '2026-12-05', phone: '9', address_1: 'x' }, '2026-12-03').action, 'reattempt');
+});
+
+test('NimbusPost row without a re-attempt on offer is left alone; a refusal is shown', async () => {
+  const deps = npDeps(fakeDeps({ auto: true, ndrs: [], orders: [order({ tracking_id: '7D111222333' })] }), [npRow({ available_actions: ['rto'] })]);
+  const { rows } = await fn._lib.build(deps);
+  assert.equal(rows[0].action, null); assert.match(rows[0].why, /offers no re-attempt/);
+  const d2 = npDeps(fakeDeps({ ndrs: [], orders: [order({ tracking_id: '7D111222333' })] }), [npRow()]);
+  d2.npNdrAction = async () => ({ ok: false, message: 'An action has already been requested' });
+  const r = await fn._lib.submit(d2, [{ awb: '7D111222333', action: 're-attempt', data: { re_attempt_date: '2026-12-04' } }], { by: 'admin' });
+  assert.equal(r[0].ok, false); assert.match(r[0].message, /already/);
+});
+
+test('XpressBees down: NimbusPost NDRs still listed', async () => {
+  const deps = npDeps(fakeDeps({ ndrs: [], orders: [order({ tracking_id: '7D111222333' })] }), [npRow()]);
+  deps.ndrList = async () => { throw new Error('XB 500'); };
+  const { rows, xb_error } = await fn._lib.build(deps);
+  assert.equal(rows.length, 1); assert.match(xb_error, /XB 500/);
+});
+
+test('NimbusPost client: NDR list follows the cursor, action reads 409 as refused', async () => {
+  const np = require('./nimbuspost-v2');
+  const asked = [];
+  const call = async (path, opts = {}) => {
+    asked.push([path, opts.method || 'GET', opts.body]);
+    if (path.startsWith('/v2/ndr?')) {
+      const page2 = path.includes('cursor=c2');
+      return { httpStatus: 200, data: { success: true, data: [npRow({ awb: page2 ? 'B' : 'A' })], meta: { pagination: { next_cursor: page2 ? null : 'c2' } } } };
+    }
+    return path.includes('/A/') ? { httpStatus: 200, data: { success: true, data: { success: true, new_status: 'action_taken' } } }
+      : { httpStatus: 409, data: { success: false, error: { code: 'CONFLICT', detail: 'An action has already been requested for this attempt' } } };
+  };
+  assert.deepEqual((await np.ndrList(call)).map((r) => r.awb), ['A', 'B']);
+  assert.match(asked[0][0], /tab=pending_action/); assert.match(asked[0][0], /limit=500/);
+  assert.deepEqual(await np.ndrAction(call, 'A', { action: 'reattempt' }), { ok: true, status: 200, message: 'accepted (action_taken)' });
+  const bad = await np.ndrAction(call, 'Z', { action: 'reattempt' });
+  assert.equal(bad.ok, false); assert.match(bad.message, /already been requested/);
+  assert.deepEqual(asked.at(-1).slice(0, 2), ['/v2/ndr/Z/action', 'POST']);
+});

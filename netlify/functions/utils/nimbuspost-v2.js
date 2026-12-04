@@ -115,4 +115,36 @@ async function labelPdf(call, orderIds, fetchImpl = fetch) {
   return new Uint8Array(await res.arrayBuffer());
 }
 
-module.exports = { BASE, NpV2Error, configured, v2Fetch, makeV2Caller, toShipment, listOrders, findByAwb, labelPdf };
+/**
+ * Open NDRs (failed deliveries) waiting for our instruction, latest attempt
+ * first: [{ awb, attempt_count, last_attempt_date, remarks, available_actions, ... }].
+ * awbs: only these AWBs (comma list), any tab, so a submit can check them live.
+ */
+async function ndrList(call, { awbs, tab = 'pending_action', max = 2000 } = {}) {
+  const rows = [];
+  let cursor = '';
+  while (rows.length < max) {
+    const params = { limit: '500', ...(awbs && awbs.length ? { awb_number: awbs.join(',') } : { tab }), ...(cursor ? { cursor } : {}) };
+    const out = await call(`/v2/ndr?${new URLSearchParams(params)}`);
+    if (out.httpStatus !== 200 || !Array.isArray(out.data?.data)) {
+      throw new NpV2Error(`NimbusPost NDR list failed (HTTP ${out.httpStatus}): ${errText(out)}`);
+    }
+    rows.push(...out.data.data);
+    cursor = out.data?.meta?.pagination?.next_cursor || '';
+    if (!cursor || !out.data.data.length) break;
+  }
+  return rows.slice(0, max);
+}
+
+/**
+ * One NDR instruction: { action: 'reattempt'|'rto', preferred_date?, updated_phone?, updated_address? }.
+ * Returns { ok, message }. 409 = not open / already acted on this attempt / 3 attempts.
+ */
+async function ndrAction(call, awb, body) {
+  const out = await call(`/v2/ndr/${encodeURIComponent(String(awb).trim())}/action`, { method: 'POST', body });
+  const d = out.data?.data || {};
+  const ok = out.httpStatus === 200 && out.data?.success === true && d.success !== false;
+  return { ok, status: out.httpStatus, message: ok ? `accepted (${d.new_status || d.action_taken || 'action_taken'})` : (errText(out) || `HTTP ${out.httpStatus}`) };
+}
+
+module.exports = { BASE, NpV2Error, configured, v2Fetch, makeV2Caller, toShipment, listOrders, findByAwb, labelPdf, ndrList, ndrAction };
