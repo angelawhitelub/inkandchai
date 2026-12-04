@@ -4538,13 +4538,36 @@ function npuAge(h) {
   return d ? d + 'd ' + r + 'h' : r + 'h';
 }
 
+// Column sort (owner, 5 Dec): click a header for ascending, again for descending.
+let npuSort = (() => { try { return JSON.parse(localStorage.getItem('iac_npu_sort') || 'null') || { key: 'age', dir: 'desc' }; } catch { return { key: 'age', dir: 'desc' }; } })();
+const NPU_SORT_KEYS = {
+  order: (r) => Date.parse(r.created_at) || 0,
+  age: (r) => Number(r.age_hours) || 0,
+  books: (r) => String(r.books || '').toLowerCase(),
+  stage: (r) => (r.bucket === 'not_booked' ? 0 : r.courier_cancelled ? 1 : r.confirmed ? 3 : 2) * 1e6 + (Number(r.hours_since_booking) || 0),
+  courier: (r) => (String(r.courier || '~').toLowerCase() + ' ' + String(r.tracking_id || '')),
+  scan: (r) => String((npuLive[r.id] && npuLive[r.id].status) || r.last_scan || '~').toLowerCase(),
+  payment: (r) => String(r.payment || '') + ' ' + String(Number(r.amount_rs) || 0).padStart(8, '0'),
+  customer: (r) => String(r.customer_name || '').toLowerCase(),
+};
+function npuSortBy(key) {
+  npuSort = npuSort.key === key ? { key, dir: npuSort.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'asc' };
+  try { localStorage.setItem('iac_npu_sort', JSON.stringify(npuSort)); } catch {}
+  renderNotPicked();
+}
+function npuSorted(rows) {
+  const f = NPU_SORT_KEYS[npuSort.key];
+  if (!f) return rows;
+  const m = npuSort.dir === 'desc' ? -1 : 1;
+  return rows.map((r, i) => [f(r), i, r]).sort((a, b) => (a[0] < b[0] ? -m : a[0] > b[0] ? m : a[1] - b[1])).map((x) => x[2]);
+}
 function npuVisibleRows() {
   if (!npuData) return [];
   const bucket = document.getElementById('npuBucket').value;
   const courier = document.getElementById('npuCourier').value;
   const pay = document.getElementById('npuPay').value;
   const q = document.getElementById('npuSearch').value.trim().toLowerCase();
-  return npuData.orders.filter(r =>
+  return npuSorted(npuData.orders.filter(r =>
     (!pay || npuPayMatches(r, pay)) &&
     (bucket === 'all' || r.bucket === bucket
       || (bucket === 'courier_cancelled' && r.courier_cancelled)
@@ -4552,7 +4575,7 @@ function npuVisibleRows() {
     && (!courier || r.courier === courier)
     && (!q || [r.order_id, r.customer_name, r.customer_phone, r.tracking_id, r.pincode, r.courier, r.books,
                r.replacement && r.replacement.original_order_id, r.replacement && r.replacement.refund_upi_id]
-      .some(v => String(v || '').toLowerCase().includes(q))));
+      .some(v => String(v || '').toLowerCase().includes(q)))));
 }
 
 // Selected rows if any are ticked, otherwise everything in the current view.
@@ -4806,10 +4829,15 @@ function renderNotPicked() {
   if (!rows.length) { table.innerHTML = '<tr><td style="padding:1rem 0;color:var(--cream-dim);">Nothing here 🎉</td></tr>'; return; }
   const th = (t) => '<th style="text-align:left;padding:.5rem .6rem;border-bottom:1px solid var(--border);font-size:.62rem;letter-spacing:.08em;text-transform:uppercase;color:var(--cream-dim);white-space:nowrap;">' + t + '</th>';
   const td = (h, extra) => '<td style="padding:.55rem .6rem;border-bottom:1px solid var(--border);vertical-align:top;' + (extra || '') + '">' + h + '</td>';
+  const sth = (t, key) => {
+    const on = npuSort.key === key;
+    return '<th style="text-align:left;padding:.5rem .6rem;border-bottom:1px solid var(--border);font-size:.62rem;letter-spacing:.08em;text-transform:uppercase;color:' + (on ? 'var(--gold)' : 'var(--cream-dim)') + ';white-space:nowrap;cursor:pointer;user-select:none;" title="Sort ascending / descending" onclick="npuSortBy(\'' + key + '\')">'
+      + t + ' <span style="opacity:' + (on ? 1 : .35) + ';">' + (on ? (npuSort.dir === 'asc' ? '▲' : '▼') : '↕') + '</span></th>';
+  };
   const allOn = rows.every(r => npuSel.has(r.id));
   table.innerHTML = '<thead><tr>'
     + '<th style="padding:.5rem .6rem;border-bottom:1px solid var(--border);"><input type="checkbox" title="Select every row shown" ' + (allOn ? 'checked' : '') + ' onchange="npuSelectAll(this.checked)"/></th>'
-    + [th('Order'), th('Age'), th('Books'), th('Stage'), th('Courier / AWB'), th('Last scan'), th('Payment'), th('Customer'), th('')].join('') + '</tr></thead><tbody>'
+    + [sth('Order', 'order'), sth('Age', 'age'), sth('Books', 'books'), sth('Stage', 'stage'), sth('Courier / AWB', 'courier'), sth('Last scan', 'scan'), sth('Payment', 'payment'), sth('Customer', 'customer'), th('')].join('') + '</tr></thead><tbody>'
     + rows.map(r => {
       const live = npuLive[r.id];
       const moved = live && live.state === 'moved';

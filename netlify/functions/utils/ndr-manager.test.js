@@ -240,3 +240,7 @@ test('NimbusPost client: NDR list follows the cursor, action reads 409 as refuse
   assert.equal(bad.ok, false); assert.match(bad.message, /already been requested/);
   assert.deepEqual(asked.at(-1).slice(0, 2), ['/v2/ndr/Z/action', 'POST']);
 });
+
+test('NimbusPost courier given as an object shows its name', () => {
+  assert.equal(fn._lib.npToNdr(npRow({ courier: { id: 4, name: 'Delhivery' } })).courier_name, 'Delhivery');
+});

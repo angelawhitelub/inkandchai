@@ -70,6 +70,8 @@ const NP_CODES = {
   UND17: 'Act of God/Natural Calamity', UND18: 'Not Attempted', UND19: 'OTP Not Available',
 };
 
+const npName = (v) => (v && typeof v === 'object' ? String(v.name || v.courier_name || v.display_name || '') : String(v || ''));
+
 /** A NimbusPost NDR row in the XpressBees shape the rules read. */
 function npToNdr(r) {
   const hist = Array.isArray(r && r.reason_history) ? r.reason_history : [];
@@ -81,7 +83,7 @@ function npToNdr(r) {
     courier_remarks: String(r?.remarks || NP_CODES[lastCode] || lastCode || ''),
     total_attempts: Number(r?.attempt_count) || 0,
     courier: 'nimbuspost',
-    courier_name: String(r?.courier_name || r?.courier || ''),
+    courier_name: npName(r?.courier_name) || npName(r?.courier) || npName(r?.shipment && r.shipment.courier_name),
     np_actions: Array.isArray(r?.available_actions) ? r.available_actions.map(String) : null,
     np_order: String(r?.order_id || r?.order_number || ''),
   };
