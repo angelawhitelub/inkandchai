@@ -1002,6 +1002,7 @@ select,input,textarea{font-size:1rem;}
       <div class="admin-nav-menu" id="admin-menu-catalogue" hidden><p class="admin-menu-title">Books & listings</p>
         <a class="admin-tab" data-tab="create" href="/admin/#create" onclick="return adminTabClick(event,'create')">➕ Create Listing</a>
         <a class="admin-tab" data-tab="products" href="/admin/#products" onclick="return adminTabClick(event,'products')">✏️ Products &amp; Prices</a>
+        <a class="admin-tab" data-tab="deleted" href="/admin/#deleted" onclick="return adminTabClick(event,'deleted')" title="Product pages taken down (410 Gone), each one restorable">🗑️ Deleted Pages</a>
         <a class="admin-tab owner-only" data-tab="inventory" href="/admin/#inventory" onclick="return adminTabClick(event,'inventory')">📋 Manage Inventory</a>
         <a class="admin-tab owner-only" data-tab="ebooks" href="/admin/#ebooks" onclick="return adminTabClick(event,'ebooks')">📄 eBooks</a>
         <div class="admin-menu-divider" aria-hidden="true"></div>
@@ -1916,22 +1917,7 @@ select,input,textarea{font-size:1rem;}
     <p class="hint" id="removedCacheNote" style="margin-top:0.7rem;">The storefront caches stock for an hour, at the CDN and again in each visitor's browser — a restored product can take up to that long to become buyable for everyone.</p>
   </section>
 
-  <section class="product-panel" id="deletedPagesSection">
-    <div class="product-head">
-      <div>
-        <h2>Deleted pages</h2>
-        <p>Product pages taken down. The URL answers <strong>410&nbsp;Gone</strong>, so Google drops it from search within days instead of re-crawling it for months, and the card disappears from category pages and on-site search. <strong>Every one can be restored</strong> — nothing here is erased, only retired. Use “Remove From Sale” above for a temporary stock-out: that keeps the page live, and its search ranking with it.</p>
-      </div>
-      <div class="mini-actions">
-        <button class="btn-outline" onclick="fetchDeletedPages(this)">Refresh &amp; republish</button>
-      </div>
-    </div>
-    <div class="toolbar" style="margin-bottom:0.8rem;">
-      <span class="hint" id="deletedMeta">Deleted pages load after login.</span>
-    </div>
-    <div class="product-list" id="deletedList"></div>
-    <p class="hint" style="margin-top:0.7rem;">Deleting and restoring both take about a minute to reach the edge — the takedown list is cached there for 60 seconds. Category pages and on-site search drop the card within the hour they are cached for, and the sitemap and Merchant Center feed clear on the next site regeneration.</p>
-  </section>
+  <p class="hint" style="margin:0 0 1rem;">🗑️ Taken-down product pages now have their own page: <a href="/admin/#deleted" onclick="return adminTabClick(event,'deleted')" style="color:var(--gold);">Deleted Pages →</a></p>
 
   <section class="product-panel" id="productEditorSection">
     <div class="product-head">
@@ -2403,6 +2389,36 @@ select,input,textarea{font-size:1rem;}
   </section>
 
   </div><!-- /tab-products -->
+
+  <div class="admin-section" id="tab-deleted">
+    <style>
+      #tab-deleted .dp-table { width:100%; border-collapse:collapse; font-size:.86rem; }
+      #tab-deleted .dp-table th { text-align:left; padding:.55rem .7rem; border-bottom:1px solid var(--border); font-size:.62rem; letter-spacing:.08em; text-transform:uppercase; color:var(--cream-dim); white-space:nowrap; cursor:pointer; user-select:none; }
+      #tab-deleted .dp-table th.on { color:var(--gold); }
+      #tab-deleted .dp-table td { padding:.6rem .7rem; border-bottom:1px solid var(--border); vertical-align:top; }
+      #tab-deleted .dp-title { font-weight:600; line-height:1.4; min-width:260px; }
+      #tab-deleted .dp-url { font-family:ui-monospace,Menlo,monospace; font-size:.72rem; color:var(--cream-dim); word-break:break-all; }
+      #tab-deleted .dp-chip { display:inline-block; border:1px solid var(--border); border-radius:999px; padding:.05rem .55rem; font-size:.7rem; color:var(--cream-dim); }
+      #tab-deleted .dp-restore { font-size:.72rem; padding:.35rem .9rem; white-space:nowrap; width:auto; }
+      #tab-deleted .dp-tools { display:flex; gap:.6rem; flex-wrap:wrap; align-items:center; margin:0 0 .9rem; }
+      #tab-deleted .dp-tools input { flex:1; min-width:220px; max-width:420px; background:var(--bg3); border:1px solid var(--border); color:var(--cream); padding:.45rem .7rem; border-radius:6px; }
+    </style>
+    <div style="display:flex;gap:1rem;align-items:flex-start;flex-wrap:wrap;margin-bottom:.8rem;">
+      <div style="flex:1;min-width:280px;">
+        <h2 style="margin:0 0 .35rem;font-size:1.15rem;">🗑️ Deleted pages</h2>
+        <p class="hint" style="margin:0;max-width:820px;">Product pages taken down. The URL answers <strong>410&nbsp;Gone</strong>, so Google drops it within days and the card leaves category pages and search. <strong>Every one can be restored</strong>. For a temporary stock-out use “Remove From Sale” in Products &amp; Prices instead: that keeps the page and its ranking.</p>
+      </div>
+      <button class="btn-outline" onclick="fetchDeletedPages(this)">↻ Refresh &amp; republish</button>
+    </div>
+    <div class="dp-tools">
+      <input id="deletedSearch" type="search" placeholder="Search title, URL or reason…" oninput="renderDeletedPages()" onkeydown="if(event.key==='Enter'){event.preventDefault();renderDeletedPages();}"/>
+      <button class="btn-green" type="button" style="width:auto;padding:.45rem 1.1rem;" onclick="renderDeletedPages()">🔍 Search</button>
+      <button class="btn-outline" type="button" style="width:auto;padding:.45rem .9rem;" onclick="document.getElementById('deletedSearch').value='';renderDeletedPages()">Clear</button>
+      <span class="hint" id="deletedMeta">Deleted pages load after login.</span>
+    </div>
+    <div style="overflow-x:auto;"><table class="dp-table" id="deletedList"></table></div>
+    <p class="hint" style="margin-top:.8rem;">Deleting and restoring both take about a minute to reach the edge (the takedown list is cached there for 60 seconds). Category pages and search drop or bring back the card within the hour they are cached for; the sitemap and Merchant Center feed follow on the next site regeneration.</p>
+  </div>
 
   <div class="admin-section" id="tab-inventory">
   <style>
@@ -15183,30 +15199,43 @@ async function fetchDeletedPages(btn) {
   }
 }
 
+// Sort (owner, 5 Dec): click a header; again flips ascending / descending.
+let deletedSort = { key: 'when', dir: 'desc' };
+function deletedSortBy(key) {
+  deletedSort = deletedSort.key === key ? { key, dir: deletedSort.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: key === 'when' ? 'desc' : 'asc' };
+  renderDeletedPages();
+}
 function renderDeletedPages() {
   const list = document.getElementById('deletedList');
   const meta = document.getElementById('deletedMeta');
   if (!list) return;
+  const q = (document.getElementById('deletedSearch')?.value || '').trim().toLowerCase();
+  const rows = deletedPages.filter(r => !q || [r.title, r.slug, r.reason, r.kind].some(v => String(v || '').toLowerCase().includes(q)));
+  const keyOf = { title: r => String(r.title || r.slug || '').toLowerCase(), kind: r => String(r.kind || ''), reason: r => String(r.reason || '').toLowerCase(), when: r => Date.parse(r.deleted_at) || 0 }[deletedSort.key];
+  const m = deletedSort.dir === 'desc' ? -1 : 1;
+  rows.sort((a, b) => { const x = keyOf(a), y = keyOf(b); return x < y ? -m : x > y ? m : 0; });
   if (meta) {
     meta.textContent = deletedPages.length
-      ? `${deletedPages.length.toLocaleString('en-IN')} page${deletedPages.length === 1 ? '' : 's'} returning 410 Gone`
+      ? `${deletedPages.length.toLocaleString('en-IN')} page${deletedPages.length === 1 ? '' : 's'} returning 410 Gone${q ? ` · ${rows.length} match` : ''}`
       : 'No pages deleted.';
   }
-  if (!deletedPages.length) {
-    list.innerHTML = '<div class="lead-empty">No product pages have been deleted.</div>';
-    return;
-  }
-  list.innerHTML = deletedPages.map(r => {
-    const when = r.deleted_at ? new Date(r.deleted_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
-    const action = `<button class="btn-green" onclick="restoreDeletedPage('${esc(r.slug)}', this)">Restore</button>`;
-    return `<div class="product-row" style="cursor:default;">
-      <div>
-        <div class="product-row-title">${esc(r.title || r.slug)}</div>
-        <div class="product-row-meta">/product/${esc(r.slug)}/ · ${esc(r.kind || 'catalogue')} · deleted ${esc(when)}${r.reason ? ' · ' + esc(r.reason) : ''}</div>
-      </div>
-      ${action}
-    </div>`;
-  }).join('');
+  if (!deletedPages.length) { list.innerHTML = '<tr><td class="hint">No product pages have been deleted.</td></tr>'; return; }
+  const th = (label, key) => {
+    const on = deletedSort.key === key;
+    return `<th class="${on ? 'on' : ''}" onclick="deletedSortBy('${key}')" title="Sort">${label} <span style="opacity:${on ? 1 : .35};">${on ? (deletedSort.dir === 'asc' ? '▲' : '▼') : '↕'}</span></th>`;
+  };
+  list.innerHTML = `<thead><tr>${th('Book', 'title')}${th('Type', 'kind')}${th('Reason', 'reason')}${th('Deleted', 'when')}<th style="cursor:default;"></th></tr></thead><tbody>`
+    + (rows.length ? rows.map(r => {
+      const when = r.deleted_at ? new Date(r.deleted_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—';
+      return `<tr>
+        <td><div class="dp-title">${esc(r.title || r.slug)}</div><div class="dp-url">/product/${esc(r.slug)}/</div></td>
+        <td><span class="dp-chip">${esc(r.kind || 'catalogue')}</span></td>
+        <td style="max-width:360px;">${r.reason ? esc(r.reason) : '<span class="hint">—</span>'}</td>
+        <td style="white-space:nowrap;">${esc(when)}${r.deleted_by ? `<div class="hint">${esc(r.deleted_by)}</div>` : ''}</td>
+        <td style="text-align:right;"><button class="btn-green dp-restore" onclick="restoreDeletedPage('${esc(r.slug)}', this)">↩ Restore</button></td>
+      </tr>`;
+    }).join('') : '<tr><td colspan="5" class="hint">Nothing matches the search.</td></tr>')
+    + '</tbody>';
 }
 
 async function restoreDeletedPage(slug, btn) {
@@ -21076,7 +21105,7 @@ async function savePromotionAdmin() {
 async function promotionAction(id,action){if(action==='end'&&!confirm('End this promotion now?'))return;const r=await adminFetch('/.netlify/functions/admin-promotions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,action})});const d=await r.json().catch(()=>({}));if(!r.ok)return alert(d.error||'Could not update');promotionRows=d.promotions||[];renderPromotionsAdmin();}
 async function deletePromotionAdmin(id){if(!confirm('Permanently delete this promotion? Use End if you want to preserve its history.'))return;const r=await adminFetch('/.netlify/functions/admin-promotions?id='+encodeURIComponent(id),{method:'DELETE'});const d=await r.json().catch(()=>({}));if(!r.ok)return alert(d.error||'Could not delete');promotionRows=d.promotions||[];renderPromotionsAdmin();}
 
-const TABS = ['orders','tools','create','products','inventory','ebooks','bundles','coupons','titlealerts','paylater','copyright','promotions','reels','banners','abandoned','reviews','replacements','missingbooks','returns','tickets','notpicked','ndr','npcancelled','rtorefunds','botinbox','bookreq','bestsellers','readinglists','insights','feedback','bugs','inkai','bot','recover','reports','profit','adminaccess'];
+const TABS = ['orders','tools','create','products','deleted','inventory','ebooks','bundles','coupons','titlealerts','paylater','copyright','promotions','reels','banners','abandoned','reviews','replacements','missingbooks','returns','tickets','notpicked','ndr','npcancelled','rtorefunds','botinbox','bookreq','bestsellers','readinglists','insights','feedback','bugs','inkai','bot','recover','reports','profit','adminaccess'];
 let adminTabInitialized = false;
 
 function activeAdminTabName() {
@@ -22275,6 +22304,7 @@ function switchTab(tab, pushState = true) {
   const _authed = adminToken || adminKey || adminCookieSession;
   if (tab === 'tools' && _authed) { gadsSuppressStatus(); loadShipHolidays(); loadAutoShip(true); loadCodBlocklist(); }
   if (tab === 'products' && _authed) { fetchProducts(); fetchRemovedListings(); fetchDeletedPages(); }
+  if (tab === 'deleted' && _authed) fetchDeletedPages();
   if (tab === 'inventory' && _authed && adminRole === 'owner') loadInventory(false);
   if (tab === 'create' && _authed && !productRows.length) fetchProducts();
   if (tab === 'ebooks' && _authed && adminRole === 'owner') loadEbooks();
