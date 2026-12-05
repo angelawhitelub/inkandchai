@@ -409,6 +409,21 @@ exports.handler = async (event) => {
         return { statusCode: 409, headers: CORS, body: JSON.stringify({ error: 'This refund is already being handled.' }) };
       }
       const { data: order } = await supabase.from('orders').select('*').eq('id', ret.order_id).maybeSingle();
+      // Razorpay payment: same button, paid through Razorpay (owner OK, 5 Dec 2026).
+      const payId = String(order?.razorpay_payment_id || '');
+      if (payId.startsWith('pay_')) {
+        const amountPaise = Number(ret.refund_amount_paise) || Number(order?.amount_paise) || 0;
+        try {
+          const { issueRazorpayRefund } = require('./utils/razorpay-refund');
+          const r = await issueRazorpayRefund(payId, amountPaise, { notes: { reason: 'customer_return', return_request_id: String(ret.id), order: String(ret.order_display_id || ret.order_id) }, supabase });
+          await supabase.from('return_requests').update({ refund_status: 'refunded', refunded_at: new Date().toISOString(), refund_ref: r?.id || null }).eq('id', ret.id);
+          console.log(`[process-return] refund_razorpay ${ret.order_display_id || ret.id}: paid ${r?.id}`);
+          return { statusCode: 200, headers: CORS, body: JSON.stringify({ success: true, refund_status: 'refunded', refund_ref: r?.id || null, state: r?.status || null }) };
+        } catch (e) {
+          await supabase.from('return_requests').update({ refund_status: 'manual_refund_pending' }).eq('id', ret.id).eq('refund_status', 'refunding');
+          return { statusCode: 502, headers: CORS, body: JSON.stringify({ error: e.message }) };
+        }
+      }
       const { payReturnByPhonePe } = require('./utils/return-auto-refund');
       const out = await payReturnByPhonePe(supabase, ret, order);
       console.log(`[process-return] refund_phonepe ${ret.order_display_id || ret.id}: ${out.ok ? 'paid ' + out.refundRef : 'refused: ' + out.error}`);

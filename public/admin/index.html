@@ -23740,7 +23740,7 @@ function returnRefundInfo(r) {
   return `<div style="margin-top:0.45rem;padding-top:0.45rem;border-top:1px dashed var(--border);font-size:0.63rem;color:var(--cream-dim);line-height:1.7;">
     Refund: ${method} ${rupees ? '· ' + rupees : ''} · <span style="color:${stranded ? '#e05050' : stColor};">${stranded ? 'STRANDED — no auto-refund runs for a manual payout' : st}</span>
     ${refundOrder && refundOrder.refund_utr ? ` · UTR <b style="color:var(--gold);user-select:all;" title="Bank reference for this refund: the customer can quote it to their bank">${esc(refundOrder.refund_utr)}</b>` : ''}
-    ${r.refund_status === 'manual_refund_pending' && r.refund_method === 'original' && r.payment_type === 'prepaid' && r.return_delivered_at && !orderAlreadyRefunded ? `<button onclick="refundReturnPhonePe('${r.id}',${Number(r.refund_amount_paise) || 0},'${esc(r.order_display_id || '')}',this)" title="Send this refund back to the customer's PhonePe payment now" style="margin-left:0.4rem;font-size:0.58rem;padding:0.25rem 0.6rem;background:rgba(232,160,48,0.14);border:1px solid rgba(232,160,48,0.6);color:#e8a030;cursor:pointer;border-radius:4px;">💸 Refund ${rupees || ''} via PhonePe</button>` : ''}
+    ${r.refund_status === 'manual_refund_pending' && r.refund_method === 'original' && r.payment_type === 'prepaid' && r.return_delivered_at && !orderAlreadyRefunded ? `<button onclick="refundReturnPhonePe('${r.id}',${Number(r.refund_amount_paise) || 0},'${esc(r.order_display_id || '')}',this)" title="The return is back with you: check the books, then send the money back to the customer's original payment" style="margin-left:0.4rem;font-size:0.58rem;padding:0.25rem 0.6rem;background:rgba(232,160,48,0.14);border:1px solid rgba(232,160,48,0.6);color:#e8a030;cursor:pointer;border-radius:4px;">💸 Refund ${rupees || ''} (needs your OK)</button>` : ''}
     ${r.refund_method === 'wallet' && r.refund_status === 'awaiting_return_delivery' && !['rejected','cancelled'].includes(String(r.status || '').toLowerCase()) ? `<button onclick="issueReturnCredit('${r.id}',${Number(r.refund_amount_paise) || 0},'${esc(r.order_display_id || '')}',this)" title="The returned book has reached you: create the store credit and email the code to the customer. For returns with no courier tracking (India Post); courier returns get it automatically at pickup." style="margin-left:0.4rem;font-size:0.58rem;padding:0.25rem 0.6rem;background:rgba(201,168,76,0.12);border:1px solid rgba(201,168,76,0.5);color:var(--gold);border-radius:4px;cursor:pointer;">🎟️ Received — issue store credit</button>` : ''}
     ${(needsManual || stranded) ? `<button onclick="markReturnRefunded('${r.id}',this)" title="Mark this refund as paid (after you've sent the UPI/manual refund)" style="margin-left:0.4rem;font-size:0.58rem;padding:0.25rem 0.6rem;background:rgba(109,191,109,0.12);border:1px solid rgba(109,191,109,0.5);color:#6dbf6d;cursor:pointer;border-radius:4px;">✓ Mark refund paid</button>` : ''}
   </div>`;
@@ -23748,11 +23748,11 @@ function returnRefundInfo(r) {
 
 async function refundReturnPhonePe(id, paise, orderId, btn) {
   const rs = '₹' + (paise / 100).toLocaleString('en-IN');
-  if (!confirm(`Refund ${rs} to the customer's PhonePe payment for ${orderId}?\n\nThe money goes back to the original payment and cannot be pulled back. The customer is emailed.`)) return;
+  if (!confirm(`Refund ${rs} to the customer's original payment (PhonePe or Razorpay) for ${orderId}?\n\nCheck the returned books first. The money goes back to the original payment and cannot be pulled back. The customer is told.`)) return;
   const label = btn ? btn.textContent : '';
   try {
     const d = await _returnCall({ return_request_id: id, action: 'refund_phonepe' }, btn);
-    alert(`✅ ${rs} refunded for ${orderId}\nPhonePe reference: ${d.refund_ref}${d.state ? ' (' + d.state + ')' : ''}`);
+    alert(`✅ ${rs} refunded for ${orderId}\nReference: ${d.refund_ref}${d.state ? ' (' + d.state + ')' : ''}`);
   } catch (e) {
     alert('Refund not sent: ' + e.message);
     if (btn) btn.textContent = label;

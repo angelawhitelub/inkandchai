@@ -11,6 +11,11 @@
  * minted and emailed as soon as the courier picks the books up (owner, 16 Nov
  * 2026; was on receipt). Money back to a payment method still waits for receipt.
  *
+ * Since 5 Dec 2026 (owner: "refunds wait for my OK") money back is NOT paid
+ * here: the return is marked received and refund due (manual_refund_pending),
+ * the owner gets a WhatsApp, and pays from admin → Returns. Store credit is
+ * unchanged. RETURN_AUTO_REFUND=1 restores automatic payment.
+ *
  * Safety:
  *   • Only acts on return_requests rows in refund_status 'awaiting_return_delivery'
  *     (prepaid original-method returns, and store-credit returns).
@@ -32,6 +37,9 @@ const { sendRefundInitiated } = require('./refund-notifications');
 const { mintWalletCredit, walletBonusRupees } = require('./return-refund');
 const { sendEmail } = require('./email');
 const { sendText }  = require('./whatsapp');
+
+/** Pay received returns without the owner's OK? Off since 5 Dec 2026 (owner). */
+const autoPayReturns = () => process.env.RETURN_AUTO_REFUND === '1';
 
 async function ownerAlert(text) {
   const phone = process.env.STORE_OWNER_PHONE;
@@ -122,6 +130,18 @@ async function handleReturnAwbDelivered(supabase, awb, { on = 'delivered' } = {}
   const amountRs = Math.round(amountPaise / 100);
 
   if (wallet) return issueReturnWallet(supabase, ret, order, { atPickup });
+
+  // Owner, 5 Dec 2026: "refunds wait for my OK". A received return now stops
+  // at "refund due" and the owner pays it from the Returns tab (💸 Refund).
+  // RETURN_AUTO_REFUND=1 brings back paying on the courier's scan.
+  if (!autoPayReturns()) {
+    await supabase.from('return_requests').update({
+      refund_status: 'manual_refund_pending',
+      return_delivered_at: ret.return_delivered_at || new Date().toISOString(),
+    }).eq('id', ret.id).eq('refund_status', 'refunding');
+    await ownerAlert(`📦 Return received — refund waiting for your OK\nOrder: ${oid}\nRefund due: ₹${amountRs.toLocaleString('en-IN')} (${paymentId.startsWith('pay_') ? 'Razorpay' : 'PhonePe'})\nCheck the books, then press 💸 Refund in admin → Returns. Nothing has been paid.`);
+    return { matched: true, refunded: false, held: true };
+  }
 
   // Razorpay → auto-refund via API.
   if (paymentId.startsWith('pay_')) {
@@ -363,4 +383,4 @@ async function syncReturnRefunds(supabase, deps = {}) {
   return out;
 }
 
-module.exports = { handleReturnAwbDelivered, issueReturnWallet, payReturnByPhonePe, settleReturnRefundEvent, syncReturnRefunds, returnRefundCompleted };
+module.exports = { autoPayReturns, handleReturnAwbDelivered, issueReturnWallet, payReturnByPhonePe, settleReturnRefundEvent, syncReturnRefunds, returnRefundCompleted };

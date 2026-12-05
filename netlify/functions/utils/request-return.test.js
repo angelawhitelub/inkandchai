@@ -156,7 +156,7 @@ test('one return per order', async () => {
   assert.equal((await call({})).statusCode, 400);
 });
 
-test('on receipt: a prepaid return is refunded, and store credit is minted, once', async () => {
+test('on receipt: a prepaid return waits for the owner\'s OK (5 Dec 2026); store credit is minted, once', async () => {
   state = { orders: [order()], return_requests: [
     { id: 'a', order_id: ORDER_ID, awb: 'AWB1', status: 'pickup_scheduled', refund_method: 'original', payment_type: 'prepaid', refund_status: 'awaiting_return_delivery', refund_amount_paise: 42667, customer_email: 'asha@example.com' },
     { id: 'b', order_id: ORDER_ID, awb: 'AWB2', status: 'pickup_scheduled', refund_method: 'wallet', payment_type: 'cod', refund_status: 'awaiting_return_delivery', refund_amount_paise: 30000, customer_email: 'asha@example.com', created_at: '2026-10-25T10:00:00Z' },
@@ -164,9 +164,20 @@ test('on receipt: a prepaid return is refunded, and store credit is minted, once
   ] };
   const db = fakeDb(state);
   const a = await handleReturnAwbDelivered(db, 'AWB1');
-  assert.equal(a.refunded, true);
-  assert.equal(state.return_requests[0].refund_status, 'refunded');
-  assert.equal(state.return_requests[0].refund_ref, 'rfnd_42667');
+  assert.equal(a.refunded, false); assert.equal(a.held, true);
+  assert.equal(state.return_requests[0].refund_status, 'manual_refund_pending', 'nothing paid without the owner');
+  assert.ok(state.return_requests[0].return_delivered_at, 'marked received, so the 💸 Refund button shows');
+  assert.equal(state.return_requests[0].refund_ref, undefined);
+  assert.equal((await handleReturnAwbDelivered(db, 'AWB1')).matched, false, 'a held refund is not picked up again');
+
+  // RETURN_AUTO_REFUND=1 brings back paying on the scan.
+  state.return_requests[0].refund_status = 'awaiting_return_delivery';
+  process.env.RETURN_AUTO_REFUND = '1';
+  try {
+    const paid = await handleReturnAwbDelivered(db, 'AWB1');
+    assert.equal(paid.refunded, true);
+    assert.equal(state.return_requests[0].refund_ref, 'rfnd_42667');
+  } finally { delete process.env.RETURN_AUTO_REFUND; }
 
   const b = await handleReturnAwbDelivered(db, 'AWB2');
   assert.equal(b.provider, 'wallet');
