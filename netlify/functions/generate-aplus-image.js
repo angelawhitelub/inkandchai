@@ -15,9 +15,9 @@
  * a buyer), and no likeness of real people (memoirs and biographies are about
  * real people, and a painted face that is "nearly" them is worse than none).
  *
- * Model: OPENAI_IMAGE_MODEL, default gpt-image-1. If the account cannot use it
- * (it needs a verified OpenAI organisation) dall-e-3 is tried instead.
- * Roughly Rs 4-6 a picture at these settings.
+ * Model: OPENAI_IMAGE_MODEL if set; otherwise the newest gpt-image-* model the
+ * account lists (/v1/models), since the names move on (gpt-image-1 was gone by
+ * Dec 2026); dall-e-3 is the last resort. Roughly Rs 4-6 a picture.
  *
  * Body: { title (required), author, category, heading, body, layout }
  * Returns { image: 'data:image/...;base64,...', alt, model }
@@ -49,6 +49,34 @@ function imagePrompt({ title, author, category, heading, body }) {
   ].join(' ');
 }
 
+/** Best image model from a /v1/models id list: highest gpt-image version, full before mini. Pure. */
+function pickImageModel(ids) {
+  const rank = (id) => {
+    const m = /^gpt-image-(\d+(?:\.\d+)?)/i.exec(id);
+    return m ? parseFloat(m[1]) * 10 + (/mini/i.test(id) ? 0 : 5) - (/\d{4}-\d{2}-\d{2}/.test(id) ? 1 : 0) : -1;
+  };
+  const best = (ids || []).filter((id) => rank(id) >= 0).sort((a, b) => rank(b) - rank(a))[0];
+  return best || (ids || []).find((id) => /^dall-e-3/i.test(id)) || null;
+}
+
+let cachedModel = null;
+async function imageModel(signal) {
+  if (process.env.OPENAI_IMAGE_MODEL) return process.env.OPENAI_IMAGE_MODEL;
+  if (cachedModel) return cachedModel;
+  const res = await fetch('https://api.openai.com/v1/models', { headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}` }, signal });
+  const data = await res.json().catch(() => ({}));
+  cachedModel = pickImageModel(((data && data.data) || []).map((m) => m.id)) || 'dall-e-3';
+  return cachedModel;
+}
+
+function toBase64(buf) {
+  if (typeof Buffer !== 'undefined') return Buffer.from(buf).toString('base64');
+  let s = '';
+  const bytes = new Uint8Array(buf);
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
 async function callImages(model, prompt, signal) {
   const gpt = /^gpt-image/i.test(model);
   const res = await fetch('https://api.openai.com/v1/images/generations', {
@@ -56,17 +84,23 @@ async function callImages(model, prompt, signal) {
     headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(gpt
       ? { model, prompt, n: 1, size: '1536x1024', quality: 'medium', output_format: 'webp', output_compression: 82 }
-      : { model, prompt, n: 1, size: '1792x1024', quality: 'standard', response_format: 'b64_json' }),
+      : { model, prompt, n: 1, size: '1792x1024' }),
     signal,
   });
   const data = await res.json().catch(() => ({}));
-  const b64 = data && data.data && data.data[0] && data.data[0].b64_json;
-  if (!res.ok || !b64) {
-    const err = new Error((data.error && data.error.message) || `OpenAI images ${res.status}`);
-    err.status = res.status;
-    throw err;
+  const item = (data && data.data && data.data[0]) || {};
+  if (res.ok && item.b64_json) return { image: `data:image/${gpt ? 'webp' : 'png'};base64,${item.b64_json}`, model };
+  if (res.ok && item.url) {
+    // Some models answer with a short-lived link instead of the bytes.
+    const pic = await fetch(item.url, { signal });
+    if (pic.ok) {
+      const type = (pic.headers.get('content-type') || 'image/png').split(';')[0];
+      return { image: `data:${type};base64,${toBase64(await pic.arrayBuffer())}`, model };
+    }
   }
-  return { image: `data:image/${gpt ? 'webp' : 'png'};base64,${b64}`, model };
+  const err = new Error((data.error && data.error.message) || `OpenAI images ${res.status}`);
+  err.status = res.status;
+  throw err;
 }
 
 exports.handler = async (event) => {
@@ -83,15 +117,16 @@ exports.handler = async (event) => {
   if (!str(body.heading) && !str(body.body)) return json(400, { error: 'Write the module heading or text first; the picture is drawn from it.' });
 
   const prompt = imagePrompt({ title, author: body.author, category: body.category, heading: body.heading, body: body.body });
-  const first = process.env.OPENAI_IMAGE_MODEL || 'gpt-image-1';
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 150000);
   try {
+    const first = await imageModel(controller.signal);
     let out;
     try {
       out = await callImages(first, prompt, controller.signal);
     } catch (e) {
-      // gpt-image-1 needs a verified organisation; fall back rather than fail.
+      // A model the account cannot use (unverified organisation, retired name): fall back.
+      cachedModel = null;
       if (first === 'dall-e-3' || e.name === 'AbortError' || ![400, 403, 404].includes(e.status)) throw e;
       console.warn('[generate-aplus-image] falling back to dall-e-3:', e.message);
       out = await callImages('dall-e-3', prompt, controller.signal);
@@ -107,4 +142,4 @@ exports.handler = async (event) => {
   }
 };
 
-exports._lib = { imagePrompt, noEmoji };
+exports._lib = { imagePrompt, noEmoji, pickImageModel };
