@@ -65,6 +65,9 @@ function deps(liveStatus = 'cancelled') {
 
 process.env.STORE_OWNER_EMAIL = 'owner@example.com';
 delete process.env.COURIER_CANCEL_GRACE_HOURS;
+// The tests below check the automatic path (COURIER_CANCEL_AUTO_REFUND=1).
+// Since 5 Dec 2026 it is off: see the last test.
+process.env.COURIER_CANCEL_AUTO_REFUND = '1';
 
 test('only XpressBees\' own "cancelled" counts', () => {
   for (const s of ['cancelled', 'Cancelled', 'Shipment Canceled']) assert.equal(courierSaysCancelled(s), true, s);
@@ -186,4 +189,23 @@ test('a customer late-cancel keeps its shipping-deducted refund — no full refu
   assert.equal(r.action, 'ignored');
   assert.equal(db.row.status, 'shipped');
   assert.equal(d.notified.length, 0);
+});
+
+test('owner rule 5 Dec 2026: paid online is held for the owner\'s OK; COD still closes by itself', async () => {
+  delete process.env.COURIER_CANCEL_AUTO_REFUND;
+  try {
+    const paid = fakeDb(order());
+    const d = deps();
+    const first = await handleCourierCancelled(paid, 'u1', { awb: AWB, now: NOW }, d);
+    assert.equal(first.action, 'seen');
+    assert.match(d.emails[0].html, /NOT be cancelled automatically/);
+    assert.match(d.emails[0].html, /refunds wait for your OK/);
+    const later = await handleCourierCancelled(paid, 'u1', { awb: AWB, now: NOW + 7 * 3600000 }, d);
+    assert.equal(later.action, 'held');
+    assert.equal(paid.row.status, 'shipped'); assert.equal(d.notified.length, 0, 'no cancel, no refund');
+
+    const cod = fakeDb(order({ razorpay_payment_id: null, courier_cancelled_at: new Date(NOW - 7 * 3600000).toISOString(), courier_cancelled_awb: AWB }));
+    const d2 = deps();
+    assert.equal((await handleCourierCancelled(cod, 'u1', { awb: AWB, now: NOW }, d2)).action, 'cancelled');
+  } finally { process.env.COURIER_CANCEL_AUTO_REFUND = '1'; }
 });

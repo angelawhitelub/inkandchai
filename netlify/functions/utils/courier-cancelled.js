@@ -43,6 +43,16 @@ const { notifyOrderCancelled } = require('./order-cancelled-notification');
 const { sendEmail } = require('./email');
 
 const GRACE_HOURS_DEFAULT = 6;
+
+/**
+ * Owner, 5 Dec 2026: "refunds wait for my OK". A courier cancel on an order
+ * paid online is no longer cancelled + refunded by itself: the owner re-books
+ * it or cancels it in admin (the refund goes with that click).
+ * COURIER_CANCEL_AUTO_REFUND=1 brings the automatic path back. Orders with
+ * nothing paid online (COD) still close by themselves: there is no money.
+ */
+const autoCourierCancelRefund = () => process.env.COURIER_CANCEL_AUTO_REFUND === '1';
+const paidOnline = (o) => !!String(o && o.razorpay_payment_id || '').trim();
 // Where a live AWB can sit before delivery. out_for_delivery is left out on
 // purpose: a courier cancel at the door is not a shipment that never went.
 const ACTABLE = ['shipped', 'paid', 'confirmed', 'processing', 'cod_pending'];
@@ -133,7 +143,9 @@ async function handleCourierCancelled(supabase, orderRowId, opts = {}, deps = {}
     ? 'the parcel had already moved, so this needs a person, not an automatic refund'
     : isReplacement(order)
       ? 'it is a free replacement, so the customer is still owed the books — re-book it or arrange a refund by hand'
-      : null;
+      : paidOnline(order) && !autoCourierCancelRefund()
+        ? 'it was paid online and refunds wait for your OK — re-book it, or cancel it in admin (the refund goes with your click)'
+        : null;
 
   // ── First sighting: stamp, tell the owner, do nothing else ────────────────
   // Keyed to the AWB: a sighting for an earlier shipment of this order (since
@@ -246,4 +258,4 @@ async function clearCourierCancelled(supabase, orderRowId) {
   if (error && !/courier_cancelled_a/.test(error.message || '')) console.error('[courier-cancelled] clear:', error.message);
 }
 
-module.exports = { courierSaysCancelled, handleCourierCancelled, clearCourierCancelled, ACTABLE, GRACE_HOURS_DEFAULT };
+module.exports = { autoCourierCancelRefund, paidOnline, courierSaysCancelled, handleCourierCancelled, clearCourierCancelled, ACTABLE, GRACE_HOURS_DEFAULT };

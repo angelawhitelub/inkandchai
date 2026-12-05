@@ -428,6 +428,20 @@ exports.handler = async (event) => {
           await notifyOwnerIssue(order, 'courier-cancelled-too-early', `Courier marked this cancelled but ${verdict.reason}. Order left as ${order.status}.`, location).catch(() => {});
           continue;
         }
+        // Owner, 5 Dec 2026: refunds wait for my OK. A courier cancel on an
+        // order paid online is recorded and the owner told; the order is not
+        // cancelled (or refunded) until the owner re-books or cancels it.
+        const cc = require('./utils/courier-cancelled');
+        const closed = ['cancelled', 'refunded', 'refund_pending', 'partially_refunded', 'rto', 'rto_delivered', 'delivered'].includes(String(order.status || '').toLowerCase());
+        if (!closed && cc.paidOnline(order) && !cc.autoCourierCancelRefund()) {
+          await supabase.from('orders').update({
+            last_nimbuspost_status: String(rawStatus).slice(0, 200),
+            last_nimbuspost_event_at: eventTimestamp(evt),
+          }).eq('id', order.id);
+          console.warn(`[NimbusPost] HELD courier cancel for ${order.razorpay_order_id || order.id}: paid online, refund waits for the owner`);
+          await notifyOwnerIssue(order, 'courier-cancelled-needs-ok', `NimbusPost / the courier cancelled this shipment. It was paid online, so nothing was cancelled or refunded: re-book it, or cancel it in admin (the refund goes with your click). Order left as ${order.status}.`, location).catch(() => {});
+          continue;
+        }
       }
 
       const previousStatus = order.status;
