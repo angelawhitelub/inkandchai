@@ -1086,10 +1086,10 @@ HTML = r"""<!DOCTYPE html>
   "description": "Online bookstore in India offering 25,000+ titles in Hindi and English. Free shipping on prepaid above ₹399 (COD ₹499+), cash on delivery available, 7-day returns and free replacement.",
   "address": {
     "@type": "PostalAddress",
-    "streetAddress": "2379 Kucha Mir Hashim, Turkman Gate",
+    "streetAddress": "6, Ansari Road",
     "addressLocality": "Delhi",
     "addressRegion": "Delhi",
-    "postalCode": "110006",
+    "postalCode": "110002",
     "addressCountry": "IN"
   },
   "contactPoint": {
