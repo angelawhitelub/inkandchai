@@ -4614,12 +4614,94 @@ _BOOK_CARD_JS = r"""
 
   if (window.fetch) {
     fetch('/.netlify/functions/sold-counts').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+      if (d && Array.isArray(d.ship_holidays)) {
+        shipHolidays = d.ship_holidays;
+        try { sessionStorage.setItem(HOL_KEY, JSON.stringify(shipHolidays)); } catch (e) {}
+        repaintEta();
+      }
       if (!d || !d.month) return;
       soldCounts = d.month;
       try { sessionStorage.setItem(SOLD_KEY, JSON.stringify(soldCounts)); } catch (e) {}
       fillSoldLines();
     }).catch(function () {});
   }
+
+  /* "🚚 Delivery by Wed, 9 Dec" under the price, like Amazon's search results
+     (owner, 5 Dec 2026). The product page's own rule: dispatch today before the
+     03:00 IST manifest cutoff, otherwise tomorrow; shipping holidays skipped;
+     the book's handling days counted on open days only. Transit is the
+     shopper's saved pincode answer (delivery-estimate, the same one the product
+     page shows) or else 3 days, the "Rest of India" figure, so a card never
+     promises an earlier day than the product page would. Not "FREE delivery":
+     that depends on the cart total and the payment mode. */
+  var DAY_MS = 86400000, IST_MS = 19800000, CUTOFF_IST = 3, DEFAULT_TRANSIT = 3;
+  var HOL_KEY = 'iac_ship_holidays', ETA_KEY = 'iac_card_eta', PIN_KEY = 'iac_delivery_pincode';
+  var ETA_TTL_MS = 6 * 3600 * 1000;
+  var shipHolidays = window.__iacShipHolidays || null;
+  try { if (!shipHolidays) shipHolidays = JSON.parse(sessionStorage.getItem(HOL_KEY) || 'null'); } catch (e) {}
+  var transitDays = DEFAULT_TRANSIT;
+
+  function savedPin() {
+    try { return (localStorage.getItem(PIN_KEY) || '').replace(/\D/g, '').slice(0, 6); } catch (e) { return ''; }
+  }
+  function dayNum(iso) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
+    return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) / DAY_MS : null;
+  }
+  function isClosed(d) {
+    var list = shipHolidays || [];
+    for (var i = 0; i < list.length; i++) {
+      var f = dayNum(list[i] && list[i].from), t = dayNum(list[i] && list[i].to);
+      if (f !== null && t !== null && d >= f && d <= t) return true;
+    }
+    return false;
+  }
+  function nextOpen(d) {
+    for (var i = 0; i < 400 && isClosed(d); i++) d += 1;
+    return d;
+  }
+  function handlingOf(b) {
+    return Math.max(0, Math.min(30, parseInt(b && b.handling_days, 10) || 0));
+  }
+  function etaDay(handling) {
+    var ist = Date.now() + IST_MS;
+    var d = nextOpen(Math.floor(ist / DAY_MS) + (new Date(ist).getUTCHours() < CUTOFF_IST ? 0 : 1));
+    for (var i = 0; i < handling; i++) d = nextOpen(d + 1);
+    return d + transitDays;
+  }
+  function etaText(handling) {
+    return new Intl.DateTimeFormat('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })
+      .format(new Date(etaDay(handling) * DAY_MS));
+  }
+  function etaLine(b) {
+    if (!b || isSold(b) || !window.Intl) return '';
+    var h = handlingOf(b);
+    return '<div class="iac-eta" data-h="' + h + '" style="font-size:.7rem;line-height:1.3;margin:.2rem 0 0;opacity:.85;">'
+      + '🚚 Delivery by <b style="font-weight:700;">' + esc(etaText(h)) + '</b></div>';
+  }
+  function repaintEta() {
+    var list = document.querySelectorAll('.iac-eta[data-h]');
+    for (var i = 0; i < list.length; i++) {
+      var b = list[i].querySelector('b');
+      if (b) b.textContent = etaText(parseInt(list[i].getAttribute('data-h'), 10) || 0);
+    }
+  }
+  (function () {
+    var pin = savedPin();
+    if (!pin) return;
+    try {
+      var c = JSON.parse(sessionStorage.getItem(ETA_KEY) || 'null');
+      if (c && c.pin === pin && Date.now() - c.at < ETA_TTL_MS) { if (c.transit) transitDays = c.transit; return; }
+    } catch (e) {}
+    if (!window.fetch) return;
+    fetch('/.netlify/functions/delivery-estimate?pincode=' + pin).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+      var ship = dayNum(d && d.ship_by), eta = dayNum(d && d.estimated_delivery);
+      var t = (ship !== null && eta !== null) ? eta - ship : 0;
+      if (!(t >= 1 && t <= 15)) t = 0;              // no courier date: keep the 3-day default
+      try { sessionStorage.setItem(ETA_KEY, JSON.stringify({ pin: pin, transit: t, at: Date.now() })); } catch (e) {}
+      if (t) { transitDays = t; repaintEta(); }
+    }).catch(function () {});
+  })();
 
   function isSold(b) {
     return !!b && b.stock !== null && b.stock !== undefined && Number(b.stock) <= 0;
@@ -4711,6 +4793,7 @@ _BOOK_CARD_JS = r"""
       +   (sold ? '' : '<span class="book-price">' + esc(b.p) + (b.op ? '<span class="iac-orig">' + esc(b.op) + '</span>' : '') + '</span>')
       +   (b.cat ? '<span class="iac-cat">' + esc(b.cat) + '</span>' : '')
       + '</div>'
+      + etaLine(b)
       + '</a>';
   };
 

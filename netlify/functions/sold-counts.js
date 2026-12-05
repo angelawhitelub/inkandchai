@@ -13,11 +13,17 @@
 
 const { readLifetimeSales, monthLabels } = require('./utils/lifetime-sales');
 const { sold: soldHidden } = require('./utils/search-hidden');
+const shipHolidays = require('./utils/ship-holidays');
 
 exports.handler = async () => {
   const doc = await readLifetimeSales();
   // Books the owner chose to show without a sold count (admin Visibility & sales).
   const hidden = await soldHidden.hiddenSlugSet();
+  // Book cards print "Delivery by <date>" (book-card JS) and skip shipping
+  // holidays the same way the product page does. Sent here so cards need no
+  // second request; a failed read just means no holidays are skipped.
+  let holidays = [];
+  try { holidays = (await shipHolidays.readHolidays()).map((h) => ({ from: h.from, to: h.to })); } catch (e) { holidays = []; }
   return {
     statusCode: 200,
     headers: {
@@ -26,7 +32,7 @@ exports.handler = async () => {
       'Cache-Control': 'public, max-age=900',
       'Netlify-CDN-Cache-Control': 'public, durable, s-maxage=900, stale-while-revalidate=3600',
     },
-    body: JSON.stringify({ month: monthLabels(doc, hidden), day: (doc && doc.yesterday && doc.yesterday.day) || null, updated_at: (doc && doc.updated_at) || null }),
+    body: JSON.stringify({ month: monthLabels(doc, hidden), day: (doc && doc.yesterday && doc.yesterday.day) || null, updated_at: (doc && doc.updated_at) || null, ship_holidays: holidays }),
   };
 };
 
