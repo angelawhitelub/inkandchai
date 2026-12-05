@@ -260,7 +260,7 @@ function addressPrompt(order) {
 function refundPromise(order) {
   const calc = rto.rtoRefundFor(order);
   if (calc.refund <= 0) return `Our team will look at the refund for order ${order.razorpay_order_id} and get back to you here.`;
-  return `No problem. We'll refund ₹${rs(calc.refund)} for order ${order.razorpay_order_id} (₹${rs(calc.gross)} paid, less ₹${rs(calc.deduction)} for shipping both ways) to your original payment method as soon as the parcel reaches us. You'll get a message when it's done.`;
+  return `No problem. We'll refund ₹${rs(calc.refund)} for order ${order.razorpay_order_id} (₹${rs(calc.gross)} paid, less ₹${rs(calc.deduction)} for shipping both ways) to your original payment method once the parcel is back with us and our team has checked it. You'll get a message when it's done.`;
 }
 
 /**
@@ -328,7 +328,7 @@ function offerContext(order) {
   const id = order.razorpay_order_id || order.id;
   const ask = order.rto_offer_state === 'confirm_address'
     ? `The customer said they want it again. We are waiting for them to reply YES to ship to: ${shipAddress(order)} (phone ${shipPhone(order)}), or to type a corrected full address with pincode.`
-    : `We asked whether they still want it (free re-shipment) or a refund of ₹${rs(rto.rtoRefundFor(order).refund)} once it is back with us. No answer yet; with no answer the refund goes out 48 hours after the parcel is back.`;
+    : `We asked whether they still want it (free re-shipment) or a refund of ₹${rs(rto.rtoRefundFor(order).refund)} once it is back with us. No answer yet; with no answer the refund is made once the parcel is back and the team has checked it.`;
   return `RTO RE-SHIP OFFER OPEN — order ${id} (${booksLine(order)}) was not delivered and is returning to us. ${ask} `
     + `Answer their question, then remind them to reply YES or NO. Never create an order or promise a refund yourself; their YES/NO reply is handled automatically.`;
 }

@@ -122,7 +122,8 @@ PHONEPE_SWEEP_MAX = "300"
 # shipping legs, issued only after the courier's own tracking shows the parcel
 # delivered back to us. "off" stops every automatic refund; the admin tab's
 # buttons keep working either way. At most RTO_AUTO_REFUND_MAX_PER_RUN a run.
-RTO_AUTO_REFUND = "on"
+# Owner, 5 Dec 2026: "refunds wait for my OK" -- off; pay from admin RTO Refunds.
+RTO_AUTO_REFUND = "off"
 RTO_AUTO_REFUND_MAX_PER_RUN = "25"
 
 # Cancel of XpressBees panel queue rows for orders another courier already
