@@ -76,9 +76,23 @@ test('admin search: "Title by Author" finds a catalogue book', () => {
 test('a "## heading" typed directly above its bullets still renders as heading + list', () => {
   const { richText } = require('./rich-text');
   assert.equal(richText('## Why readers love it\n- STEM romance\n- Fake dating'),
-    '<h3>Why readers love it</h3><ul><li>STEM romance</li><li>Fake dating</li></ul>');
+    '<h2>Why readers love it</h2><ul><li>STEM romance</li><li>Fake dating</li></ul>');
+  assert.equal(richText('### Who it is for\nStudents'), '<h3>Who it is for</h3><p>Students</p>');
   // A sentence that merely starts with a hyphen is still not a list.
   assert.equal(richText('Plain\n- dash sentence'), '<p>Plain<br/>- dash sentence</p>');
+});
+
+test('AI HTML descriptions keep h2/h3, numbered lists, quotes and emoji, and never pass markup through', () => {
+  const { richText, plainText } = require('./rich-text');
+  const html = '<h1>Title</h1><p><strong>Bold</strong> start 📖</p><h2>✨ Why</h2><h3>🎯 Who</h3>'
+    + '<ol><li>One</li><li>Two</li></ol><blockquote><p>Quote</p></blockquote><hr>'
+    + '<p>x<script>alert(1)</script><img src=x onerror=alert(1)><a href="javascript:1">y</a></p>';
+  assert.equal(richText(html),
+    '<h2>Title</h2><p><strong>Bold</strong> start 📖</p><h2>✨ Why</h2><h3>🎯 Who</h3>'
+    + '<ol><li>One</li><li>Two</li></ol><blockquote>Quote</blockquote><hr/><p>xy</p>');
+  assert.equal(plainText(html), 'Title Bold start 📖 ✨ Why 🎯 Who One Two Quote xy');
+  // A plain sentence starting with a number is not a list.
+  assert.equal(richText('Intro\n2024 was the year'), '<p>Intro<br/>2024 was the year</p>');
 });
 
 test('book details: numbers are cleaned, re-saving the baked publisher/ISBN is not an override', () => {

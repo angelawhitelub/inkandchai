@@ -416,8 +416,12 @@ nav{width:min(1180px,calc(100% - 28px));margin:.75rem auto 0;display:flex;align-
 .rich em{font-style:italic;color:var(--cream)}
 .rich h3{margin:1.15rem 0 .5rem;font-size:.95rem;font-weight:600;color:var(--gold-light);letter-spacing:.01em}
 .rich h3:first-of-type{margin-top:0}
-.rich ul{margin:0 0 .85rem;padding-left:1.15rem}
+.rich h2{margin:1.4rem 0 .55rem;font-family:'Cormorant Garamond',Georgia,serif;font-size:1.35rem;font-weight:600;line-height:1.25;color:var(--cream)}
+.rich h2:first-child,.rich h3:first-child{margin-top:0}
+.rich ul,.rich ol{margin:0 0 .85rem;padding-left:1.25rem}
 .rich li{margin:.3rem 0}
+.rich blockquote{margin:0 0 .9rem;padding:.55rem .9rem;border-left:3px solid var(--gold);background:rgba(201,168,76,.07);font-style:italic}
+.rich hr{border:0;border-top:1px solid var(--border);margin:1.1rem 0}
 .rich li::marker{color:var(--gold)}
 .authorbio p:first-of-type{margin-top:0}
 @media(max-width:760px){.promo{width:calc(100% - 20px);margin:.45rem auto .1rem;border-radius:999px;white-space:normal;line-height:1.45}nav{width:calc(100% - 18px);margin:.45rem auto 0;border-radius:28px;padding:.7rem .85rem}.wrap{display:block;padding:.9rem 1rem 7.6rem}.cover{margin-bottom:1.2rem;border-radius:24px}.trust{grid-template-columns:repeat(2,minmax(0,1fr));gap:.5rem}.trust>span{padding:.6rem .55rem;gap:.5rem}.trust .ti{width:28px;height:28px}.trust .ti svg{width:15px;height:15px}.trust .tt b{font-size:.73rem}.trust .tt i{font-size:.62rem}.site-footer{margin-bottom:5.5rem}.actions{position:fixed;left:12px;right:12px;bottom:10px;z-index:9;margin:0;display:grid;grid-template-columns:1fr 1fr;gap:.6rem;background:rgba(13,11,8,.72);padding:.6rem .6rem calc(.6rem + env(safe-area-inset-bottom));border:1px solid var(--glass-border);border-radius:30px;box-shadow:0 -16px 42px rgba(0,0,0,.45),var(--glass-highlight);backdrop-filter:blur(24px) saturate(1.35)}html[data-theme="light"] .actions{background:rgba(250,247,242,.76);box-shadow:0 -12px 38px rgba(70,52,24,.16),var(--glass-highlight)}.actions button{min-height:52px;padding:.9rem .45rem;font-size:.6rem;letter-spacing:.14em}}

@@ -1843,7 +1843,7 @@ select,input,textarea{font-size:1rem;}
           style="margin-bottom:.5rem;"></textarea>
         <p class="hint" style="margin:-.2rem 0 .6rem;">The model only knows the title and author. Anything specific to <em>this</em> copy — edition, translator, what is in the set — has to come from you. It also tidies the title to “Title by Author” (marketing subtitles removed, as Google is sent), corrects the author's name and fills the language — every change is listed before you save.</p>
         <textarea id="newProdDescription" placeholder="Write the book description customers should see on the product detail page."></textarea>
-        <p class="hint" style="margin-top:.4rem;">Formatting: <code>**bold**</code> · <code>*italic*</code> · <code>## Heading</code> · <code>- bullet</code> · blank line = new paragraph.</p>
+        <p class="hint" style="margin-top:.4rem;">✨ Draft with AI writes HTML (<code>&lt;h2&gt;</code> headings with emoji, <code>&lt;strong&gt;</code>, lists). You can also type <code>## Heading</code> · <code>**bold**</code> · <code>- bullet</code> · <code>1. step</code>. Scripts, links and other tags are removed.</p>
       </div>
       <div class="form-row wide">
         <label>About the author</label>
@@ -2069,7 +2069,7 @@ select,input,textarea{font-size:1rem;}
                 style="margin-bottom:.5rem;"></textarea>
               <p class="hint" style="margin:-.2rem 0 .6rem;">Fills description, author bio, tags and both SEO fields from the title and author above. Nothing is saved until you press Save.</p>
               <textarea id="prodDescription" maxlength="5000" placeholder="Detailed description shown under About this book."></textarea>
-              <p class="hint" style="margin-top:.4rem;">Formatting: <code>**bold**</code> · <code>*italic*</code> · <code>## Heading</code> · <code>- bullet</code> · blank line = new paragraph. Everything else stays plain text.</p>
+              <p class="hint" style="margin-top:.4rem;">✨ Draft with AI writes it as HTML: <code>&lt;h2&gt;</code> section headings with emoji, <code>&lt;h3&gt;</code>, <code>&lt;strong&gt;</code>, bullet and numbered lists, quotes. You can type the same tags, or the shortcuts <code>## Heading</code> · <code>### Sub-heading</code> · <code>**bold**</code> · <code>*italic*</code> · <code>- bullet</code> · <code>1. step</code> · <code>&gt; quote</code>. An <code>&lt;h1&gt;</code> shows as <code>&lt;h2&gt;</code> (the book title is the page's H1). Scripts, links and other tags are removed.</p>
             </div>
             <div class="form-row">
               <label>About the author</label>
@@ -2171,6 +2171,7 @@ select,input,textarea{font-size:1rem;}
             </div>
             <div id="prodAplusBlocks" style="display:grid;gap:.8rem;"></div>
             <div style="display:flex;gap:.6rem;flex-wrap:wrap;margin-top:.8rem;">
+              <button class="btn-outline" type="button" id="prodAplusAiBtn" onclick="draftAplusWithAi(this)" style="border-color:rgba(201,168,76,.5);color:var(--gold);">✨ Draft A+ with AI</button>
               <button class="btn-outline" type="button" onclick="addAplusBlock()">+ Add A+ Module</button>
               <button class="btn-green" type="button" id="prodAplusSaveBtn" onclick="saveAplusContent(true)">Save A+ Content</button>
               <button class="btn-outline" type="button" onclick="saveAplusContent(false)" style="border-color:rgba(224,80,80,.35);color:#c93636;">Disable A+</button>
@@ -12595,6 +12596,52 @@ function renderAplusBlocks() {
       <div class="form-row"><label>SEO image alt text</label><input maxlength="220" value="${esc(block.image_alt)}" oninput="updateAplusBlock(${index},'image_alt',this.value)" placeholder="Describe the image for accessibility and search"/></div>
       <div id="prodAplusPreview${index}" style="margin-top:.55rem;${block.image_url ? '' : 'display:none;'}"><img src="${esc(block.image_url)}" alt="" style="display:block;width:100%;height:auto;border:1px solid var(--border);"/></div>
     </div>`).join('');
+}
+
+// ✨ Draft A+ with AI (owner, 5 Dec 2026): fills the editor only. The owner
+// reads it, adds pictures if wanted, and presses Save A+ Content to publish.
+async function draftAplusWithAi(btn) {
+  const msg = document.getElementById('prodAplusSaveMsg');
+  const say = (t, c) => { if (msg) { msg.textContent = t; msg.style.color = c || ''; } };
+  const val = (id) => (document.getElementById(id)?.value || '').trim();
+  const title = val('prodTitle');
+  if (!title) { say('This listing has no title to work from.', '#e8a030'); return; }
+  const hasText = val('prodAplusHeading') || val('prodAplusIntro') || aplusEditorBlocks.some(b => b.heading || b.body || b.image_url);
+  if (hasText && !confirm('Replace the A+ heading, intro and modules in the editor with an AI draft?\n\nNothing is published until you press Save A+ Content.')) return;
+  const old = btn?.innerHTML;
+  if (btn) { btn.disabled = true; btn.innerHTML = '✨ Drafting…'; }
+  say('Asking the model — this takes a few seconds.');
+  try {
+    const res = await adminFetch('/.netlify/functions/generate-aplus-content', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title,
+        author: val('prodAuthor'),
+        category: val('prodCategory'),
+        language: val('prodLanguage'),
+        publisher: val('prodPublisher'),
+        description: val('prodDescription'),
+        cover_url: val('prodImageUrl') || selectedProduct?.img || '',
+        brief: val('prodBrief'),
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    document.getElementById('prodAplusHeading').value = data.heading || '';
+    document.getElementById('prodAplusIntro').value = data.intro || '';
+    aplusEditorBlocks = (data.blocks || []).map(b => ({
+      layout: b.layout || 'wide', heading: b.heading || '', body: b.body || '', image_url: b.image_url || '', image_alt: b.image_alt || '',
+    }));
+    renderAplusBlocks();
+    const ed = document.getElementById('prodAplusEditor');
+    if (ed) ed.open = true;
+    say(`Draft ready: ${aplusEditorBlocks.length} modules. Read it, add pictures if you like, then press Save A+ Content to publish.`, '#6dbf6d');
+  } catch (err) {
+    say(err.message || 'Drafting failed.', '#c96a6a');
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = old || '✨ Draft A+ with AI'; }
+  }
 }
 
 function addAplusBlock() {

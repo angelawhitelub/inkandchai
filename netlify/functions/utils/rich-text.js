@@ -10,12 +10,21 @@
  * construction rather than by filtering.
  *
  * Supported, chosen to be typeable by hand without a toolbar:
- *   ## Heading        → <h3>
+ *   ## Heading        → <h2>    (the page's own <h1> is the book title)
+ *   ### Sub-heading   → <h3>
  *   **bold**          → <strong>
  *   *italic*  _it_    → <em>
  *   - bullet          → <ul><li>
+ *   1. step           → <ol><li>
+ *   > quote           → <blockquote>
+ *   ---               → <hr>
  *   blank line        → new paragraph
  *   single newline    → <br>
+ * Emoji are plain text and pass straight through.
+ *
+ * HTML input (the AI drafter writes HTML, owner 5 Dec 2026) is folded into the
+ * same marks first, so <h1>/<h2> → "## ", <h3>-<h6> → "### ", <ol>, <blockquote>
+ * and <hr> keep their meaning. An <h1> becomes <h2>: one H1 per page.
  *
  * Anything else stays literal text, so an existing plain-text description
  * renders exactly as it did before.
@@ -34,7 +43,7 @@ function escapeHtml(value) {
 // literal tags (5 Oct 2026). Fold the common tags into the marks above, drop
 // any other tag, and decode the entities -- all BEFORE escaping, so the output
 // still contains only tags this file writes.
-const HTML_TAG = /<\/?(p|br|strong|b|em|i|u|ul|ol|li|h[1-6]|div|span)\b[^>]*>/i;
+const HTML_TAG = /<\/?(p|br|hr|strong|b|em|i|u|ul|ol|li|h[1-6]|div|span|blockquote)\b[^>]*>/i;
 const ENTITIES = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", '#39': "'", rsquo: "'", lsquo: "'", rdquo: '"', ldquo: '"', ndash: '–', mdash: '—', hellip: '…' };
 
 function htmlToMarks(raw) {
@@ -43,9 +52,20 @@ function htmlToMarks(raw) {
   return s
     .replace(/\r\n?/g, '\n')
     .replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/gi, '')
+    // Numbered lists: number the items before the generic <li> rule sees them.
+    .replace(/<ol\b[^>]*>([\s\S]*?)<\/ol\s*>/gi, (m, inner) => {
+      let n = 0;
+      return '\n\n' + inner.replace(/<li\b[^>]*>/gi, () => `\n${++n}. `).replace(/<\/li\s*>/gi, '') + '\n\n';
+    })
+    // Quotes: every line of the quote gets "> ".
+    .replace(/<blockquote\b[^>]*>([\s\S]*?)<\/blockquote\s*>/gi, (m, inner) => '\n\n' + inner
+      .replace(/<br\s*\/?>/gi, '\n').replace(/<\/?p\b[^>]*>/gi, '\n').trim()
+      .split(/\n+/).map((l) => '> ' + l.trim()).filter((l) => l !== '> ').join('\n') + '\n\n')
+    .replace(/<hr\b[^>]*>/gi, '\n\n---\n\n')
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/(p|div|ul|ol|h[1-6])\s*>/gi, '\n\n')
-    .replace(/<h[1-6]\b[^>]*>/gi, '\n\n## ')
+    .replace(/<h[12]\b[^>]*>/gi, '\n\n## ')
+    .replace(/<h[3-6]\b[^>]*>/gi, '\n\n### ')
     .replace(/<li\b[^>]*>/gi, '\n- ')
     .replace(/<\/?(strong|b)\b[^>]*>/gi, '**')
     .replace(/<\/?(em|i)\b[^>]*>/gi, '*')
@@ -82,6 +102,7 @@ function richText(raw) {
     out.push(`<ul>${listItems.map(li => `<li>${li}</li>`).join('')}</ul>`);
     listItems = [];
   };
+  const inline = (l) => inlineMarks(escapeHtml(l));
 
   // Blank lines separate blocks; within a block a newline is a hard break.
   const blocks = text.split(/\n{2,}/);
@@ -98,15 +119,30 @@ function richText(raw) {
     // A block is a list only if every line is a bullet — otherwise a sentence
     // starting with a hyphen would silently become a list item.
     if (lines.every(l => /^\s*[-*•]\s+/.test(l))) {
-      lines.forEach(l => listItems.push(inlineMarks(escapeHtml(l.replace(/^\s*[-*•]\s+/, '')))));
+      lines.forEach(l => listItems.push(inline(l.replace(/^\s*[-*•]\s+/, ''))));
       flushList();
       continue;
     }
     flushList();
 
-    const heading = block.match(/^\s*#{2,3}\s+(.+)$/);
+    // Same every-line rule for numbered lists and quotes.
+    if (lines.every(l => /^\s*\d{1,2}[.)]\s+/.test(l))) {
+      out.push(`<ol>${lines.map(l => `<li>${inline(l.replace(/^\s*\d{1,2}[.)]\s+/, ''))}</li>`).join('')}</ol>`);
+      continue;
+    }
+    if (lines.every(l => /^\s*>\s?/.test(l))) {
+      out.push(`<blockquote>${lines.map(l => inline(l.replace(/^\s*>\s?/, ''))).join('<br/>')}</blockquote>`);
+      continue;
+    }
+    if (lines.length === 1 && /^\s*(-{3,}|\*{3,})\s*$/.test(block)) {
+      out.push('<hr/>');
+      continue;
+    }
+
+    const heading = block.match(/^\s*(#{2,3})\s+(.+)$/);
     if (heading && lines.length === 1) {
-      out.push(`<h3>${inlineMarks(escapeHtml(heading[1].trim()))}</h3>`);
+      const tag = heading[1].length === 2 ? 'h2' : 'h3';
+      out.push(`<${tag}>${inline(heading[2].trim())}</${tag}>`);
       continue;
     }
     out.push(`<p>${lines.map(l => inlineMarks(escapeHtml(l))).join('<br/>')}</p>`);
@@ -124,6 +160,9 @@ function plainText(raw) {
   return htmlToMarks(raw)
     .replace(/^\s*#{2,3}\s+/gm, '')
     .replace(/^\s*[-*•]\s+/gm, '')
+    .replace(/^\s*\d{1,2}[.)]\s+/gm, '')
+    .replace(/^\s*>\s?/gm, '')
+    .replace(/^\s*(-{3,}|\*{3,})\s*$/gm, '')
     .replace(/\*\*([^*\n]+)\*\*/g, '$1')
     .replace(/\*([^*\n]+)\*/g, '$1')
     .replace(/(^|[\s(])_([^_\n]+)_/g, '$1$2')

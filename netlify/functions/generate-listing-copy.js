@@ -40,6 +40,22 @@ const { requireAdmin } = require('./utils/admin-auth');
 const { findIsbn } = require('./utils/isbn-lookup');
 const { displayTitle } = require('./utils/listing-title');
 const { checkAuthor, askWhoWrote } = require('./utils/author-check');
+const { htmlToMarks } = require('./utils/rich-text');
+
+// The description is saved into a 5,000-character field. Rich HTML is long, so a
+// draft that would not fit is folded into the equivalent ## / ** / - marks
+// (rendered to the same tags), and only then cut, at a block boundary, so a tag
+// is never sliced in half.
+const DESC_MAX = 5000;
+function fitDescription(raw) {
+  let d = multiline(raw, 20000);
+  if (d.length <= DESC_MAX) return d;
+  d = htmlToMarks(d);
+  if (d.length <= DESC_MAX) return d;
+  const cut = d.slice(0, DESC_MAX);
+  const at = cut.lastIndexOf('\n\n');
+  return (at > DESC_MAX * 0.6 ? cut.slice(0, at) : cut).trim();
+}
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -84,9 +100,22 @@ Return ONLY a JSON object with exactly these keys:
                     return the given author unchanged (or "" if none given).
   language          The book's language ("English", "Hindi", ...). The given
                     language unless it is clearly wrong; "" if unknown.
-  description       Markdown. 120-200 words. What the book is about and who it is for.
-                    Use "## " headings and "- " bullets where they genuinely help.
-                    Blank line between paragraphs.
+  description       HTML, 250-380 words, under 3,800 characters including tags.
+                    Allowed tags ONLY: <h2> <h3> <p> <strong> <em> <ul> <ol>
+                    <li> <blockquote> <hr>. No <h1> (the page title is the H1),
+                    no attributes, no links, no images, no inline styles.
+                    Shape (adapt the section names to the book):
+                      <p> opening hook, 2-3 sentences, the title in <strong>.
+                      <h2> with one leading emoji, e.g. "📖 What the book is about":
+                        1-2 <p>, key names/themes in <strong>.
+                      <h2> e.g. "✨ Why readers love it": <ul> of 3-5 <li>,
+                        each starting with a <strong> lead-in ("<strong>Honest
+                        voice</strong> – ...").
+                      <h2> e.g. "🎯 Who should read it": a short <p> or <ul>.
+                      Optional <h3> e.g. "📚 About this edition" ONLY when the
+                        facts or the ADMIN BRIEF give edition details.
+                    One emoji per heading, at most one or two elsewhere.
+                    Use <strong> for the phrases a skimming reader needs.
   author_bio        Plain text, 40-70 words about the author. "" if the author is unknown to you.
   tags              6-10 comma-separated search keywords a customer would actually type.
                     Include the language and format (e.g. "hindi books", "paperback").
@@ -99,7 +128,8 @@ Rules:
 - NEVER invent awards, review quotes, sales figures, endorsements or ISBNs.
 - If you do not recognise the book, write honestly and generically from the
   title alone rather than fabricating a plot, and leave author_bio as "".
-- No emoji. No "must-read", "game-changer", "dive into", "unlock", "in today's
+- Emoji only in the description, as described above; none in title, tags,
+  seo_title, meta_description or author_bio. No "must-read", "game-changer", "dive into", "unlock", "in today's
   fast-paced world" or similar filler.
 - Do not promise delivery times, discounts or stock levels — those change.
 
@@ -174,7 +204,7 @@ exports.handler = async (event) => {
           // Low but not zero: these are five short creative fields, and a
           // regenerate that returns the identical text is useless to the admin.
           temperature: 0.6,
-          max_tokens: 1400,
+          max_tokens: 2200,
         }),
         signal: controller.signal,
       });
@@ -215,7 +245,7 @@ exports.handler = async (event) => {
       author_check: check.status,
       author_note: check.note,
       language: str(out.language, 40),
-      description: multiline(out.description, 6000),
+      description: fitDescription(out.description),
       author_bio: multiline(out.author_bio, 2000),
       tags: str(out.tags, 400),
       seo_title: str(out.seo_title, 220),

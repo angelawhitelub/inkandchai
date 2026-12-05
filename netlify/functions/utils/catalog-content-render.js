@@ -26,7 +26,10 @@ const RICH_CSS = '<style id="iac-catalog-content">'
   + '.desc.rich{font-family:Lora,Georgia,serif}.rich p{margin:0 0 .85rem}.rich p:last-child{margin-bottom:0}'
   + '.rich strong{font-weight:700}.rich em{font-style:italic}'
   + '.rich h3{margin:1.15rem 0 .5rem;font-size:.95rem;font-weight:600;letter-spacing:.01em}.rich h3:first-of-type{margin-top:0}'
-  + '.rich ul{margin:0 0 .85rem;padding-left:1.15rem}.rich li{margin:.3rem 0}.authorbio p:first-of-type{margin-top:0}'
+  + '.rich h2{margin:1.4rem 0 .55rem;font-family:"Cormorant Garamond",Georgia,serif;font-size:1.35rem;font-weight:600;line-height:1.25}.rich h2:first-child,.rich h3:first-child{margin-top:0}'
+  + '.rich ul,.rich ol{margin:0 0 .85rem;padding-left:1.25rem}.rich li{margin:.3rem 0}.authorbio p:first-of-type{margin-top:0}'
+  + '.rich blockquote{margin:0 0 .9rem;padding:.55rem .9rem;border-left:3px solid #c9a84c;background:rgba(201,168,76,.07);font-style:italic}'
+  + '.rich hr{border:0;border-top:1px solid rgba(201,168,76,.25);margin:1.1rem 0}'
   + '</style>';
 
 function clip(text, max) {
