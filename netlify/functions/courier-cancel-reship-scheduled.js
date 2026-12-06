@@ -169,7 +169,12 @@ exports.handler = async (event = {}) => {
       const out = {};
       for (const [k, params] of Object.entries(body.np_probe)) {
         const rows = await v2.listOrders(call, params, { max: 50, pageSize: 50 }).catch((e) => [{ error: e.message }]);
-        out[k] = rows.map((r) => (r.error ? r : slim(r)));
+        out[k] = rows.map((r) => (r.error ? r : (body.raw ? r : slim(r))));
+      }
+      if (Array.isArray(body.track_awbs) && body.track_awbs.length) {
+        const np = require('./utils/nimbuspost');
+        const rows = await np.trackNimbusShipments(body.track_awbs.slice(0, 10)).catch((e) => [{ error: e.message }]);
+        out.track = rows.map((r) => (r.error ? r : { awb: r.awb_number || np.awbFromRow(r), order: np.orderNumberFromRow(r), status: np.shipmentStatusFromRow(r), cancelled: np.rowIsCancelled(r) }));
       }
       return json(200, out);
     } catch (e) { return json(500, { error: e.message }); }
