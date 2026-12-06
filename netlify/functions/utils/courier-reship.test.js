@@ -19,8 +19,11 @@ function fakeDb(row) {
     const q = { _patch: null, _eq: {} };
     q.update = (p) => { q._patch = p; return q; };
     q.eq = (k, v) => { q._eq[k] = v; return q; };
+    q.is = (k, v) => { q._eq[k] = v === null ? 'null' : v; return q; };
+    q.in = (k, vs) => { q._in = [k, vs]; return q; };
     q.select = async () => {
-      const match = Object.entries(q._eq).every(([k, v]) => String(db.row[k]) === String(v));
+      const match = Object.entries(q._eq).every(([k, v]) => String(db.row[k]) === String(v))
+        && (!q._in || q._in[1].includes(db.row[q._in[0]]));
       if (!match) return { data: [], error: null };
       Object.assign(db.row, q._patch); db.updates.push(q._patch);
       return { data: [{ id: db.row.id }], error: null };
@@ -110,4 +113,88 @@ test('owner 6 Dec 2026: an order waiting to be shipped again is not revenue or p
   const [row] = D.dailyProfit({ orders: [waiting], days: [day], spend: null, avgs });
   assert.equal(row.orders, 0);
   assert.equal(row.revenue, 0);
+});
+
+// ── 7 Dec 2026: auto-ship waiting orders, never twice ──────────────────────
+
+const waitingRow = (over = {}) => base({ status: 'cod_pending', tracking_id: null, courier_name: null, last_courier_status: null,
+  previous_tracking_ids: ['236454102635480'], razorpay_order_id: 'IC-20261114-XTYZS', shipped_at: '2026-11-15T13:22:36Z', ...over });
+
+test('npLiveShipments: live re-booking found under plain and -C numbers; dead and cancelled ones ignored', async () => {
+  let asked = null;
+  const listOrders = async (_call, params) => {
+    asked = params;
+    return [
+      { order_number: 'IC-20261114-XTYZS', status_tab: 'pickup_pending', shipment: { awb: '236454103131500', courier_name: 'Delhivery Surface' } },
+      { order_number: 'IC-20261114-XTYZS', status_tab: 'cancelled', shipment: { awb: '999' } },
+      { order_number: 'IC-20261114-XTYZS', status_tab: 'rto', shipment: { awb: '236454102635480' } },     // its own dead AWB
+      { order_number: 'IC-20261114-IOIA5-C', status_tab: 'in_transit', shipment: { awb: '236454103131511' } },
+      { order_number: 'IC-20261114-OTHER', status_tab: 'in_transit', shipment: { awb: '1' } },
+    ];
+  };
+  const out = await R.npLiveShipments([waitingRow(), waitingRow({ razorpay_order_id: 'IC-20261114-IOIA5', previous_tracking_ids: ['236454102635513'] })], { call: () => {}, listOrders });
+  assert.match(asked.order_number, /IC-20261114-XTYZS,IC-20261114-XTYZS-C,/);
+  assert.deepEqual(out.get('IC-20261114-XTYZS').map((h) => h.awb), ['236454103131500']);
+  assert.deepEqual(out.get('IC-20261114-IOIA5').map((h) => h.awb), ['236454103131511']);
+  assert.equal(out.has('IC-20261114-OTHER'), false);
+});
+
+test('restore: one live NimbusPost shipment is attached, two are held, lookup failure attaches nothing', async () => {
+  const a = waitingRow();
+  const b = waitingRow({ id: 'u2', razorpay_order_id: 'IC-20261114-IOIA5' });
+  const c = waitingRow({ id: 'u3', razorpay_order_id: 'IC-20261115-7W88H' });
+  const attached = [];
+  const live = new Map([
+    ['IC-20261114-XTYZS', [{ awb: '236454103131500', status: 'pickup_pending', courier: 'Delhivery' }]],
+    ['IC-20261114-IOIA5', [{ awb: '1', status: 'x' }, { awb: '2', status: 'y' }]],
+  ]);
+  const deps = { waitingOrders: async () => [a, b, c], npLive: async () => live,
+    attachLive: async (_sb, o, hit) => { attached.push([o.razorpay_order_id, hit.awb]); return { outcome: 'attached' }; } };
+  const out = await job.restore({}, { dryRun: false }, deps);
+  assert.deepEqual(attached, [['IC-20261114-XTYZS', '236454103131500']]);
+  assert.equal(out.results.find((r) => r.order_id === 'IC-20261114-IOIA5').outcome, 'held');
+  assert.equal(out.results.some((r) => r.order_id === 'IC-20261115-7W88H'), false);
+
+  const dry = await job.restore({}, { dryRun: true }, deps);
+  assert.equal(dry.results[0].outcome, 'would_attach');
+
+  attached.length = 0;
+  const failed = await job.restore({}, { dryRun: false }, { ...deps, npLive: async () => { throw new Error('down'); } });
+  assert.match(failed.error, /nothing attached/);
+  assert.equal(attached.length, 0);
+});
+
+test('attachLive: AWB + shipped, keeps shipped_at, only while the order still has no AWB', async () => {
+  const db = fakeDb(waitingRow());
+  const r = await R.attachLive(db, db.row, { awb: '236454103131500', status: 'pickup_pending', courier: 'Delhivery' });
+  assert.equal(r.outcome, 'attached');
+  const p = db.updates[0];
+  assert.equal(p.status, 'shipped');
+  assert.equal(p.tracking_id, '236454103131500');
+  assert.equal('shipped_at' in p, false);
+});
+
+test('xpressbees re-book number: -R<n> for a courier-cancelled order, plain otherwise', () => {
+  const { reshipSuffix } = require('../xpressbees-ship');
+  assert.equal(reshipSuffix(waitingRow()), '-R1');
+  assert.equal(reshipSuffix(waitingRow({ previous_tracking_ids: ['a', 'b'] })), '-R2');
+  assert.equal(reshipSuffix(waitingRow({ previous_tracking_ids: null })), '');
+  const { baseOrderNumber } = require('./booking-guard');
+  assert.equal(baseOrderNumber('IC-20261114-XTYZS-R1'), 'IC-20261114-XTYZS');
+});
+
+test('auto-ship NimbusPost push: re-ships NimbusPost has seen go in with -c, then -c2 for the taken ones', async () => {
+  const { pushNp } = require('../xpressbees-auto-ship').lib;
+  const calls = [];
+  const npHandler = async (ev) => {
+    const b = JSON.parse(ev.body);
+    calls.push(b);
+    if (!b.suffix) return { statusCode: 200, body: JSON.stringify({ summary: { pushed: b.order_ids.length, skipped: 0 } }) };
+    if (b.suffix === '-c') return { statusCode: 200, body: JSON.stringify({ pushed: 1, results: [{ order: 'IC-A', ok: true }], skipped: { suffix_taken: ['IC-B-c'], live_in_panel: ['IC-C'] } }) };
+    return { statusCode: 200, body: JSON.stringify({ pushed: 1, results: [{ order: 'IC-B', ok: true }], skipped: {} }) };
+  };
+  const out = await pushNp(['IC-N', 'IC-A', 'IC-B', 'IC-C'], { dryRun: false }, { npHandler, repushIds: async () => ['IC-A', 'IC-B', 'IC-C'] });
+  assert.deepEqual(calls.map((c) => [c.suffix || '', c.order_ids]), [['', ['IC-N']], ['-c', ['IC-A', 'IC-B', 'IC-C']], ['-c2', ['IC-B']]]);
+  assert.equal(out.pushed, 3);
+  assert.ok(out.not_pushed.some((x) => /IC-C \(re-ship: live in panel\)/.test(x)));
 });

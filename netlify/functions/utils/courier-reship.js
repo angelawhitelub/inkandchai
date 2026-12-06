@@ -79,6 +79,81 @@ async function reshipOrder(sb, o, { awb, now = new Date() } = {}) {
   return { outcome: 'reshipping', status_to: next };
 }
 
+// ── Live NimbusPost bookings of orders waiting to be re-shipped ─────────────
+//
+// 7 of the first 35 orders moved back to Unshipped (6 Dec) already had a live
+// NimbusPost re-booking that never wrote back, and XTYZS / IOIA5 / 7W88H were
+// three more. Booking such an order again ships it twice, so before anything
+// books a re-ship it asks NimbusPost by order number (plain and the push
+// suffixes -C, -C1..-C3). XpressBees is covered by the booking guard, which
+// reads the panel under the base number.
+
+const NP_DEAD = /cancel|void/i;
+const NP_SUFFIXES = ['', '-C', '-C1', '-C2', '-C3'];
+const NP_LOOKBACK_DAYS = 89;
+const npBase = (n) => String(n || '').trim().toUpperCase().replace(/-C\d*$/, '');
+
+/**
+ * Map base order number -> [{ awb, status, courier, number }] of NimbusPost
+ * shipments that are not cancelled and not one of the order's dead AWBs.
+ * Throws when NimbusPost cannot be read: callers must not book blind.
+ */
+async function npLiveShipments(orders, deps = {}) {
+  const v2 = require('./nimbuspost-v2');
+  const call = deps.call || v2.makeV2Caller(deps);
+  const list = deps.listOrders || v2.listOrders;
+  const now = deps.now || Date.now();
+  const dead = new Map();
+  for (const o of orders || []) {
+    const prev = Array.isArray(o.previous_tracking_ids) ? o.previous_tracking_ids : [];
+    dead.set(String(o.razorpay_order_id || o.id).trim().toUpperCase(), new Set(prev.map((a) => String(a).trim().toUpperCase())));
+  }
+  const ids = [...dead.keys()];
+  const out = new Map();
+  for (let i = 0; i < ids.length; i += 20) {
+    const numbers = ids.slice(i, i + 20).flatMap((id) => NP_SUFFIXES.map((s) => id + s));
+    const rows = await list(call, {
+      order_number: numbers.join(','),
+      date_from: new Date(now - NP_LOOKBACK_DAYS * 86400e3).toISOString(),
+      date_to: new Date(now).toISOString(),
+    }, { max: 500, pageSize: 200 });
+    for (const r of rows || []) {
+      const s = v2.toShipment(r);
+      const base = npBase(r.order_number);
+      const awb = String(s.awb_number || '').trim();
+      if (!awb || !dead.has(base) || NP_DEAD.test(s.ship_status)) continue;
+      if (dead.get(base).has(awb.toUpperCase())) continue;
+      const have = out.get(base) || [];
+      if (!have.some((h) => h.awb === awb)) have.push({ awb, status: s.ship_status, courier: s.courier_name || 'NimbusPost', number: String(r.order_number || '') });
+      out.set(base, have);
+    }
+  }
+  return out;
+}
+
+/**
+ * Point a waiting order at its live NimbusPost shipment: AWB + shipped, only
+ * while it still has no AWB and is unshipped. No customer message (the order
+ * was announced when first shipped; shipped_at is kept).
+ */
+async function attachLive(sb, o, hit, { now = new Date() } = {}) {
+  const at = now.toISOString();
+  const patch = {
+    status: 'shipped',
+    tracking_id: hit.awb,
+    courier_name: hit.courier || 'NimbusPost',
+    tracking_url: require('./tracking-url').buildTrackingUrl({ courier: hit.courier || 'NimbusPost', awb: hit.awb, orderNumber: o.razorpay_order_id }),
+    awb_assigned_at: at,
+    last_nimbuspost_status: hit.status || null,
+    ...(o.shipped_at ? {} : { shipped_at: at }),
+  };
+  const res = await sb.from('orders').update(patch).eq('id', o.id).is('tracking_id', null).in('status', UNSHIPPED).select('id');
+  if (res.error) return { outcome: 'failed', reason: res.error.message };
+  if (!res.data || !res.data.length) return { outcome: 'raced', reason: 'order changed meanwhile' };
+  console.log(`[courier-reship] ${o.razorpay_order_id || o.id}: attached live NimbusPost AWB ${hit.awb} (${hit.status})`);
+  return { outcome: 'attached', awb: hit.awb, courier: patch.courier_name };
+}
+
 // Orders the owner voided at the courier in order to CANCEL them
 // (courier-void-stuck). Their courier cancel is not a reason to ship again.
 const KEY_CANCEL_INTENT = 'courier-cancel:intent';
@@ -100,4 +175,4 @@ async function addIds(key, ids, deps = {}) {
   await store.setJSON(key, [...cur].slice(-2000));
 }
 
-module.exports = { KEY_CANCEL_INTENT, readIdSet, addIds, awaitingReship, unshippedStatus, rowSaysCancelled, reshipOrder, isReplacement, UNSHIPPED, OPEN };
+module.exports = { npLiveShipments, attachLive, npBase, KEY_CANCEL_INTENT, readIdSet, addIds, awaitingReship, unshippedStatus, rowSaysCancelled, reshipOrder, isReplacement, UNSHIPPED, OPEN };

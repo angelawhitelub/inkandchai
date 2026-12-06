@@ -284,25 +284,70 @@ async function pool(items, limit, fn) {
 }
 
 /** Everything bookable right now: { ready, held }. Books nothing. */
-async function listCandidates(supabase, days) {
+// opts.reship (auto-ship, owner 7 Dec 2026): also orders a courier cancelled
+// and that went back to Unshipped (utils/courier-reship awaitingReship), up to
+// RESHIP_DAYS old whatever `days` says -- the 7-day window had been leaving
+// them behind for good. Each is first asked about at NimbusPost: a live
+// shipment there means it is already re-booked (held, never booked twice),
+// and a failed lookup holds them all.
+const RESHIP_DAYS = 60;
+async function listCandidates(supabase, days, opts = {}) {
+  const cols = 'id, razorpay_order_id, status, created_at, tracking_id, cancellation_requested_at, source, customer_name, amount_paise, cart_items, previous_tracking_ids';
   const since = new Date(Date.now() - days * 86400000).toISOString();
   const { data, error } = await supabase.from('orders')
-    .select('id, razorpay_order_id, status, created_at, tracking_id, cancellation_requested_at, source, customer_name, amount_paise, cart_items')
+    .select(cols)
     .in('status', BOOKABLE_STATUSES)
     .is('tracking_id', null)
     .gte('created_at', since)
     .order('created_at', { ascending: true })
     .limit(1000);
   if (error) throw error;
+  const rows = [...(data || [])];
+  const reship = require('./utils/courier-reship');
+  if (opts.reship && days < RESHIP_DAYS) {
+    const { data: old, error: oldErr } = await supabase.from('orders')
+      .select(cols)
+      .in('status', BOOKABLE_STATUSES)
+      .is('tracking_id', null)
+      .not('previous_tracking_ids', 'is', null)
+      .gte('created_at', new Date(Date.now() - RESHIP_DAYS * 86400000).toISOString())
+      .lt('created_at', since)
+      .order('created_at', { ascending: true })
+      .limit(500);
+    if (oldErr) throw oldErr;
+    rows.unshift(...(old || []).filter(reship.awaitingReship));
+  }
+  let npLive = null, npError = '';
+  const waiting = opts.reship ? rows.filter(reship.awaitingReship) : [];
+  if (waiting.length) {
+    try { npLive = await (opts.npLive || reship.npLiveShipments)(waiting); }
+    catch (e) { npError = String(e.message || e).slice(0, 160); }
+  }
   const ready = [], held = [];
   const holdFor = await preorderChecker(supabase);
-  for (const o of data || []) {
+  for (const o of rows) {
     if (o.source === 'paperbound') continue;
-    const hold = bookingHold(o) || holdFor(o);
-    const row = { order_id: o.razorpay_order_id || o.id, created_at: o.created_at, status: o.status, customer: o.customer_name || '' };
+    const id = String(o.razorpay_order_id || o.id);
+    let hold = bookingHold(o) || holdFor(o);
+    if (!hold && opts.reship && reship.awaitingReship(o)) {
+      const hits = npLive ? npLive.get(id.toUpperCase()) || [] : [];
+      if (!npLive) hold = { kind: 'reship_unchecked', reason: `courier-cancelled order not booked: NimbusPost could not be checked (${npError})` };
+      else if (hits.length) hold = { kind: 'reship_live', reason: `already re-booked at NimbusPost: ${hits.map((h) => `${h.awb} ${h.status}`).join(', ')}` };
+    }
+    const row = { order_id: id, created_at: o.created_at, status: o.status, customer: o.customer_name || '', ...(reship.awaitingReship(o) ? { reship: true } : {}) };
     if (hold) held.push({ ...row, ...hold }); else ready.push(row);
   }
   return { ready, held };
+}
+
+/**
+ * XpressBees keeps an order number reserved after a cancel, so an order the
+ * courier cancelled is booked as <id>-R<n> (n = AWBs it has had). The booking
+ * guard and the reconcile strip -R<n> back off.
+ */
+function reshipSuffix(order) {
+  const prev = Array.isArray(order.previous_tracking_ids) ? order.previous_tracking_ids.filter(Boolean) : [];
+  return prev.length ? `-R${Math.min(prev.length, 9)}` : '';
 }
 
 /**
@@ -380,7 +425,8 @@ async function processOrders(ids, opts = {}) {
       }
     }
     // A re-book never reuses a saved check: the AWB it replaces changes things.
-    const sig = cancelled ? '' : quoteSig(order, opts.courier_id, suffix);
+    const orderSuffix = suffix || (cancelled ? '' : reshipSuffix(order));
+    const sig = cancelled ? '' : quoteSig(order, opts.courier_id, orderSuffix);
     const saved = sig ? await readQuote(store, orderId, sig) : null;
     let stage = 'quote';
     try {
@@ -392,7 +438,7 @@ async function processOrders(ids, opts = {}) {
       if (saved && saved.built && saved.courier) {
         ({ built, courier } = saved);
       } else {
-        built = await buildOrder(order, suffix);
+        built = await buildOrder(order, orderSuffix);
         const quotes = await xb.serviceability({
           origin: pickupPincode, destination: built._meta.pincode,
           paymentType: built.payload.payment_type,
@@ -665,4 +711,5 @@ module.exports.processOrders = processOrders;
 module.exports.jobFinished   = jobFinished;
 module.exports.jobCall       = jobCall;
 module.exports.listCandidates = listCandidates;
+module.exports.reshipSuffix = reshipSuffix;
 module.exports.quoteSig      = quoteSig;

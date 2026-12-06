@@ -98,7 +98,7 @@ async function clear({ dryRun }, deps = {}) {
 async function candidates(deps = {}) {
   const ship = require('./xpressbees-ship');
   const db = deps.db || createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
-  const c = await (deps.listCandidates || ship.listCandidates)(db, DAYS);
+  const c = await (deps.listCandidates || ship.listCandidates)(db, DAYS, { reship: true });
   return {
     ids: [...new Set(c.ready.map((r) => String(r.order_id)))].slice(0, 1000),
     held: c.held.map((h) => ({ order_id: h.order_id, kind: h.kind, reason: h.reason })),
@@ -169,20 +169,64 @@ async function fund({ freight, dryRun }, deps = {}) {
 async function pushNp(ids, { dryRun }, deps = {}) {
   if (dryRun) return { would_push: ids.length };
   const handler = deps.npHandler || require('./nimbuspost-order-push').handler;
-  const res = await handler({
+  const call = (body) => handler({
     httpMethod: 'POST', path: '/.netlify/functions/nimbuspost-order-push',
     headers: { 'content-type': 'application/json', 'x-admin-key': process.env.ADMIN_SECRET || '' },
-    body: JSON.stringify({ order_ids: ids, xb_unserviceable: true }),
+    body: JSON.stringify(body),
   }).catch((e) => ({ statusCode: 500, body: JSON.stringify({ error: e.message }) }));
-  let d = {};
-  try { d = JSON.parse(res.body || '{}') || {}; } catch { /* below */ }
-  if (res.statusCode !== 200) return { pushed: 0, errors: [d.error || `HTTP ${res.statusCode}`] };
-  const s = d.summary || d;          // the push answers { summary: {...}, errors, warning }
-  return {
-    pushed: Number(s.pushed) || 0, skipped: Number(s.skipped) || 0,
-    not_pushed: [...(s.booked_elsewhere || []), ...(s.held_preorders || [])].map(String),
-    errors: (s.errors || d.errors || []).map((e) => (typeof e === 'string' ? e : JSON.stringify(e))),
-  };
+  const parse = (res) => { try { return JSON.parse(res.body || '{}') || {}; } catch { return {}; } };
+
+  // A courier-cancelled order NimbusPost has seen before cannot go in under
+  // its own number (NimbusPost calls it a duplicate and the push skips it as
+  // already pushed): those go through the suffix push, -c then -c2, -c3.
+  let again = [];
+  try { again = await (deps.repushIds || repushIds)(ids); } catch (e) { console.warn('[auto-ship] re-ship lookup failed:', e.message); }
+  const plain = ids.filter((id) => !again.includes(id));
+  const out = { pushed: 0, skipped: 0, not_pushed: [], errors: [] };
+
+  if (plain.length) {
+    const res = await call({ order_ids: plain, xb_unserviceable: true });
+    const d = parse(res);
+    if (res.statusCode !== 200) out.errors.push(d.error || `HTTP ${res.statusCode}`);
+    else {
+      const s = d.summary || d;          // the push answers { summary: {...}, errors, warning }
+      out.pushed += Number(s.pushed) || 0;
+      out.skipped += Number(s.skipped) || 0;
+      out.not_pushed.push(...[...(s.booked_elsewhere || []), ...(s.held_preorders || [])].map(String));
+      out.errors.push(...(s.errors || d.errors || []).map((e) => (typeof e === 'string' ? e : JSON.stringify(e))));
+    }
+  }
+
+  let left = again;
+  for (const suffix of ['-c', '-c2', '-c3']) {
+    if (!left.length) break;
+    const res = await call({ order_ids: left, suffix, dry_run: false, xb_unserviceable: true });
+    const d = parse(res);
+    if (res.statusCode !== 200) { out.errors.push(`re-ship push ${suffix}: ${d.error || `HTTP ${res.statusCode}`}`); break; }
+    out.pushed += Number(d.pushed) || 0;
+    for (const r of d.results || []) if (!r.ok) out.errors.push(`${r.order}: ${String(r.error || '').slice(0, 200)}`);
+    const sk = d.skipped || {};
+    const taken = (sk.suffix_taken || []).map((n) => String(n).slice(0, -suffix.length));
+    for (const [kind, list] of Object.entries(sk)) {
+      if (kind === 'suffix_taken') continue;
+      for (const x of list || []) out.not_pushed.push(`${x} (re-ship: ${kind.replace(/_/g, ' ')})`);
+    }
+    left = taken;
+  }
+  for (const id of left) out.not_pushed.push(`${id} (re-ship: -c, -c2 and -c3 all used)`);
+  return out;
+}
+
+/** Which of these orders are courier-cancelled re-ships NimbusPost already has a draft for. */
+async function repushIds(ids) {
+  if (!ids.length) return [];
+  const { awaitingReship } = require('./utils/courier-reship');
+  const db = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
+  const { data, error } = await db.from('orders')
+    .select('razorpay_order_id, status, tracking_id, previous_tracking_ids, nimbus_pushed_at')
+    .in('razorpay_order_id', ids);
+  if (error) throw new Error(error.message);
+  return (data || []).filter((o) => awaitingReship(o) && o.nimbus_pushed_at).map((o) => String(o.razorpay_order_id));
 }
 
 function mergeNp(a = {}, b = {}) {

@@ -95,7 +95,7 @@ async function listShippable({ call, supabase }, deps = {}) {
     order_status: 'all', date_from: new Date(now - DAYS * 86400e3).toISOString(), date_to: new Date(now).toISOString(),
   }, { max: 3000 });
   const fresh = rows.filter((r) => r && r.order_id && String(r.status_tab || '').toLowerCase() === 'new' && !(r.shipment && r.shipment.awb));
-  const { ready } = await deps.listCandidates(supabase, DAYS);
+  const { ready } = await deps.listCandidates(supabase, DAYS, { reship: true });
   const readySet = new Set((ready || []).map((o) => String(o.order_id).toUpperCase()));
   const byNumber = new Map();
   const skipped = { not_ready: [], duplicate: [], blocked: [] };

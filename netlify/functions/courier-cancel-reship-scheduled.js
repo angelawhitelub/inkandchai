@@ -24,6 +24,12 @@
  * No customer message, no refund. While waiting for the new AWB the order is
  * out of revenue and profit (utils/courier-reship awaitingReship).
  *
+ * Second pass (owner, 7 Dec: auto-ship them): orders already waiting are
+ * looked up at NimbusPost by order number. One live shipment there = the
+ * parcel was re-booked by hand and never wrote back: its AWB is attached
+ * (shipped, no message). Two or more are listed for a person. The rest are
+ * left for the 21:00 auto-ship, which books waiting orders of any age.
+ *
  * Off switch: COURIER_CANCEL_RESHIP=0 (lists only). Admin POST { dry_run }:
  * dry_run defaults to TRUE over HTTP. Last result: KV catalog `courier-reship:last`.
  */
@@ -111,6 +117,43 @@ async function run(supabase, { dryRun }, deps = {}) {
   return { dry_run: !!dryRun, candidates: rows.length, results };
 }
 
+/** Orders waiting for a new AWB, oldest first. */
+async function waitingOrders(supabase) {
+  const since = new Date(Date.now() - LOOKBACK_DAYS * 86400e3).toISOString();
+  const { data, error } = await supabase.from('orders').select('*')
+    .in('status', R.UNSHIPPED)
+    .is('tracking_id', null)
+    .not('previous_tracking_ids', 'is', null)
+    .gte('created_at', since)
+    .order('created_at', { ascending: true })
+    .limit(500);
+  if (error) throw error;
+  return (data || []).filter(R.awaitingReship);
+}
+
+/** Second pass: attach a live NimbusPost re-booking that never wrote back. */
+async function restore(supabase, { dryRun }, deps = {}) {
+  const waiting = await (deps.waitingOrders || waitingOrders)(supabase);
+  if (!waiting.length) return { waiting: 0, results: [] };
+  let live;
+  try {
+    live = await (deps.npLive || R.npLiveShipments)(waiting);
+  } catch (e) {
+    return { waiting: waiting.length, error: `NimbusPost lookup failed, nothing attached: ${e.message}`, results: [] };
+  }
+  const results = [];
+  for (const o of waiting) {
+    const id = o.razorpay_order_id || o.id;
+    const hits = live.get(up(id)) || [];
+    if (!hits.length) continue;
+    if (hits.length > 1) { results.push({ order_id: id, awb: hits.map((h) => h.awb).join(' + '), outcome: 'held', why: 'more than one live NimbusPost shipment: needs a person' }); continue; }
+    if (dryRun) { results.push({ order_id: id, awb: hits[0].awb, outcome: 'would_attach', why: hits[0].status }); continue; }
+    const r = await (deps.attachLive || R.attachLive)(supabase, o, hits[0]);
+    results.push({ order_id: id, awb: hits[0].awb, ...r });
+  }
+  return { waiting: waiting.length, results };
+}
+
 exports.handler = async (event = {}) => {
   if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: CORS, body: '' };
   const fromCron = !!(event.headers && event.headers['x-cloudflare-cron']);
@@ -122,8 +165,11 @@ exports.handler = async (event = {}) => {
   try {
     const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
     const out = await run(supabase, { dryRun });
+    out.restore = await restore(supabase, { dryRun }).catch((e) => ({ error: e.message, results: [] }));
+    const line = (r) => `${r.order_id} ${r.awb}: ${r.outcome}${r.why ? ` (${r.why})` : ''}${r.reason ? ` (${r.reason})` : ''}`;
     const brief = { at: new Date().toISOString(), dry_run: out.dry_run, candidates: out.candidates, error: out.error,
-      results: out.results.filter((r) => r.outcome !== 'skipped').map((r) => `${r.order_id} ${r.awb}: ${r.outcome}${r.why ? ` (${r.why})` : ''}${r.reason ? ` (${r.reason})` : ''}`) };
+      results: out.results.filter((r) => r.outcome !== 'skipped').map(line),
+      waiting: out.restore.waiting, restore_error: out.restore.error, restored: (out.restore.results || []).map(line) };
     console.log(`[courier-reship] ${JSON.stringify(brief)}`);
     if (!out.dry_run) await require('@netlify/blobs').getStore('catalog').setJSON(KEY_LAST, brief).catch(() => {});
     return json(200, out);
@@ -133,4 +179,4 @@ exports.handler = async (event = {}) => {
   }
 };
 
-exports._test = { screen, run, readSkip, SEED_SKIP, KEY_SKIP };
+exports._test = { screen, run, restore, waitingOrders, readSkip, SEED_SKIP, KEY_SKIP };
