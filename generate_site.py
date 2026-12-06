@@ -8338,7 +8338,7 @@ footer{text-align:center;padding:2rem;border-top:1px solid var(--border);font-si
           </div>
           <div class="form-group" style="margin:0;">
             <label for="ch-phone">Phone Number *</label>
-            <input id="ch-phone" type="tel" placeholder="10-digit mobile" autocomplete="tel" inputmode="tel" oninput="sanitizePhoneField(this)"/>
+            <input id="ch-phone" type="tel" placeholder="10-digit mobile" autocomplete="tel-national" inputmode="tel" oninput="sanitizePhoneField(this)"/>
           </div>
         </div>
 
@@ -9546,12 +9546,24 @@ function handlePin(val) {
 // and asks to be filled. Digits, +, spaces, dashes and brackets are kept: people
 // legitimately type "+91 98765 43210", and truncating to 10 would silently
 // mangle that into a wrong number.
+// Same rule as netlify/functions/utils/indian-mobile.js, including dropping a
+// foreign region code that browser autofill put in front (1 91…, 44 91…).
 function indianMobileClient(raw) {
-  let d = String(raw || '').replace(/\\D/g, '');
-  if (d.length === 12 && d.startsWith('91')) d = d.slice(2);
-  else if (d.length === 13 && d.startsWith('091')) d = d.slice(3);
-  else if (d.length === 11 && d.startsWith('0')) d = d.slice(1);
-  return /^[6-9]\\d{9}$/.test(d) ? d : null;
+  const all = String(raw || '').replace(/\\D/g, '');
+  const ok = (d) => /^[6-9]\\d{9}$/.test(d);
+  const local = (d) => ok(d) ? d
+    : (d.length === 12 && d.startsWith('91') && ok(d.slice(2))) ? d.slice(2)
+    : (d.length === 13 && d.startsWith('091') && ok(d.slice(3))) ? d.slice(3)
+    : (d.length === 11 && d.startsWith('0') && ok(d.slice(1))) ? d.slice(1) : null;
+  const direct = local(all);
+  if (direct) return direct;
+  for (const code of ['1','44','234','971','966','974','965','968','973','977','61','65','92','880','94','27','49','33']) {
+    if (!all.startsWith(code)) continue;
+    const rest = all.slice(code.length);
+    if (ok(rest)) return rest;
+    if (rest.length === 12 && rest.startsWith('91') && ok(rest.slice(2))) return rest.slice(2);
+  }
+  return null;
 }
 function sanitizePhoneField(el) {
   if (!el) return;
