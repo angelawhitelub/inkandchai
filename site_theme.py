@@ -31,14 +31,44 @@ SKIP_DIRS = {"admin"}
 
 FONTS_URL = (
     "https://fonts.googleapis.com/css2?"
-    "family=DM+Serif+Display:ital@0;1"
-    "&family=Plus+Jakarta+Sans:wght@400;500;600;700;800"
+    "family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500"
+    "&family=Jost:wght@400;500;600"
+    "&family=Tiro+Devanagari+Hindi"
+    "&family=Hind:wght@400;500;600"
     "&display=swap"
 )
+
+# The Worker's 30-day last-good book pages and the service worker's cached pages
+# still link the stylesheet they were saved with. Deleting it would leave them
+# unstyled, so the outgoing one stays until those copies have aged out.
+_PREVIOUS_CSS = {"theme-886fa54b.css"}
 
 _OPEN, _CLOSE = "<!--IAC-THEME-->", "<!--/IAC-THEME-->"
 _fence_re = re.compile(re.escape(_OPEN) + r".*?" + re.escape(_CLOSE) + r"\n?", re.S)
 _html_tag_re = re.compile(r"<html\b[^>]*>", re.I)
+
+# The homepage's "Just Added" and "Reader Bestsellers" shelves come first, above
+# the banners. public/js/homepage-merchandising.js fills them. The empty shell is
+# baked in so the shelves hold their place and the page does not jump when it runs.
+_SHELVES_OPEN, _SHELVES_CLOSE = "<!--IAC-SHELVES-->", "<!--/IAC-SHELVES-->"
+_shelves_re = re.compile(re.escape(_SHELVES_OPEN) + r".*?" + re.escape(_SHELVES_CLOSE) + r"\n?", re.S)
+_HOME_ANCHOR = '<div class="promo-carousel" id="promoCarousel">'
+_HOME_SHELVES = (
+    _SHELVES_OPEN
+    + '<section id="live-home-merchandising" class="home-merchandising">'
+    + '<div class="home-merch-block"><div class="home-merch-heading"><div>'
+    + '<div class="section-label">Fresh on Ink &amp; Chai</div>'
+    + '<h2 class="section-title">Just <em>Added</em></h2></div>'
+    + '<a href="/new-arrivals/" class="btn-ghost">View all</a></div>'
+    + '<div class="home-merch-grid" id="home-new-arrivals"></div></div>'
+    + '<div class="home-merch-block"><div class="home-merch-heading"><div>'
+    + '<div class="section-label">Based on actual orders this month</div>'
+    + '<h2 class="section-title">Reader <em>Bestsellers</em></h2></div></div>'
+    + '<div class="home-merch-grid" id="home-bestsellers"></div></div>'
+    + '</section>'
+    + _SHELVES_CLOSE
+    + "\n"
+)
 
 # Pages that carry the light/dark switch have this in their bootstrap script.
 # Pages without it were dark-only; they now follow the site default, light.
@@ -51,6 +81,9 @@ _LABEL_FIXES = (
      '<button class="btn-nav orders-nav-btn" onclick="window.IAC ? IAC.openMyOrders() : null"'),
     ('>👤 Sign In</button>', '>Sign In</button>'),
     ("btn.textContent = '👤 ' + ", "btn.textContent = "),
+    # Phone browser toolbar, matched to the header bar.
+    ('<meta name="theme-color" content="#0d0b08"', '<meta name="theme-color" content="#12100d"'),
+    ('<meta name="theme-color" content="#faf7f2"', '<meta name="theme-color" content="#f6f1e8"'),
 )
 
 
@@ -61,7 +94,7 @@ def write_css(public_dir: Path) -> str:
     css_dir = public_dir / "css"
     css_dir.mkdir(parents=True, exist_ok=True)
     for old in css_dir.glob("theme-*.css"):
-        if old.name != name:
+        if old.name != name and old.name not in _PREVIOUS_CSS:
             old.unlink(missing_ok=True)
     (css_dir / name).write_text(css, encoding="utf-8")
     return f"/css/{name}"
@@ -86,6 +119,9 @@ def apply(html: str, tag: str) -> str:
     if "</head>" not in html:
         return html
     html = _fence_re.sub("", html)
+    html = _shelves_re.sub("", html)
+    if _HOME_ANCHOR in html:
+        html = html.replace(_HOME_ANCHOR, _HOME_SHELVES + _HOME_ANCHOR, 1)
     for old, new in _LABEL_FIXES:
         html = html.replace(old, new)
     if _THEME_SWITCH_MARK not in html:

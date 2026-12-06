@@ -10,8 +10,8 @@
   "display": "standalone",
   "display_override": ["standalone", "minimal-ui"],
   "orientation": "any",
-  "background_color": "#0d0b08",
-  "theme_color": "#0d0b08",
+  "background_color": "#f6f1e8",
+  "theme_color": "#1a1512",
   "categories": ["shopping", "books", "education"],
   "prefer_related_applications": false,
   "icons": [

@@ -1,5 +1,5 @@
 /**
- * Sponsored strip above the homepage carousel (owner, 4 Dec 2026: Peer-e-Kamil
+ * Sponsored strip on the homepage, after the first shelf (owner, 4 Dec 2026: Peer-e-Kamil
  * and Aab-e-Hayat in Roman English).
  *
  * The books, copy and prices come from /.netlify/functions/home-sponsored
@@ -49,7 +49,10 @@
   function draw(data) {
     var books = data && Array.isArray(data.books) ? data.books : [];
     if (!books.length || document.getElementById('homeSponsored')) return;
-    var anchor = document.getElementById('promoCarousel');
+    // Owner, 6 Dec 2026: books first. The strip sits after the "Just Added"
+    // shelf (before "Reader Bestsellers"); without the shelves, above the banners.
+    var best = document.getElementById('home-bestsellers');
+    var anchor = (best && best.closest('.home-merch-block')) || document.getElementById('promoCarousel');
     if (!anchor) return;
 
     var style = document.createElement('style');

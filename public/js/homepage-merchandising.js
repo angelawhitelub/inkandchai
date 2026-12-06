@@ -61,7 +61,7 @@
           <h2 class="section-title">Reader <em>Bestsellers</em></h2></div></div>
         <div class="home-merch-grid" id="home-bestsellers"></div>
       </div>`;
-    document.getElementById('featured')?.before(section);
+    (document.getElementById('promoCarousel') || document.getElementById('featured'))?.before(section);
     return section;
   }
 
@@ -74,6 +74,10 @@
       // Owner, 4 Dec 2026: no real sold count; the card's own line shows the
       // product page's "2K+ bought in past month" badge (book-card JS).
       .map(book => card({ ...book, n: 0 }, '')).join('');
+    // First thing on the page, so the first covers should not wait to be lazy-loaded.
+    newGrid?.querySelectorAll('img').forEach((img, i) => {
+      if (i < 3) { img.loading = 'eager'; img.fetchPriority = 'high'; }
+    });
   }
 
   function staticNewArrivals() {
@@ -123,6 +127,9 @@
       if (typeof window.renderBooks === 'function') window.renderBooks();
     } catch (error) {
       console.warn(error.message);
+      // Nothing to show: drop the held space rather than leave an empty shelf.
+      const bestGrid = document.getElementById('home-bestsellers');
+      if (bestGrid && !bestGrid.children.length) bestGrid.closest('.home-merch-block')?.remove();
     }
   }
 

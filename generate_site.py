@@ -1040,8 +1040,8 @@ HTML = r"""<!DOCTYPE html>
 <!-- Google site verification (Merchant Center / Search Console account 5782474419; owner kept this one on 18 Nov 2026) -->
 <meta name="google-site-verification" content="SSzlQkcCmKNDoQOSHrL2agMM2FGlDuvgHG9hNVIRbLg" />
 <meta name="google-site-verification" content="f-fQPH8zR17H1c8dFK4UWGIIO-j62ocYxFXIWcpZ0ww" />
-<meta name="theme-color" content="#0d0b08" media="(prefers-color-scheme: dark)" />
-<meta name="theme-color" content="#faf7f2" media="(prefers-color-scheme: light)" />
+<meta name="theme-color" content="#12100d" media="(prefers-color-scheme: dark)" />
+<meta name="theme-color" content="#f6f1e8" media="(prefers-color-scheme: light)" />
 <meta name="geo.region" content="IN" />
 <meta name="geo.placename" content="Delhi" />
 <meta name="language" content="English, Hindi" />
@@ -2566,8 +2566,8 @@ html[data-theme="light"] .btn-primary{
      on the carousel; delete the .page-h1 rule to make it visible. -->
 <h1 class="page-h1">Ink &amp; Chai — buy books online in India, in Hindi and English</h1>
 
-<!-- Sponsored strip above the carousel: public/js/home-sponsored.js, books set in netlify/functions/utils/home-sponsored.js -->
-<script src="/js/home-sponsored.js?v=3" defer></script>
+<!-- Sponsored strip after the first homepage shelf: public/js/home-sponsored.js, books set in netlify/functions/utils/home-sponsored.js -->
+<script src="/js/home-sponsored.js?v=4" defer></script>
 
 <!-- HERO PROMO CAROUSEL -->
 <div class="promo-carousel" id="promoCarousel">
@@ -4501,7 +4501,7 @@ document.querySelectorAll('.stat-num').forEach(el => {
   statObs.observe(el);
 });
 </script>
-<script src="/js/homepage-merchandising.js?v=20261204b" defer></script>
+<script src="/js/homepage-merchandising.js?v=20261206a" defer></script>
 <script src="/js/ink-ai.js" defer></script>
 </body>
 </html>
