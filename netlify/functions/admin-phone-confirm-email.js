@@ -20,7 +20,7 @@ const { indianMobile } = require('./utils/indian-mobile');
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type, X-Admin-Key, X-Admin-Token', 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
 const json = (statusCode, body) => ({ statusCode, headers: CORS, body: JSON.stringify(body) });
 const KEY_SENT = 'phone-confirm-email:sent';
-const DONE = /delivered|cancel|refunded$|^refund|rto|returned/i;
+const DONE = /delivered|cancel|^refunded$|^refund_|rto|returned/i;   // partially_refunded keeps shipping
 const SHIPPED = /shipped|transit|out_for_delivery|pickup|ndr/i;
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
