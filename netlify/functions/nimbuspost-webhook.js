@@ -417,6 +417,23 @@ exports.handler = async (event) => {
       // auto-refunds it if prepaid, so an order the customer is still waiting
       // for silently ends. Record what the courier said, tell the owner, and
       // leave the order alone until it is genuinely old enough.
+      // Owner, 6 Dec 2026: a courier cancel before pickup means "ship it
+      // again". The courier's word is recorded and the order left open;
+      // courier-cancel-reship-scheduled moves it back to Unshipped after its
+      // live and second-booking checks. A parcel that moved, a free
+      // replacement, or a closed order still take the paths below.
+      if (ourStatus === 'cancelled') {
+        const rs = require('./utils/courier-reship');
+        const openHere = rs.OPEN.includes(String(order.status || '').toLowerCase());
+        if (openHere && !order.shipment_moved_at && !rs.isReplacement(order) && !order.late_cancel_at) {
+          await supabase.from('orders').update({
+            last_nimbuspost_status: String(rawStatus).slice(0, 200),
+            last_nimbuspost_event_at: eventTimestamp(evt),
+          }).eq('id', order.id);
+          console.log(`[NimbusPost] ${order.razorpay_order_id || order.id}: courier cancelled AWB ${awb} — left open to be shipped again`);
+          continue;
+        }
+      }
       if (ourStatus === 'cancelled') {
         const verdict = cancellationAllowed(order);
         if (!verdict.allowed) {

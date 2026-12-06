@@ -1,7 +1,9 @@
 'use strict';
 
 /**
- * XpressBees says the shipment is cancelled → cancel the order and refund it.
+ * XpressBees says the shipment is cancelled → cancel the order and refund it,
+ * ONLY for orders the owner voided to cancel (courier-void-stuck). Every other
+ * courier cancel is shipped again: see utils/courier-reship.js (6 Dec 2026).
  *
  * The NimbusPost webhook has done this for a long time: a courier "cancelled"
  * becomes status=cancelled, and notifyOrderCancelled (the one cancellation
@@ -135,6 +137,21 @@ async function handleCourierCancelled(supabase, orderRowId, opts = {}, deps = {}
   // here would hand back the shipping charge.
   if (order.late_cancel_at) {
     return { action: 'ignored', order: ref, reason: 'customer late-cancel owns this refund' };
+  }
+
+  // Owner, 6 Dec 2026: a courier cancel means "ship it again", not "cancel
+  // it". Unless the owner voided this AWB in order to cancel the order
+  // (courier-void-stuck), only stamp it; courier-cancel-reship-scheduled puts
+  // the order back in Unshipped after its own live and second-booking checks.
+  const intent = deps.cancelIntent != null ? !!deps.cancelIntent
+    : (await require('./courier-reship').readIdSet(require('./courier-reship').KEY_CANCEL_INTENT)).has(String(ref).toUpperCase());
+  if (!intent) {
+    if (!opts.dryRun && (!order.courier_cancelled_at || String(order.courier_cancelled_awb || '') !== awb)) {
+      const { error: stampErr } = await supabase.from('orders')
+        .update({ courier_cancelled_at: now.toISOString(), courier_cancelled_awb: awb }).eq('id', order.id);
+      if (stampErr) console.error(`[courier-cancelled] ${ref}: could not stamp — ${stampErr.message}`);
+    }
+    return { action: 'reship', order: ref };
   }
 
   // Why it would be held, worked out once so the first-sighting email can say.

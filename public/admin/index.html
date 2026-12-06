@@ -8639,7 +8639,9 @@ function updateAnalytics() {
   const PAID_STATUSES = new Set(['paid','delivered','shipped','out_for_delivery','confirmed','cod_pending','partial_cod_pending','partial_cod','pending_phonepe','pending_partial_phonepe']);
   // Unpaid prepaid orders (payment link created but not paid) carry status
   // 'confirmed' — exclude them so they aren't counted as paid/revenue.
-  const paidOrders = allOrders.filter(o => PAID_STATUSES.has(o.status) && o.payment_status !== 'prepaid_pending');
+  // Back in Unshipped after a courier cancelled its AWB: not revenue until it
+  // is booked again (owner, 6 Dec 2026). Same rule as utils/courier-reship.js.
+  const paidOrders = allOrders.filter(o => PAID_STATUSES.has(o.status) && o.payment_status !== 'prepaid_pending' && !iacAwaitingReship(o));
 
   const now   = new Date();
   const todayStr  = now.toISOString().slice(0,10);
@@ -20800,11 +20802,19 @@ function rptDateKey(d, gran) {
   return `${dt.getFullYear()}-${String(dt.getMonth()+1).padStart(2,'0')}-${String(dt.getDate()).padStart(2,'0')}`;
 }
 
+/** Back in Unshipped after a courier cancel, waiting for a new AWB (utils/courier-reship awaitingReship). */
+function iacAwaitingReship(o) {
+  if (!o || String(o.tracking_id || '').trim()) return false;
+  const prev = Array.isArray(o.previous_tracking_ids) ? o.previous_tracking_ids.filter(Boolean) : [];
+  return prev.length > 0 && ['paid', 'confirmed', 'cod_pending', 'partial_cod_pending'].includes(String(o.status || '').toLowerCase());
+}
+
 function rptSaleOrders(from, to) {
   const incCancelled = document.getElementById('rptIncludeCancelled')?.checked;
   return allOrders.filter(o => {
     const s = String(o.status || '').toLowerCase();
     if (RPT_NEVER_SALE.has(s)) return false;
+    if (iacAwaitingReship(o)) return false;
     if (!incCancelled && RPT_CANCELLED.has(s)) return false;
     const t = new Date(o.created_at).getTime();
     return t >= from.getTime() && t <= to.getTime();

@@ -65,7 +65,7 @@ exports.handler = async (event) => {
     for (let from = 0; from < MAX_ROWS; from += PAGE) {
       let query = supabase
         .from('orders')
-        .select('razorpay_order_id,status,amount_paise,cart_items,tracking_id,last_nimbuspost_status,created_at')
+        .select('razorpay_order_id,status,amount_paise,cart_items,tracking_id,previous_tracking_ids,last_nimbuspost_status,created_at')
         // Same exclusion the admin order list uses — paperbound is a separate storefront.
         .or('source.is.null,source.neq.paperbound')
         .order('created_at', { ascending: false })

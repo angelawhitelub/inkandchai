@@ -32,13 +32,7 @@ const OPEN = ['shipped', 'paid', 'confirmed', 'cod_pending', 'partial_cod_pendin
 const MAX = 50;
 const STALE_DAYS = 14;
 
-/** The status an unshipped copy of this order has (replacements keep theirs). */
-function unshippedStatus(o) {
-  const s = String(o.status || '').toLowerCase();
-  if (s !== 'shipped') return s;
-  const kind = require('./utils/not-picked-up').paymentLabel(o);
-  return kind === 'partial_cod' ? 'partial_cod_pending' : kind === 'cod' ? 'cod_pending' : kind === 'replacement' ? 'shipped' : 'paid';
-}
+const { unshippedStatus, reshipOrder } = require('./utils/courier-reship');
 
 async function handle(event, deps = {}) {
   if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: CORS, body: '' };
@@ -79,17 +73,8 @@ async function handle(event, deps = {}) {
     if (next === 'shipped') { results.push({ order_id: id, awb, outcome: 'skipped', reason: 'free replacement: re-book it from Replacements' }); continue; }
     const plan = { order_id: id, awb, courier: o.courier_name || '', live: `${l.status} (${l.channel})${stale ? `, no scan for ${Math.floor(staleDays)} days` : ''}`, status_from: status, status_to: next };
     if (dryRun) { results.push({ ...plan, outcome: 'would_reship' }); continue; }
-    const { error: upErr } = await sb.from('orders').update({
-      tracking_id: null, courier_name: null, tracking_url: null, awb_assigned_at: null,
-      last_courier_status: null, last_courier_status_at: null, last_nimbuspost_status: null,
-      ...(next !== status ? { status: next } : {}),
-    }).eq('id', o.id).eq('tracking_id', awb);
-    if (upErr) { results.push({ ...plan, outcome: 'failed', reason: upErr.message }); continue; }
-    try {
-      const prev = Array.isArray(o.previous_tracking_ids) ? o.previous_tracking_ids : [];
-      await sb.from('orders').update({ previous_tracking_ids: [...prev, awb] }).eq('id', o.id);
-    } catch { /* history is best effort */ }
-    console.log(`[admin-reship-voided] ${id}: dead AWB ${awb} cleared, ${status} -> ${next}`);
+    const r = await (deps.reshipOrder || reshipOrder)(sb, o, { awb });
+    if (r.outcome !== 'reshipping') { results.push({ ...plan, outcome: r.outcome, reason: r.reason }); continue; }
     results.push({ ...plan, outcome: 'reshipping' });
   }
   return json(200, { ok: true, dry_run: dryRun, results });

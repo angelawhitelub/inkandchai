@@ -1,0 +1,136 @@
+/**
+ * Scheduled: courier-cancel-reship-scheduled -- hourly (jobs.toml).
+ *
+ * Owner, 6 Dec 2026: "if awb is cancelled it should be pushed or shipped
+ * again" ... "make it automatic". An open order whose AWB the courier (or
+ * NimbusPost / Amazon / Ekart / XpressBees) cancelled before pickup goes back
+ * to Unshipped, so the next booking gives it a new AWB. Same move as the admin
+ * "🔁 Ship again" button (admin-reship-voided), done by itself.
+ *
+ * Candidates: open orders (shipped / paid / COD pending) whose row says the
+ * current AWB is cancelled (courier_cancelled_* stamp, last_courier_status or
+ * last_nimbuspost_status). Each one moves only when ALL hold:
+ *   1. the courier says, LIVE, that this AWB is cancelled (utils/pickup-live);
+ *   2. the parcel never moved (shipment_moved_at empty);
+ *   3. not a free replacement (those are re-booked from Replacements);
+ *   4. not a customer late-cancel (its own refund flow);
+ *   5. no OTHER live booking of the order at XpressBees / NimbusPost
+ *      (admin-xb-reconcile report): a re-book that never wrote back is the
+ *      real parcel, and moving the order would ship it twice. 7 of the first
+ *      35 were exactly that (6 Dec);
+ *   6. not on the skip list (KV catalog `courier-reship:skip`): orders the
+ *      owner voided in order to cancel them (courier-void-stuck), and the
+ *      XTYZS / IOIA5 / 7W88H rows whose second AWB is the real one.
+ * No customer message, no refund. While waiting for the new AWB the order is
+ * out of revenue and profit (utils/courier-reship awaitingReship).
+ *
+ * Off switch: COURIER_CANCEL_RESHIP=0 (lists only). Admin POST { dry_run }:
+ * dry_run defaults to TRUE over HTTP. Last result: KV catalog `courier-reship:last`.
+ */
+const { createClient } = require('@supabase/supabase-js');
+const { requireAdmin } = require('./utils/admin-auth');
+const R = require('./utils/courier-reship');
+
+const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type, X-Admin-Key, X-Admin-Token', 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
+const json = (statusCode, body) => ({ statusCode, headers: CORS, body: JSON.stringify(body) });
+const KEY_LAST = 'courier-reship:last';
+const KEY_SKIP = 'courier-reship:skip';
+const LOOKBACK_DAYS = 60;
+const REPORT_DAYS = 45;
+const MAX = 40;
+const SEED_SKIP = ['IC-20261114-XTYZS', 'IC-20261114-IOIA5', 'IC-20261115-7W88H'];
+const up = (s) => String(s || '').trim().toUpperCase();
+
+/** Pure: which candidate rows may be looked at, and why the others are not. */
+function screen(rows, { skip = new Set(), otherAwb = new Set() } = {}) {
+  const go = [];
+  const held = [];
+  for (const o of rows || []) {
+    const id = o.razorpay_order_id || o.id;
+    const why = !R.OPEN.includes(String(o.status || '').toLowerCase()) ? `order is ${o.status}`
+      : !R.rowSaysCancelled(o) ? 'row does not say the current AWB is cancelled'
+        : o.shipment_moved_at ? 'parcel already moved: needs a person'
+          : R.isReplacement(o) ? 'free replacement: re-book it from Replacements'
+            : o.late_cancel_at ? 'customer late-cancel owns this order'
+              : skip.has(up(id)) ? 'on the skip list'
+                : otherAwb.has(up(id)) ? 'another live booking of this order exists at the courier'
+                  : null;
+    if (why) held.push({ order_id: id, awb: o.tracking_id, why });
+    else go.push(o);
+  }
+  return { go, held };
+}
+
+async function readSkip(deps) {
+  try {
+    const store = deps.store || require('@netlify/blobs').getStore('catalog');
+    const list = await store.get(KEY_SKIP, { type: 'json' });
+    return new Set([...(Array.isArray(list) ? list : []), ...SEED_SKIP].map(up));
+  } catch {
+    return new Set(SEED_SKIP.map(up));
+  }
+}
+
+async function run(supabase, { dryRun }, deps = {}) {
+  const since = new Date(Date.now() - LOOKBACK_DAYS * 86400e3).toISOString();
+  const { data, error } = await supabase.from('orders').select('*')
+    .in('status', R.OPEN)
+    .not('tracking_id', 'is', null)
+    .gte('created_at', since)
+    .or('courier_cancelled_at.not.is.null,last_courier_status.ilike.%cancel%,last_nimbuspost_status.ilike.%cancel%')
+    .limit(500);
+  if (error) throw error;
+  const rows = (data || []).filter(R.rowSaysCancelled);
+  if (!rows.length) return { dry_run: !!dryRun, candidates: 0, results: [] };
+
+  const skip = await readSkip(deps);
+  // Second bookings the couriers have for these orders. Fails closed: no
+  // report, nothing moves this run.
+  let otherAwb;
+  try {
+    const rec = require('./admin-xb-reconcile').lib;
+    const rep = await (deps.report || ((s) => rec.report(s, require('./admin-xpressbees-labels').lib.makeCaller({}), { days: REPORT_DAYS })))(supabase);
+    otherAwb = new Set((rep.rows || []).filter((r) => r.kind === 'other_awb' && r.order_id).map((r) => up(r.order_id)));
+  } catch (e) {
+    return { dry_run: !!dryRun, candidates: rows.length, error: `courier check failed, nothing moved: ${e.message}`, results: [] };
+  }
+
+  const { go, held } = screen(rows, { skip, otherAwb });
+  const batch = go.slice(0, MAX);
+  const live = batch.length ? await (deps.checkPickups || require('./utils/pickup-live').checkPickups)(batch) : new Map();
+  const results = held.map((h) => ({ ...h, outcome: 'held' }));
+  for (const o of batch) {
+    const id = o.razorpay_order_id || o.id;
+    const awb = String(o.tracking_id).trim();
+    const l = live.get(o.id) || {};
+    if (l.state !== 'cancelled') { results.push({ order_id: id, awb, outcome: 'skipped', why: `courier says "${l.status || 'no answer'}"` }); continue; }
+    if (dryRun) { results.push({ order_id: id, awb, outcome: 'would_reship', status_to: R.unshippedStatus(o) }); continue; }
+    const r = await (deps.reshipOrder || R.reshipOrder)(supabase, o, { awb });
+    results.push({ order_id: id, awb, courier: o.courier_name || '', ...r });
+  }
+  return { dry_run: !!dryRun, candidates: rows.length, results };
+}
+
+exports.handler = async (event = {}) => {
+  if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: CORS, body: '' };
+  const fromCron = !!(event.headers && event.headers['x-cloudflare-cron']);
+  if (!fromCron) { const block = requireAdmin(event, CORS); if (block) return block; }
+  let body = {};
+  try { body = JSON.parse(event.body || '{}') || {}; } catch { body = {}; }
+  const off = String(process.env.COURIER_CANCEL_RESHIP || '') === '0';
+  const dryRun = fromCron ? off : (body.dry_run !== false || off);
+  try {
+    const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
+    const out = await run(supabase, { dryRun });
+    const brief = { at: new Date().toISOString(), dry_run: out.dry_run, candidates: out.candidates, error: out.error,
+      results: out.results.filter((r) => r.outcome !== 'skipped').map((r) => `${r.order_id} ${r.awb}: ${r.outcome}${r.why ? ` (${r.why})` : ''}${r.reason ? ` (${r.reason})` : ''}`) };
+    console.log(`[courier-reship] ${JSON.stringify(brief)}`);
+    if (!out.dry_run) await require('@netlify/blobs').getStore('catalog').setJSON(KEY_LAST, brief).catch(() => {});
+    return json(200, out);
+  } catch (e) {
+    console.error('[courier-reship]', e.message);
+    return json(500, { error: e.message });
+  }
+};
+
+exports._test = { screen, run, readSkip, SEED_SKIP, KEY_SKIP };

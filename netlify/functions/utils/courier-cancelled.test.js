@@ -56,7 +56,8 @@ const order = (over = {}) => ({
 });
 
 function deps(liveStatus = 'cancelled') {
-  const d = { emails: [], notified: [], tracked: 0 };
+  // cancelIntent: these tests cover the owner's "void to cancel" path.
+  const d = { emails: [], notified: [], tracked: 0, cancelIntent: true };
   d.sendEmail = async (m) => { d.emails.push(m); return { ok: true }; };
   d.notify = async (o, opts) => { d.notified.push({ o, opts }); return { email: true, whatsapp: true, refund: { ok: true, provider: 'phonepe', nextStatus: 'refund_pending' } }; };
   d.track = async () => { d.tracked += 1; return { status: liveStatus }; };
@@ -208,4 +209,18 @@ test('owner rule 5 Dec 2026: paid online is held for the owner\'s OK; COD still 
     const d2 = deps();
     assert.equal((await handleCourierCancelled(cod, 'u1', { awb: AWB, now: NOW }, d2)).action, 'cancelled');
   } finally { process.env.COURIER_CANCEL_AUTO_REFUND = '1'; }
+});
+
+test('owner rule 6 Dec 2026: a courier cancel the owner did not ask for is shipped again, not cancelled', async () => {
+  const db = fakeDb(order({ razorpay_payment_id: '' }));
+  const d = { ...deps(), cancelIntent: false };
+  const r = await handleCourierCancelled(db, 'u1', { awb: AWB, now: NOW }, d);
+  assert.equal(r.action, 'reship');
+  assert.equal(db.row.status, 'shipped');
+  assert.equal(db.row.courier_cancelled_awb, AWB);
+  assert.equal(d.notified.length, 0);
+  assert.equal(d.emails.length, 0);
+  const later = await handleCourierCancelled(db, 'u1', { awb: AWB, now: NOW + 30 * DAY }, d);
+  assert.equal(later.action, 'reship');
+  assert.equal(db.row.status, 'shipped');
 });

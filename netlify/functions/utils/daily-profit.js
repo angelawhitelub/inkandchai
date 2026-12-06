@@ -34,6 +34,7 @@
 
 const { classify, unitsOf, revenueOf, costsOf, DEFAULT_RATES, withAdGst } = require('./profit-model');
 const { classifyShipmentMoney } = require('./shipment-money');
+const { awaitingReship } = require('./courier-reship');
 const { isReplacementOrder } = require('./replacement-order');
 const { istDay } = require('./ad-spend');
 
@@ -143,6 +144,8 @@ function dailyProfit({ orders, days, spend, avgs, rateOverrides = {}, platforms 
   const r = { ...DEFAULT_RATES, ...rateOverrides };
   const byDay = Object.fromEntries(days.map((d) => [d, []]));
   for (const o of orders || []) {
+    // Back in Unshipped after a courier cancel: not a sale until re-booked (6 Dec 2026).
+    if (awaitingReship(o)) continue;
     const d = istDay(o.created_at);
     if (byDay[d]) byDay[d].push(o);
   }

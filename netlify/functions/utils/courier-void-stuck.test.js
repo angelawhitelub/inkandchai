@@ -32,6 +32,7 @@ function deps(rows, over = {}) {
     cancelNimbus: async (n) => { calls.cancelNimbus.push(n); return { ok: true }; },
     cancelOrder: async (o) => { calls.cancelOrder.push(o.razorpay_order_id); return { statusCode: 200, data: { success: true } }; },
     markCancelled: async (_sb, id) => { calls.markCancelled.push(id); return { action: 'seen' }; },
+    markIntent: async () => {},
     ...over,
   };
 }

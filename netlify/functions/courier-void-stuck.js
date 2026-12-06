@@ -97,6 +97,10 @@ async function voidOne(deps, orderId, { dryRun, minAgeDays }) {
     if (r.statusCode !== 200) return { ...out, outcome: 'order_cancel_failed', reason: r.data.error || `HTTP ${r.statusCode}` };
     return { ...out, outcome: 'cancelled', refund: r.data.refund || null };
   }
+  // Owner voided it to cancel it: keep it out of the automatic "ship again".
+  try { await (deps.markIntent || ((id) => require('./utils/courier-reship').addIds(require('./utils/courier-reship').KEY_CANCEL_INTENT, [id])))(orderId); } catch (e) {
+    return { ...out, outcome: 'error', reason: `could not record the cancel intent: ${e.message}` };
+  }
   const h = await deps.markCancelled(deps.supabase, order.id, { awb: order.tracking_id });
   return { ...out, outcome: 'voided', automation: h.action, held: h.held || h.reason || null };
 }

@@ -135,7 +135,11 @@ function computeProfit(orders, rateOverrides = {}) {
   const buckets = Object.fromEntries(BUCKETS.map(b => [b, emptyBucket()]));
   const totals = emptyBucket();
 
+  let excluded = 0;
   for (const order of orders || []) {
+    // Back in Unshipped after a courier cancelled its AWB: not a sale until it
+    // has a new AWB (owner, 6 Dec 2026).
+    if (awaitingReship(order)) { excluded += 1; continue; }
     const bucket = classify(order);
     const revenue = revenueOf(order, bucket);
     const { ads, shipping, cogs, units } = costsOf(order, bucket, rates);
@@ -158,6 +162,7 @@ function computeProfit(orders, rateOverrides = {}) {
     buckets: Object.fromEntries(Object.entries(buckets).map(([k, v]) => [k, round(v)])),
     labels: BUCKET_LABELS,
     totals: round(totals),
+    awaiting_reship_excluded: excluded,
     rates_applied_to: {
       ads: 'every order in the period',
       shipping: 'delivered and in-transit once, RTO twice, cancelled never',
@@ -176,5 +181,7 @@ function computeProfit(orders, rateOverrides = {}) {
     },
   };
 }
+
+const { awaitingReship } = require('./courier-reship');
 
 module.exports = { DEFAULT_RATES, BUCKETS, BUCKET_LABELS, classify, unitsOf, revenueOf, costsOf, computeProfit, withAdGst };
