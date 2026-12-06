@@ -160,6 +160,20 @@ exports.handler = async (event = {}) => {
   if (!fromCron) { const block = requireAdmin(event, CORS); if (block) return block; }
   let body = {};
   try { body = JSON.parse(event.body || '{}') || {}; } catch { body = {}; }
+  // Read-only: what NimbusPost v2 returns for these order numbers / AWBs.
+  if (!fromCron && body.np_probe) {
+    try {
+      const v2 = require('./utils/nimbuspost-v2');
+      const call = v2.makeV2Caller({});
+      const slim = (r) => ({ order_number: r.order_number, order_id: r.order_id, status_tab: r.status_tab, order_status: r.order_status, order_date: r.order_date, channel: r.channel || r.channel_name, ...v2.toShipment(r) });
+      const out = {};
+      for (const [k, params] of Object.entries(body.np_probe)) {
+        const rows = await v2.listOrders(call, params, { max: 50, pageSize: 50 }).catch((e) => [{ error: e.message }]);
+        out[k] = rows.map((r) => (r.error ? r : slim(r)));
+      }
+      return json(200, out);
+    } catch (e) { return json(500, { error: e.message }); }
+  }
   const off = String(process.env.COURIER_CANCEL_RESHIP || '') === '0';
   const dryRun = fromCron ? off : (body.dry_run !== false || off);
   try {
