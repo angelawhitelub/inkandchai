@@ -172,7 +172,7 @@ exports.handler = async (event = {}) => {
         out[k] = rows.map((r) => (r.error ? r : (body.raw ? r : slim(r))));
       }
       if (Array.isArray(body.track_awbs) && body.track_awbs.length) {
-        const np = require('./utils/nimbuspost');
+        const np = require('./utils/nimbuspost-cancel');
         const rows = await np.trackNimbusShipments(body.track_awbs.slice(0, 10)).catch((e) => [{ error: e.message }]);
         out.track = rows.map((r) => (r.error ? r : { awb: r.awb_number || np.awbFromRow(r), order: np.orderNumberFromRow(r), status: np.shipmentStatusFromRow(r), cancelled: np.rowIsCancelled(r) }));
       }
