@@ -26,10 +26,27 @@ const OPEN = ['shipped', ...UNSHIPPED];
 const isReplacement = (o) => String((o && o.source) || '').toLowerCase() === 'replacement'
   || /^IC-R-/i.test(String((o && o.razorpay_order_id) || ''));
 
+/**
+ * previous_tracking_ids is a TEXT column (sql/orders_previous_awbs.sql). The
+ * AWB sync writes "a,b"; array writes land as '["a","b"]'. Read all three.
+ */
+function prevAwbs(v) {
+  if (Array.isArray(v)) return v.map((x) => String(x || '').trim()).filter(Boolean);
+  const t = String(v || '').trim();
+  if (!t) return [];
+  if (t.startsWith('[')) {
+    try { const a = JSON.parse(t); if (Array.isArray(a)) return a.map((x) => String(x || '').trim()).filter(Boolean); } catch { /* below */ }
+  }
+  return t.replace(/[[\]"]/g, '').split(',').map((x) => x.trim()).filter(Boolean);
+}
+
+/** The column's own format: comma-separated, like the AWB sync writes it. */
+const prevAwbsText = (list) => [...new Set(list.filter(Boolean).map(String))].join(',').slice(0, 500);
+
 /** Back in Unshipped after a courier cancel, waiting for a new AWB. Pure. */
 function awaitingReship(o) {
   if (!o || String(o.tracking_id || '').trim()) return false;
-  const prev = Array.isArray(o.previous_tracking_ids) ? o.previous_tracking_ids.filter(Boolean) : [];
+  const prev = prevAwbs(o.previous_tracking_ids);
   return prev.length > 0 && UNSHIPPED.includes(String(o.status || '').toLowerCase());
 }
 
@@ -60,12 +77,12 @@ function rowSaysCancelled(o) {
  */
 async function reshipOrder(sb, o, { awb, now = new Date() } = {}) {
   const next = unshippedStatus(o);
-  const prev = Array.isArray(o.previous_tracking_ids) ? o.previous_tracking_ids : [];
+  const prev = prevAwbs(o.previous_tracking_ids);
   const patch = {
     tracking_id: null, courier_name: null, tracking_url: null, awb_assigned_at: null,
     last_courier_status: null, last_courier_status_at: null, last_nimbuspost_status: null,
     courier_cancelled_at: null, courier_cancelled_awb: null,
-    previous_tracking_ids: prev.includes(awb) ? prev : [...prev, awb],
+    previous_tracking_ids: prevAwbsText([...prev, awb]),
     ...(next !== String(o.status || '').toLowerCase() ? { status: next } : {}),
   };
   let res = await sb.from('orders').update(patch).eq('id', o.id).eq('tracking_id', awb).select('id');
@@ -105,7 +122,7 @@ async function npLiveShipments(orders, deps = {}) {
   const now = deps.now || Date.now();
   const dead = new Map();
   for (const o of orders || []) {
-    const prev = Array.isArray(o.previous_tracking_ids) ? o.previous_tracking_ids : [];
+    const prev = prevAwbs(o.previous_tracking_ids);
     dead.set(String(o.razorpay_order_id || o.id).trim().toUpperCase(), new Set(prev.map((a) => String(a).trim().toUpperCase())));
   }
   const ids = [...dead.keys()];
@@ -175,4 +192,4 @@ async function addIds(key, ids, deps = {}) {
   await store.setJSON(key, [...cur].slice(-2000));
 }
 
-module.exports = { npLiveShipments, attachLive, npBase, KEY_CANCEL_INTENT, readIdSet, addIds, awaitingReship, unshippedStatus, rowSaysCancelled, reshipOrder, isReplacement, UNSHIPPED, OPEN };
+module.exports = { prevAwbs, prevAwbsText, npLiveShipments, attachLive, npBase, KEY_CANCEL_INTENT, readIdSet, addIds, awaitingReship, unshippedStatus, rowSaysCancelled, reshipOrder, isReplacement, UNSHIPPED, OPEN };

@@ -20805,7 +20805,9 @@ function rptDateKey(d, gran) {
 /** Back in Unshipped after a courier cancel, waiting for a new AWB (utils/courier-reship awaitingReship). */
 function iacAwaitingReship(o) {
   if (!o || String(o.tracking_id || '').trim()) return false;
-  const prev = Array.isArray(o.previous_tracking_ids) ? o.previous_tracking_ids.filter(Boolean) : [];
+  const v = o.previous_tracking_ids;
+  // TEXT column: "a,b" from the AWB sync, '["a"]' from older array writes.
+  const prev = (Array.isArray(v) ? v : String(v || '').replace(/[[\]"]/g, '').split(',')).map((x) => String(x || '').trim()).filter(Boolean);
   return prev.length > 0 && ['paid', 'confirmed', 'cod_pending', 'partial_cod_pending'].includes(String(o.status || '').toLowerCase());
 }
 

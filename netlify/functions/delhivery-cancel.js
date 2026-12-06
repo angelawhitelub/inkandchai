@@ -103,9 +103,10 @@ exports.handler = async (event) => {
     // clearing update down with it.
     let filed = false;
     try {
-      const prev = Array.isArray(o.previous_tracking_ids) ? o.previous_tracking_ids : [];
+      const { prevAwbs, prevAwbsText } = require('./utils/courier-reship');
+      const prev = prevAwbs(o.previous_tracking_ids);
       const { error: hErr } = await supabase.from('orders')
-        .update({ previous_tracking_ids: [...prev, String(o.tracking_id)] }).eq('id', o.id);
+        .update({ previous_tracking_ids: prevAwbsText([...prev, String(o.tracking_id)]) }).eq('id', o.id);
       filed = !hErr;
     } catch { filed = false; }
 

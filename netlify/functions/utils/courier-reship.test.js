@@ -57,7 +57,7 @@ test('reshipOrder clears the AWB, files it and goes back to unshipped in one wri
   assert.equal(db.updates.length, 1);
   assert.equal(db.row.tracking_id, null);
   assert.equal(db.row.status, 'paid');
-  assert.deepEqual(db.row.previous_tracking_ids, ['OLDER', AWB]);
+  assert.equal(db.row.previous_tracking_ids, `OLDER,${AWB}`);
   assert.equal(R.awaitingReship(db.row), true);
 });
 
@@ -197,4 +197,13 @@ test('auto-ship NimbusPost push: re-ships NimbusPost has seen go in with -c, the
   assert.deepEqual(calls.map((c) => [c.suffix || '', c.order_ids]), [['', ['IC-N']], ['-c', ['IC-A', 'IC-B', 'IC-C']], ['-c2', ['IC-B']]]);
   assert.equal(out.pushed, 3);
   assert.ok(out.not_pushed.some((x) => /IC-C \(re-ship: live in panel\)/.test(x)));
+});
+
+test('previous_tracking_ids is TEXT: "a,b", \'["a"]\' and arrays all read; written back as "a,b"', () => {
+  assert.deepEqual(R.prevAwbs('["236454102635480"]'), ['236454102635480']);
+  assert.deepEqual(R.prevAwbs('a, b'), ['a', 'b']);
+  assert.deepEqual(R.prevAwbs(['a']), ['a']);
+  assert.deepEqual(R.prevAwbs(null), []);
+  assert.equal(R.awaitingReship({ status: 'cod_pending', tracking_id: null, previous_tracking_ids: '["236454102635480"]' }), true);
+  assert.equal(R.prevAwbsText(['a', 'b', 'a']), 'a,b');
 });

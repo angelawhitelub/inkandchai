@@ -346,7 +346,7 @@ async function listCandidates(supabase, days, opts = {}) {
  * guard and the reconcile strip -R<n> back off.
  */
 function reshipSuffix(order) {
-  const prev = Array.isArray(order.previous_tracking_ids) ? order.previous_tracking_ids.filter(Boolean) : [];
+  const prev = require('./utils/courier-reship').prevAwbs(order.previous_tracking_ids);
   return prev.length ? `-R${Math.min(prev.length, 9)}` : '';
 }
 

@@ -39,7 +39,7 @@ test('only a live-cancelled AWB is cleared; dry run by default', async () => {
   assert.equal(run.results[0].outcome, 'reshipping');
   assert.equal(db.updates[0][1].tracking_id, null);
   // One write: the dead AWB is filed with the clear (utils/courier-reship, 6 Dec 2026).
-  assert.deepEqual(db.updates[0][1].previous_tracking_ids, ['217']);
+  assert.equal(db.updates[0][1].previous_tracking_ids, '217');
   assert.equal(db.updates.length, 1);
   assert.ok(!db.updates.some(([id]) => id === 'IC-2'));
 });

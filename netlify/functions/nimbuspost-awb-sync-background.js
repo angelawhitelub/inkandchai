@@ -282,7 +282,7 @@ async function updateOrderTolerant(supabase, orderId, patch) {
 
 /** Append an AWB to the audit trail of AWBs this order has already carried. */
 function appendPreviousAwb(existing, awb) {
-  const seen = String(existing || '').split(',').map(s => s.trim()).filter(Boolean);
+  const seen = require('./utils/courier-reship').prevAwbs(existing);
   if (awb && !seen.includes(awb)) seen.push(awb);
   return seen.join(',').slice(0, 500);
 }
