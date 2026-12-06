@@ -791,9 +791,9 @@ html body #homeSponsored.home-spons{background:#efe7da!important;border:0!import
 html body .home-spons-eyebrow{border-radius:0!important;border:0!important;padding:0!important;color:#8a6a3b!important;font-family:'Jost',sans-serif!important;font-size:.68rem!important;letter-spacing:.28em!important}
 html body .home-spons-title{font-family:'Cormorant Garamond','Tiro Devanagari Hindi',Georgia,serif!important;font-weight:500!important;color:#1a1512!important;font-size:clamp(1.6rem,2.8vw,2.3rem)!important}
 html body .home-spons-sub{color:#7b6f62!important}
-html:not(.iac-light) body #homeSponsored.home-spons{background:#1c1814!important;border-color:rgba(207,174,116,.18)!important}
-html:not(.iac-light) body .home-spons-title{color:#f3ead9!important}
-html:not(.iac-light) body .home-spons-eyebrow{color:#cfae74!important}
+html:not([data-theme="light"]) body #homeSponsored.home-spons{background:#1c1814!important;border-color:rgba(207,174,116,.18)!important}
+html:not([data-theme="light"]) body .home-spons-title{color:#f3ead9!important}
+html:not([data-theme="light"]) body .home-spons-eyebrow{color:#cfae74!important}
 
 /* ---- Maison: category tiles and pincode checker ---- */
 html body :is(.cat-card,.cat-tile,.cat-item){border-radius:2px!important}
@@ -801,5 +801,5 @@ html body :is(.cat-card,.cat-tile,.cat-item) :is(.cat-count,span[class*=count]){
 html body :is(.pincode-input,.pincode-row input,.pincode-row button,.cat-search-wrap input){border-radius:2px!important}
 html body .cat-icon{border-radius:2px!important}
 html body .sold-count{border-radius:2px!important}
-html:not(.iac-light) body .sold-count{background:rgba(207,174,116,.12)!important;color:#e3cfa6!important}
+html:not([data-theme="light"]) body .sold-count{background:rgba(207,174,116,.12)!important;color:#e3cfa6!important}
 html body .cat-card .cat-icon{background:transparent!important;width:auto!important;padding:0!important;box-shadow:none!important}

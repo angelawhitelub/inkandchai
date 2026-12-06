@@ -41,7 +41,7 @@ FONTS_URL = (
 # The Worker's 30-day last-good book pages and the service worker's cached pages
 # still link the stylesheet they were saved with. Deleting it would leave them
 # unstyled, so the outgoing one stays until those copies have aged out.
-_PREVIOUS_CSS = {"theme-886fa54b.css"}
+_PREVIOUS_CSS = {"theme-886fa54b.css", "theme-4a50a872.css"}
 
 _OPEN, _CLOSE = "<!--IAC-THEME-->", "<!--/IAC-THEME-->"
 _fence_re = re.compile(re.escape(_OPEN) + r".*?" + re.escape(_CLOSE) + r"\n?", re.S)
