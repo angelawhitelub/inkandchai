@@ -1886,6 +1886,13 @@ function handlePin(val) {
 // and asks to be filled. Digits, +, spaces, dashes and brackets are kept: people
 // legitimately type "+91 98765 43210", and truncating to 10 would silently
 // mangle that into a wrong number.
+function indianMobileClient(raw) {
+  let d = String(raw || '').replace(/\D/g, '');
+  if (d.length === 12 && d.startsWith('91')) d = d.slice(2);
+  else if (d.length === 13 && d.startsWith('091')) d = d.slice(3);
+  else if (d.length === 11 && d.startsWith('0')) d = d.slice(1);
+  return /^[6-9]\d{9}$/.test(d) ? d : null;
+}
 function sanitizePhoneField(el) {
   if (!el) return;
   const cleaned = String(el.value || '').replace(/[^0-9+\-\s()]/g, '');
@@ -1938,7 +1945,16 @@ function collectAddr() {
       whatsapp_optin: !!document.getElementById('ch-wa-optin')?.checked,
     };
   }
-  if (phone.replace(/\D/g,'').length < 10) { return failField('ch-phone', 'Please enter a valid 10-digit mobile number.'); }
+  // Exactly 10 digits starting 6-9 after a +91 / 0 prefix is stripped. "At
+  // least 10" let an 11-digit typo through to the courier (6 Dec 2026). Same
+  // rule as the server (netlify/functions/utils/indian-mobile.js).
+  const mobile = indianMobileClient(phone);
+  if (!mobile) {
+    const d = phone.replace(/\D/g, '');
+    return failField('ch-phone', !d ? 'Please enter your 10-digit mobile number.'
+      : d.length !== 10 ? `Your mobile number has ${d.length} digits (${d}). It must be exactly 10 digits — please check it.`
+      : 'Indian mobile numbers start with 6, 7, 8 or 9 — please check your number.');
+  }
   if (!/^\S+@\S+\.\S+$/.test(email)) { return failField('ch-email', 'Please enter a valid email address.'); }
   if (!addr)             { return failField('ch-addr', 'Please enter your delivery address.'); }
   if (pin.length !== 6)  { return failField('ch-pin', 'Please enter a valid 6-digit pincode.'); }
@@ -1950,7 +1966,7 @@ function collectAddr() {
 
   // Normalise phone to digits only so DB lookups (My Orders / track) always match
   // — customers often type spaces or dashes ('87994 81113').
-  const phoneDigits = phone.replace(/\D/g, '');
+  const phoneDigits = mobile;
   return {
     name, phone: phoneDigits, email,
     address: [addr, city, state, pin].filter(Boolean).join(', '),

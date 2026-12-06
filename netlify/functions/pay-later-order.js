@@ -46,6 +46,13 @@ exports.handler = async (event) => {
   const customer = body.customer || {};
   const rawCart = body.cart;
   if (!Array.isArray(rawCart) || !rawCart.length || !customer.phone) return json(400, { error: 'Missing cart or phone.' });
+  {
+    // Exactly 10 digits (utils/indian-mobile); +91 / 0 prefixes are stripped.
+    const { indianMobile, mobileProblem } = require('./utils/indian-mobile');
+    const mobile = indianMobile(customer.phone);
+    if (!mobile) return json(400, { error: mobileProblem(customer.phone), code: 'bad_phone' });
+    customer.phone = mobile;
+  }
   if (!String(customer.name || '').trim() || !/^\S+@\S+\.\S+$/.test(String(customer.email || ''))) {
     return json(400, { error: 'Please fill in your name and email above.' });
   }

@@ -124,6 +124,13 @@ exports.handler = async (event) => {
   if (abroad && payment_mode === 'partial_cod') {
     return { statusCode: 400, headers: CORS, body: JSON.stringify({ error: 'International orders must be paid in full online.', code: 'international_prepaid_only' }) };
   }
+  if (!abroad && customer && customer.phone !== undefined) {
+    // Exactly 10 digits (utils/indian-mobile); +91 / 0 prefixes are stripped.
+    const { indianMobile, mobileProblem } = require('./utils/indian-mobile');
+    const mobile = indianMobile(customer.phone);
+    if (!mobile) return { statusCode: 400, headers: CORS, body: JSON.stringify({ error: mobileProblem(customer.phone), code: 'bad_phone' }) };
+    customer.phone = mobile;
+  }
   if (!abroad) {
     const bad = await pincodeRejection(customer);
     if (bad) return { statusCode: 400, headers: CORS, body: JSON.stringify(bad) };

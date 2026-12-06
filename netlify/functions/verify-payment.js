@@ -120,6 +120,12 @@ exports.handler = async (event, context) => {
     discount,
     payment_mode,
   } = body;
+  // Money is already taken here, so a bad number is never refused -- only a
+  // +91 / 0 prefix is tidied (utils/indian-mobile). create-order refuses the rest.
+  if (customer && customer.phone) {
+    const tidy = require('./utils/indian-mobile').indianMobile(customer.phone);
+    if (tidy) customer.phone = tidy;
+  }
   // `cart` and `amount` are intentionally NOT destructured — both are
   // re-derived from the server-side catalogue + Razorpay's authoritative order
   // record below. Trusting either from the client allowed ₹1 paid for ₹799 orders.

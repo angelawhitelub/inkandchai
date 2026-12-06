@@ -109,6 +109,14 @@ exports.handler = async (event, context) => {
     return { statusCode: 400, headers: CORS, body: JSON.stringify({ error: 'International orders are paid online with Razorpay (cards accepted worldwide). Cash on Delivery is only for addresses in India.', code: 'international_razorpay_only' }) };
   }
 
+  // Exactly 10 digits (utils/indian-mobile); +91 / 0 prefixes are stripped.
+  {
+    const { indianMobile, mobileProblem } = require('./utils/indian-mobile');
+    const mobile = indianMobile(customer && customer.phone);
+    if (!mobile) return { statusCode: 400, headers: CORS, body: JSON.stringify({ error: mobileProblem(customer && customer.phone), code: 'bad_phone' }) };
+    customer.phone = mobile;
+  }
+
   // Reject junk pincodes (123456 …) AND pincodes India Post has no record of.
   // The browser checks this too, but that check is a 500ms debounce the
   // customer can out-click — this is the gate that decides. Fails open on a
