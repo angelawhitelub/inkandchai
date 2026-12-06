@@ -111,6 +111,18 @@ test('list: only our unshipped, not-held orders, one NimbusPost copy each, booki
   assert.equal(r.new_in_np, 5);
 });
 
+test('list: a courier-cancelled order\'s old New draft is fetched by number, outside the 7-day window', async () => {
+  const row = (id, num) => ({ order_id: id, order_number: num, status_tab: 'new', payment_mode: 'COD', total_amount: 499, shipping_address: { pincode: 343029 }, package: { weight: 0.5 } });
+  const supabase = { from: () => ({ select: () => ({ in: async (_c, ids) => ({ data: ids.map((x) => ({ razorpay_order_id: x, id: x })), error: null }) }) }) };
+  const asked = [];
+  const r = await np.listShippable({ call: null, supabase }, {
+    listOrders: async (_call, params) => { asked.push(params); return params.order_number ? [row('old', 'IC-20261114-XTYZS')] : [row('n', 'IC-NEW')]; },
+    listCandidates: async () => ({ ready: [{ order_id: 'IC-NEW' }, { order_id: 'IC-20261114-XTYZS', reship: true }] }),
+  });
+  assert.deepEqual(r.list.map((x) => x.order_id).sort(), ['IC-20261114-XTYZS', 'IC-NEW']);
+  assert.match(asked[1].order_number, /^IC-20261114-XTYZS,IC-20261114-XTYZS-C,/);
+});
+
 function npStub(log, { fail, wallet = 'ok' } = {}) {
   return {
     ...np,

@@ -94,8 +94,20 @@ async function listShippable({ call, supabase }, deps = {}) {
   const rows = await (deps.listOrders || v2.listOrders)(call, {
     order_status: 'all', date_from: new Date(now - DAYS * 86400e3).toISOString(), date_to: new Date(now).toISOString(),
   }, { max: 3000 });
-  const fresh = rows.filter((r) => r && r.order_id && String(r.status_tab || '').toLowerCase() === 'new' && !(r.shipment && r.shipment.awb));
   const { ready } = await deps.listCandidates(supabase, DAYS, { reship: true });
+  // Courier-cancelled orders (owner, 7 Dec: auto-ship them): NimbusPost puts
+  // their order back to New under its old date, outside the window above, so
+  // they are fetched by order number (plain and push suffixes).
+  const reshipIds = (ready || []).filter((o) => o.reship).map((o) => String(o.order_id).toUpperCase());
+  for (let i = 0; i < reshipIds.length; i += 20) {
+    const numbers = reshipIds.slice(i, i + 20).flatMap((id) => ['', '-C', '-C1', '-C2', '-C3'].map((x) => id + x));
+    const more = await (deps.listOrders || v2.listOrders)(call, {
+      order_number: numbers.join(','), date_from: new Date(now - 89 * 86400e3).toISOString(), date_to: new Date(now).toISOString(),
+    }, { max: 500, pageSize: 200 });
+    const have = new Set(rows.map((r) => String(r && r.order_id)));
+    for (const r of more || []) if (r && !have.has(String(r.order_id))) rows.push(r);
+  }
+  const fresh = rows.filter((r) => r && r.order_id && String(r.status_tab || '').toLowerCase() === 'new' && !(r.shipment && r.shipment.awb));
   const readySet = new Set((ready || []).map((o) => String(o.order_id).toUpperCase()));
   const byNumber = new Map();
   const skipped = { not_ready: [], duplicate: [], blocked: [] };
