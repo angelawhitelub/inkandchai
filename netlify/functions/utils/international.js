@@ -4,11 +4,14 @@
  *
  *   - Countries: the main diaspora list below. Checkout offers only these.
  *   - Shipping (owner, 7 Dec 2026): India Post International Tracked Packet
- *     (ITPS) rate for the country at 500 g + ₹500 (HANDLING_FEE). Checkout
- *     charges that one figure; the customer never sees the India Post rate or
- *     the ₹500 split out. A heavier parcel owes the India Post difference
- *     (feeForWeight − what was paid), asked after the order is placed.
- *     Was a flat ₹1,500 per 500 g (4–7 Dec).
+ *     (ITPS) rate for the country at the CART'S WEIGHT + ₹500 (HANDLING_FEE),
+ *     once per order. Weight = each book's weight_grams from admin (custom
+ *     listing or catalogue book details) or DEFAULT_BOOK_GRAMS a copy ("Set of
+ *     4" counts 4), + PACKING_GRAMS. Past the country's ITPS limit (2 or 5 kg)
+ *     it goes as several full packets plus the rest. The customer sees one
+ *     shipping figure only, never the rate, the weight or the ₹500.
+ *     Checkout asks intl-shipping-quote; create-order charges the same.
+ *     Was a flat ₹1,500 per 500 g (4–7 Dec), then the 500 g rate (7 Dec).
  *   - Payment: Razorpay only (it takes foreign cards), charged in INR. No COD,
  *     no partial COD, no PhonePe, no Pay Later.
  *   - Booking: by hand. No domestic courier path may book an international
@@ -21,9 +24,13 @@
  * The checkout page keeps its own copy of COUNTRIES; keep the two in step.
  */
 
-const SLAB_GRAMS = 500;          // what checkout charges for
+const SLAB_GRAMS = 500;          // one book's worth: the bots' "about" figure
 const HANDLING_FEE = 500;        // owner's amount on top of India Post, never shown on its own
 const ITPS_STEP_GRAMS = 50;
+// 41 of 27,666 listings had a weight on 7 Dec 2026, median 422 g (p75 507);
+// couriers record every parcel at the declared 500 g, so no measured weights.
+const DEFAULT_BOOK_GRAMS = 420;
+const PACKING_GRAMS = 60;
 
 /**
  * India Post ITPS tariff, INR: first 50 g, each further 50 g, max kg.
@@ -89,15 +96,76 @@ function shipCountry(order) {
 }
 const isInternational = (order) => !!shipCountry(order);
 
-/** Shipping a parcel of this weight costs the customer: India Post + ₹500. */
+/** India Post's charge for this weight, split into packets at the country's limit. */
+function itpsCostSplit(code, grams) {
+  const r = ITPS[String(code || '').trim().toUpperCase()];
+  if (!r) return null;
+  const g = Math.max(1, Math.round(Number(grams) || 0));
+  const max = r.maxKg * 1000;
+  const full = Math.floor(g / max);
+  const rest = g - full * max;
+  return full * itpsCost(code, max) + (rest > 0 ? itpsCost(code, rest) : 0);
+}
+
+/** Shipping an order of this weight costs the customer: India Post + ₹500 once. */
 function feeForWeight(grams, code) {
-  const cost = itpsCost(code, Math.max(1, Number(grams) || 0));
+  const cost = itpsCostSplit(code, grams);
   if (cost == null) throw new Error(`No international rate for ${code || '(no country)'}`);
   return cost + HANDLING_FEE;
 }
 
-/** Shipping charged at checkout for an international order: the 500 g figure. */
+/** One book's shipping (500 g): the figure the bots quote as "about". */
 function internationalShipping(code) { return feeForWeight(SLAB_GRAMS, code); }
+
+/** Copies a title stands for: "Set of 4", "Combo of 3", "(5 Books)", "3 Books Set" → N; else 1. */
+function copiesInTitle(title) {
+  const t = String(title || '');
+  const m = /\b(?:set|combo|pack|bundle|box set)\s+of\s+(\d{1,2})\b/i.exec(t)
+    || /\(\s*(\d{1,2})\s+books?\s*\)/i.exec(t)
+    || /\b(\d{1,2})\s+books?\s+(?:set|combo|bundle|collection|box)\b/i.exec(t);
+  const n = m ? parseInt(m[1], 10) : 1;
+  return n >= 2 && n <= 20 ? n : 1;
+}
+
+const slugOf = (line) => String((line && line.slug) || '').trim().toLowerCase();
+
+/** Grams of a priced cart: weights { slug: grams } from admin, else the default per copy. */
+function cartGrams(cart, weights = {}) {
+  let g = 0;
+  for (const line of Array.isArray(cart) ? cart : []) {
+    if (!line || line._payment || line.__payment) continue;
+    const qty = Math.max(1, parseInt(line.qty ?? line.quantity ?? 1, 10) || 1);
+    const known = Number(weights[slugOf(line)]);
+    const each = Number.isFinite(known) && known > 0 ? known : DEFAULT_BOOK_GRAMS * copiesInTitle(line.title || line.name);
+    g += each * qty;
+  }
+  return g > 0 ? Math.round(g + PACKING_GRAMS) : 0;
+}
+
+/** { slug: weight_grams } for these slugs, from custom listings and catalogue book details. */
+async function loadWeights(supabase, slugs) {
+  const want = [...new Set((slugs || []).map((x) => String(x || '').trim().toLowerCase()).filter(Boolean))].slice(0, 200);
+  const out = {};
+  if (!supabase || !want.length) return out;
+  const take = (rows) => { for (const r of rows || []) { const w = Number(r.weight_grams); if (w > 0 && w <= 50000) out[String(r.slug).toLowerCase()] = w; } };
+  try {
+    const { data } = await supabase.from('custom_products').select('slug,weight_grams')
+      .or(want.map((x) => `slug.ilike.${x}`).join(',')).gt('weight_grams', 0);
+    take(data);
+  } catch { /* no weights: defaults */ }
+  try {
+    const { data } = await supabase.from('catalog_content').select('slug,weight_grams').in('slug', want).gt('weight_grams', 0);
+    for (const r of data || []) if (!out[String(r.slug).toLowerCase()]) take([r]);
+  } catch { /* no weights: defaults */ }
+  return out;
+}
+
+/** Shipping for a priced cart (resolveCartPrices) to this country: { shipping, grams }. */
+async function quoteShipping(supabase, cart, code) {
+  const weights = await loadWeights(supabase, (cart || []).map(slugOf));
+  const grams = cartGrams(cart, weights) || SLAB_GRAMS;
+  return { shipping: feeForWeight(grams, code), grams };
+}
 
 /** Every country's checkout shipping, { AE: 820, ... } -- what the checkout page shows. */
 function checkoutShippingTable() {
@@ -123,7 +191,8 @@ function intlPhone(dial, raw) {
 }
 
 module.exports = {
-  COUNTRIES, SLAB_GRAMS, HANDLING_FEE, ITPS,
+  COUNTRIES, SLAB_GRAMS, HANDLING_FEE, ITPS, DEFAULT_BOOK_GRAMS, PACKING_GRAMS,
   countryByCode, countryFromAddress, shipCountry, isInternational,
-  internationalShipping, feeForWeight, itpsCost, checkoutShippingTable, intlPhone,
+  internationalShipping, feeForWeight, itpsCost, itpsCostSplit, checkoutShippingTable, intlPhone,
+  copiesInTitle, cartGrams, loadWeights, quoteShipping,
 };

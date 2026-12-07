@@ -852,15 +852,40 @@ function freeByAmount(subtotal, method) {
   return method === 'online' ? subtotal > PREPAID_FREE_ABOVE : subtotal >= FREE_SHIPPING_THRESHOLD;
 }
 // ── International delivery ───────────────────────────────────────────────
-// Owner, 4 Dec 2026: these countries only. Shipping per country (7 Dec 2026)
-// is worked out server side in utils/international.js (checkoutShippingTable);
-// this copy must match it (international.test.js checks). Heavier than 500 g:
-// the difference is asked for after the order,
+// Owner, 4 Dec 2026: these countries only. Shipping (7 Dec 2026) is worked
+// out server side from the cart's weight (utils/international.js quoteShipping),
 // Razorpay only (foreign cards, charged in INR), no COD / partial / PhonePe /
 // Pay Later. Server side: netlify/functions/utils/international.js (keep the
 // list in step) and create-order.js.
-const INTL_SHIPPING = {"AE":820,"SA":1005,"QA":1110,"KW":955,"OM":835,"BH":970,"US":1215,"GB":925,"CA":1220,"AU":1230,"SG":820,"NP":855};
-const intlShipping = () => INTL_SHIPPING[shipCountryCode()] || 0;
+// International shipping is quoted by the server (intl-shipping-quote: the
+// cart's weight), the same figure create-order charges. Only the total comes back.
+let _intlQuote = { key: '', shipping: 0, loading: false };
+function intlQuoteKey() {
+  return shipCountryCode() + '|' + getCart().map(i => `${i.slug || i.id || i.url || ''}x${itemQty(i)}`).join(',');
+}
+function intlShipping() {
+  const key = intlQuoteKey();
+  if (_intlQuote.key !== key) refreshIntlQuote(key);
+  return _intlQuote.key === key ? _intlQuote.shipping : 0;
+}
+let _intlQuoteWant = '';
+async function refreshIntlQuote(key) {
+  if (_intlQuoteWant === key) return;
+  _intlQuoteWant = key;
+  _intlQuote.loading = true;
+  try {
+    const res = await fetch('/.netlify/functions/intl-shipping-quote', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ country: shipCountryCode(), cart: getCart() }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (_intlQuoteWant !== key) return;            // cart or country changed meanwhile
+    if (res.ok && Number(d.shipping) > 0) _intlQuote = { key, shipping: Number(d.shipping), loading: false };
+    else { _intlQuote.loading = false; _intlQuoteWant = ''; }
+  } catch { if (_intlQuoteWant === key) { _intlQuote.loading = false; _intlQuoteWant = ''; } }
+  if (isIntl()) renderSummary();
+}
+const intlShippingReady = () => _intlQuote.key === intlQuoteKey();
 const INTL_COUNTRIES = {
   AE: { name: 'United Arab Emirates', dial: '971' }, SA: { name: 'Saudi Arabia', dial: '966' },
   QA: { name: 'Qatar', dial: '974' }, KW: { name: 'Kuwait', dial: '965' }, OM: { name: 'Oman', dial: '968' },
@@ -937,7 +962,7 @@ function applyCountryUi() {
   const note = document.getElementById('intlNote');
   if (note) {
     note.style.display = intl ? '' : 'none';
-    if (intl) note.innerHTML = `🌍 <strong>International delivery to ${esc(INTL_COUNTRIES[shipCountryCode()].name)}</strong>: shipping ₹${intlShipping().toLocaleString('en-IN')} for a parcel up to 500 g. If your books weigh more, we will contact you before shipping to collect the extra shipping. Pay online with Razorpay: cards from any country are accepted and charged in Indian rupees. Cash on Delivery is not available outside India. Customs duties in your country, if any, are paid by you on delivery.`;
+    if (intl) note.innerHTML = `🌍 <strong>International delivery to ${esc(INTL_COUNTRIES[shipCountryCode()].name)}</strong>: ${intlShippingReady() ? `shipping ₹${intlShipping().toLocaleString('en-IN')}, worked out from the weight of your books.` : 'working out shipping for your books…'} Pay online with Razorpay: cards from any country are accepted and charged in Indian rupees. Cash on Delivery is not available outside India. Customs duties in your country, if any, are paid by you on delivery.`;
   }
 }
 function calcShipping(subtotal, cart = getCart(), method = 'cod') {
@@ -946,7 +971,7 @@ function calcShipping(subtotal, cart = getCart(), method = 'cod') {
 }
 // The free-delivery line under the summary: what each way of paying costs.
 function shippingNoteHtml(cart, subtotal) {
-  if (isIntl()) return `<div style="font-size:0.62rem;letter-spacing:0.03em;line-height:1.5;padding:0 0 0.6rem;color:var(--gold);">🌍 Shipping to ${esc(INTL_COUNTRIES[shipCountryCode()].name)}: ₹${intlShipping().toLocaleString('en-IN')} (parcel up to 500 g)</div>`;
+  if (isIntl()) return `<div style="font-size:0.62rem;letter-spacing:0.03em;line-height:1.5;padding:0 0 0.6rem;color:var(--gold);">🌍 Shipping to ${esc(INTL_COUNTRIES[shipCountryCode()].name)}: ${intlShipping() ? '₹' + intlShipping().toLocaleString('en-IN') + ' (by the weight of your books)' : 'working it out…'}</div>`;
   const bookFree = cart.some(i => i && i._free_delivery === true);
   const style = 'font-size:0.62rem;letter-spacing:0.03em;line-height:1.5;padding:0 0 0.6rem;';
   if (bookFree && !freeByAmount(subtotal, 'cod')) return `<div style="${style}color:#5d9b55;">🚚 Free delivery — a book in your order ships free</div>`;
@@ -1983,6 +2008,7 @@ function collectAddr() {
   if (!name)             { return failField('ch-name', 'Please enter your full name.'); }
   if (isIntl()) {
     const code = shipCountryCode(), c = INTL_COUNTRIES[code];
+    if (!intlShippingReady()) { intlShipping(); return failField('ch-country', 'Still working out shipping for your books. Please press Pay again in a moment.'); }
     const intlTel = intlPhone(c.dial, phone);
     if (!intlTel)        { return failField('ch-phone', `Please enter your mobile number with country code (+${c.dial}).`); }
     if (!/^\S+@\S+\.\S+$/.test(email)) { return failField('ch-email', 'Please enter a valid email address.'); }
