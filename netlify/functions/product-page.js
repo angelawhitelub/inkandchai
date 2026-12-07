@@ -474,7 +474,7 @@ nav{width:min(1180px,calc(100% - 28px));margin:.75rem auto 0;display:flex;align-
     <div class="product-price-row" data-sale-anchor><span class="price" data-product-price="${saleNum}">${esc(price)}</span>${mrp ? `<span class="orig" data-product-original-price="${mrpNum}">${esc(mrp)}</span>` : ''}${savePct ? `<span class="save-badge" data-save-badge>${savePct}% off</span>` : '<span class="save-badge" data-save-badge hidden></span>'}</div>
     <span class="stock">In Stock</span>
     <div id="shipBy"></div>
-    <div class="trust">${trustBadge(ICON.truck, 'Delivery in 2-5 days', 'Shipped across India')}${noCod
+    <div class="trust">${trustBadge(ICON.truck, 'Delivery in 2-5 days', 'Shipped across India & worldwide')}${noCod
       ? trustBadge(ICON.cash, 'Partial COD', 'Pay 10% now, rest on delivery')
       : trustBadge(ICON.cash, 'Cash on delivery', 'Pay when it arrives')}${trustBadge(ICON.card, 'UPI, cards, net banking', 'Secure checkout')}${trustBadge(ICON.shield, '7-day replacement', 'Damaged or wrong book')}</div>
     ${noCod ? `
