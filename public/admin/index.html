@@ -1188,6 +1188,7 @@ select,input,textarea{font-size:1rem;}
       <button class="btn-green" onclick="exportUnshippedCsv()">Download Unshipped CSV</button>
       <button class="btn-green" onclick="orderReportPdf(this,'unshipped')" title="PDF of every unshipped order: all books with their total quantity, most copies first (a pick list), then the orders, most copies first.">📄 Unshipped Report (PDF)</button>
       <button class="btn-outline" onclick="orderReportPdf(this,'selected')" title="The same PDF for only the orders you have ticked in the list below.">📄 Selected Orders Report (PDF)</button>
+      <button class="btn-green" onclick="pickupPendingReportPdf(this)" title="One PDF of every shipment waiting for courier pickup in BOTH panels, last 30 days: XpressBees Ready to Pickup + NimbusPost Pickups. Same layout as the packing program's order summary: product totals (most copies first), order mix, then the orders with late and prepaid ones marked. Read-only at both couriers.">📄 Pickup Pending Report (XB + NP)</button>
       <button class="btn-outline" onclick="amazonForOrders(getSelectedOrders(), 'Orders', this)" title="Every book in the ticked orders, copies added up, searched on amazon.in and added to your Amazon cart by the helper on your Mac. You check out yourself.">🛒 Amazon cart (ticked)</button>
       <button class="btn-green" onclick="pushAllToNimbusPanel(this)" title="Checks which unshipped orders XpressBees can deliver first, then lets you push only the XpressBees-unserviceable ones to the NimbusPost Orders panel, or all of them. No couriers chosen, no AWBs generated.">Push to NimbusPost Panel (No AWB)</button>
       <button class="btn-green" onclick="pushAllToXpressbeesPanel(this)" style="background:rgba(228,0,43,0.14);border-color:rgba(228,0,43,0.55);color:#ff6a5e;" title="Make every unshipped order visible to the XpressBees Sales Channel. Recent orders are collected automatically; this also queues the older ones. No courier is chosen and no AWB is generated.">Push to XpressBees Panel (No AWB)</button>
@@ -16260,6 +16261,35 @@ async function orderReportPdf(btn, scope) {
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   } catch (e) {
     alert('Could not make the report: ' + e.message);
+  } finally {
+    btn.disabled = false; btn.innerHTML = orig;
+  }
+}
+
+// ── Pickup Pending Report: XpressBees Ready to Pickup + NimbusPost Pickups ──
+// admin-pickup-report-pdf reads both panels (last 30 days) and lays them out
+// like Python/order_summary.py. Read-only at both couriers.
+async function pickupPendingReportPdf(btn) {
+  const orig = btn.innerHTML;
+  btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>Reading both panels…';
+  try {
+    const res = await adminFetch('/.netlify/functions/admin-pickup-report-pdf?days=30');
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(d.error || ('HTTP ' + res.status));
+    if (!d.pdf) { alert(d.message || 'Nothing to report.'); return; }
+    const bytes = Uint8Array.from(atob(d.pdf), c => c.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+    const a = document.createElement('a');
+    a.href = url; a.download = d.filename || 'pickup-pending.pdf';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    const s = d.summary || {};
+    const warn = [];
+    if ((s.errors || []).length) warn.push('⚠️ Not included: ' + s.errors.join(' | '));
+    if ((s.in_both_panels || []).length) warn.push(`${s.in_both_panels.length} order(s) are waiting in BOTH panels (listed once).`);
+    if (warn.length) alert(`Report downloaded: ${s.orders} orders (XpressBees ${s.xpressbees}, NimbusPost ${s.nimbuspost}).\n\n` + warn.join('\n'));
+  } catch (e) {
+    alert('Could not make the pickup report: ' + e.message);
   } finally {
     btn.disabled = false; btn.innerHTML = orig;
   }
