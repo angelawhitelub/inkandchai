@@ -2293,6 +2293,76 @@ async function addressLooksOk(addr) {
   return false;
 }
 
+// Same book already ordered in the last 24 h by this phone or email (owner,
+// 8 Dec 2026): ask before placing a second order. "Place it anyway" goes on;
+// "Don't place this order" stops here. Fails open: no answer in 3 s, or any
+// error, places the order as before (server: check-duplicate-order).
+let _dupAccepted = '';
+async function duplicateOrderOk(addr) {
+  const cart = getCart().map((i) => ({ slug: couponItemSlug(i), title: String(i.title || i.name || '') }));
+  if (!cart.length) return true;
+  const sig = String(addr.phone || '') + '|' + String(addr.email || '').toLowerCase() + '|' + cart.map((i) => i.slug || i.title).sort().join(',');
+  if (sig === _dupAccepted) return true;
+  let found = null;
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 3000);
+    const res = await fetch('/.netlify/functions/check-duplicate-order', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: addr.phone, email: addr.email, cart }), signal: ctrl.signal,
+    });
+    clearTimeout(t);
+    const data = await res.json();
+    found = data && data.duplicate && Array.isArray(data.titles) && data.titles.length ? data : null;
+  } catch (e) { found = null; }
+  if (!found) return true;
+  const ago = (h) => {
+    const m = Math.round(Number(h || 0) * 60);
+    if (m < 2) return 'just now';
+    if (m < 60) return m + ' minutes ago';
+    const hr = Math.round(m / 60);
+    return hr === 1 ? 'about an hour ago' : 'about ' + hr + ' hours ago';
+  };
+  const choice = await new Promise((done) => {
+    const wrap = document.createElement('div');
+    wrap.id = 'dupOrderAsk';
+    wrap.setAttribute('role', 'dialog');
+    wrap.setAttribute('aria-modal', 'true');
+    wrap.setAttribute('aria-labelledby', 'dupOrderTitle');
+    wrap.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;padding:16px';
+    const box = document.createElement('div');
+    box.style.cssText = 'background:var(--bg3,#fff);color:var(--cream,#222);border:1px solid var(--border,#ddd);max-width:430px;width:100%;max-height:calc(100vh - 32px);overflow:auto;border-radius:16px;padding:22px 20px 18px;box-shadow:0 18px 60px rgba(0,0,0,.35);font-family:inherit';
+    const h = document.createElement('h3'); h.id = 'dupOrderTitle';
+    h.textContent = found.titles.length > 1 ? '⚠️ You have already ordered these books' : '⚠️ You have already ordered this book';
+    h.style.cssText = 'margin:0 0 10px;font-size:1.12rem;line-height:1.3';
+    const p = document.createElement('p');
+    p.textContent = 'An order for the same ' + (found.titles.length > 1 ? 'books' : 'book') + ' was placed ' + ago(found.hours) + ' with this mobile number or email:';
+    p.style.cssText = 'margin:0 0 10px;line-height:1.5;font-size:.95rem';
+    const ul = document.createElement('ul'); ul.style.cssText = 'margin:0 0 12px;padding-left:20px;font-size:.92rem;line-height:1.5';
+    found.titles.forEach((t) => { const li = document.createElement('li'); li.textContent = t; ul.append(li); });
+    const q = document.createElement('p');
+    q.textContent = 'Do you want to place another order for it? If you meant to change something in your earlier order, don\'t place this one; message us on WhatsApp instead.';
+    q.style.cssText = 'margin:0 0 16px;line-height:1.5;font-size:.88rem;color:var(--cream-dim,#666)';
+    const stop = document.createElement('button'); stop.type = 'button'; stop.textContent = "Don't place this order";
+    stop.style.cssText = 'display:block;width:100%;min-height:48px;margin:0 0 10px;padding:11px;border-radius:999px;border:0;background:var(--gold,#1f6f4a);color:var(--bg3,#fff);font-weight:700;font-size:.95rem;cursor:pointer;font-family:inherit';
+    const go = document.createElement('button'); go.type = 'button'; go.textContent = 'Place it anyway';
+    go.style.cssText = 'display:block;width:100%;min-height:48px;padding:11px;border-radius:999px;border:1.5px solid var(--border,#bbb);background:transparent;color:inherit;font-weight:600;font-size:.95rem;cursor:pointer;font-family:inherit';
+    const close = (v) => { wrap.remove(); document.removeEventListener('keydown', onKey); done(v); };
+    const onKey = (e) => { if (e.key === 'Escape') close('stop'); };
+    stop.onclick = () => close('stop');
+    go.onclick = () => close('place');
+    wrap.addEventListener('click', (e) => { if (e.target === wrap) close('stop'); });
+    document.addEventListener('keydown', onKey);
+    box.append(h, p, ul, q, stop, go); wrap.append(box);
+    document.body.appendChild(wrap);
+    stop.focus();
+  });
+  try { window.gtag && gtag('event', 'duplicate_order_check', { result: choice }); } catch (e) {}
+  if (choice === 'place') { _dupAccepted = sig; return true; }
+  if (typeof showToast === 'function') showToast('Order not placed. Your earlier order is unchanged.');
+  return false;
+}
+
 async function submitOrder(method) {
   await _freeDeliveryReady;
   await _livePricesReady;
@@ -2302,6 +2372,7 @@ async function submitOrder(method) {
   }
   const addr = collectAddr();
   if (!addr) return;
+  if (!(await duplicateOrderOk(addr))) return;
   if (addr.country && addr.country !== 'IN') {
     // International: Razorpay, paid in full (utils/international).
     saveAddressLocally(addr);
