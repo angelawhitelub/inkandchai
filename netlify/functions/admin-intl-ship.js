@@ -58,7 +58,9 @@ exports.handler = async (event, context, deps = {}) => {
 
   const supabase = deps.supabase || createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
   const { data: rows, error } = await supabase.from('orders').select('*')
-    .or(`razorpay_order_id.eq.${input.orderId},id.eq.${/^\d+$/.test(input.orderId) ? input.orderId : '0'}`).limit(1);
+    // orders.id is a uuid: comparing it with anything else (the old "0"
+    // placeholder) makes Postgres refuse the whole query.
+    .eq(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.orderId) ? 'id' : 'razorpay_order_id', input.orderId).limit(1);
   if (error) return json(500, { error: error.message });
   const order = rows && rows[0];
   if (!order) return json(404, { error: `Order ${input.orderId} not found.` });

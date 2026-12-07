@@ -41,3 +41,14 @@ test('refuses domestic, already-tracked and cancelled orders, and bad input', as
   assert.equal((await call({ order_id: 'X1', awb: 'A12345', courier: '' }, fakeDb(intlOrder))).status, 400);
   assert.equal((await call({ order_id: 'X1', awb: 'A12345', courier: 'DHL', tracking_url: 'http://x' }, fakeDb(intlOrder))).status, 400);
 });
+
+test('looks the order up by its number, never compares the uuid id with a non-uuid (7 Dec bug)', async () => {
+  const seen = [];
+  const db = fakeDb({ ...intlOrder, customer_address: '2A, Northstar Lane, Maidenhead, SL6 4HU, United Kingdom' });
+  const from = db.from;
+  db.from = () => { const c = from(); const eq = c.eq; c.eq = (k, v) => { seen.push([k, v]); return eq.call(c, k, v); }; c.or = () => { throw new Error('or() used'); }; return c; };
+  const r = await call({ order_id: 'IC-20261204-ABCDE', awb: 'LP992952795IN', courier: 'India Post International Tracked Packet' }, db);
+  assert.equal(r.status, 200);
+  assert.deepEqual(seen[0], ['razorpay_order_id', 'IC-20261204-ABCDE']);
+  assert.equal(r.body.tracking_url, 'https://t.17track.net/en#nums=LP992952795IN');
+});
