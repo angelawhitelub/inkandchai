@@ -49,7 +49,11 @@ const DIRECT = {
   bluedart:     'https://www.bluedart.com/tracking?trackingNumber={id}',
   dtdc:         'https://www.dtdc.in/tracking/tracking_results.asp?action=track&Type=awb&strCnno={id}',
   delhivery:    'https://www.delhivery.com/track-v2/package/{id}',
-  indiapost:    'https://www.indiapost.gov.in/_layouts/15/dop.portal.tracking/trackconsignment.aspx?id={id}',
+  dhl:          'https://www.dhl.com/in-en/home/tracking.html?tracking-id={id}&submit=1',
+  // India Post's own tracker has no deep link any more (the old dop.portal
+  // page answers 502; the new one needs the number typed in + a CAPTCHA).
+  // 17TRACK takes the number in the link and follows the parcel abroad too.
+  indiapost:    'https://t.17track.net/en#nums={id}',
   ecomexpress:  'https://ecomexpress.in/tracking/?awb_field={id}',
   shadowfax:    'https://shadowfax.in/tracking/?awb={id}',
   shiprocket:   'https://shiprocket.co/tracking/{id}',

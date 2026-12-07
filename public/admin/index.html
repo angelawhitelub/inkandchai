@@ -4685,9 +4685,20 @@ function intlBadge(o) {
   const id = esc(o.razorpay_order_id || o.id);
   const form = orderIsUnshipped(o) && !o.tracking_id ? `
     <div style="margin-top:0.45rem;display:grid;gap:0.3rem;">
-      <input data-intl-courier placeholder="Courier (DHL, Aramex, India Post…)" style="font-size:0.8rem;padding:0.35rem 0.45rem;">
+      <select data-intl-courier onchange="const o=this.nextElementSibling;o.style.display=this.value==='__other'?'':'none';if(this.value==='__other')o.focus();" style="font-size:0.8rem;padding:0.35rem 0.45rem;">
+        <option value="">Courier…</option>
+        <optgroup label="India Post">
+          <option>India Post International Tracked Packet</option>
+          <option>India Post International Air Parcel</option>
+          <option>India Post International Speed Post Merchandise</option>
+        </optgroup>
+        <option>Delhivery</option>
+        <option>DHL</option>
+        <option value="__other">Other…</option>
+      </select>
+      <input data-intl-courier-other placeholder="Courier name" style="display:none;font-size:0.8rem;padding:0.35rem 0.45rem;">
       <input data-intl-awb placeholder="Tracking number" style="font-size:0.8rem;padding:0.35rem 0.45rem;">
-      <input data-intl-url placeholder="Tracking link (optional, https://…)" style="font-size:0.8rem;padding:0.35rem 0.45rem;">
+      <input data-intl-url placeholder="Tracking link (optional: filled in for India Post, Delhivery, DHL)" style="font-size:0.8rem;padding:0.35rem 0.45rem;">
       <button type="button" class="btn-outline" onclick="intlMarkShipped('${id}', this)" style="font-size:0.78rem;padding:0.4rem 0.6rem;letter-spacing:normal;">✈️ Save tracking &amp; notify customer</button>
       <div data-intl-msg role="status" style="font-size:0.78rem;line-height:1.45;"></div>
     </div>` : '';
@@ -4700,8 +4711,9 @@ async function intlMarkShipped(id, btn) {
   const box = btn.parentElement;
   const val = (sel) => (box.querySelector(sel)?.value || '').trim();
   const msg = box.querySelector('[data-intl-msg]');
-  const courier = val('[data-intl-courier]'), awb = val('[data-intl-awb]'), url = val('[data-intl-url]');
-  if (!courier || !awb) { msg.textContent = 'Enter the courier and the tracking number.'; return; }
+  const pick = val('[data-intl-courier]');
+  const courier = pick === '__other' ? val('[data-intl-courier-other]') : pick, awb = val('[data-intl-awb]'), url = val('[data-intl-url]');
+  if (!courier || !awb) { msg.textContent = 'Pick the courier and enter the tracking number.'; return; }
   if (!confirm(`Mark ${id} shipped with ${courier} ${awb} and send the customer the shipped WhatsApp + email?`)) return;
   btn.disabled = true; msg.textContent = 'Saving…';
   try {

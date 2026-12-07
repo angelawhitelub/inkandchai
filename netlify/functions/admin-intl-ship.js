@@ -19,6 +19,7 @@ const { createClient } = require('@supabase/supabase-js');
 const { requireAdmin } = require('./utils/admin-auth');
 const { sendShippedNotification } = require('./utils/shipped-notification');
 const { shipCountry } = require('./utils/international');
+const { buildTrackingUrl } = require('./utils/tracking-url');
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -39,7 +40,7 @@ function checkInput(body) {
   const url = one(body.tracking_url, 400);
   if (!orderId) return { error: 'Which order?' };
   if (!/^[A-Za-z0-9-]{5,60}$/.test(awb)) return { error: 'Enter the tracking number the courier gave you (letters and digits).' };
-  if (!courier) return { error: 'Enter the courier name (for example DHL, Aramex, India Post).' };
+  if (!courier) return { error: 'Pick the courier (India Post, Delhivery, DHL) or type its name.' };
   if (url && !/^https:\/\/[^\s]+$/i.test(url)) return { error: 'The tracking link must start with https://' };
   return { orderId, awb, courier, url };
 }
@@ -70,7 +71,10 @@ exports.handler = async (event, context, deps = {}) => {
 
   const now = new Date().toISOString();
   const update = { tracking_id: input.awb, courier_name: input.courier, status: 'shipped', shipped_at: now };
-  if (input.url) update.tracking_url = input.url;
+  // India Post, Delhivery and DHL (the admin's courier list) get their own
+  // tracking page when no link was typed; an unknown courier gets ours.
+  const url = input.url || buildTrackingUrl({ courier: input.courier, awb: input.awb, orderNumber: order.razorpay_order_id || order.id });
+  if (url) update.tracking_url = url;
   const { data: saved, error: upErr } = await supabase.from('orders').update(update)
     .eq('id', order.id).is('tracking_id', null).select('id');
   if (upErr) return json(500, { error: upErr.message });
@@ -82,7 +86,7 @@ exports.handler = async (event, context, deps = {}) => {
   let notified = { skipped: 'already notified' };
   if (claim.error || (claim.data && claim.data.length)) {
     const sent = await (deps.sendShippedNotification || sendShippedNotification)({ ...order, ...update }, {
-      awb: input.awb, courier: input.courier, trackingUrl: input.url || '',
+      awb: input.awb, courier: input.courier, trackingUrl: url || '',
     }).catch((e) => ({ error: e.message }));
     if (!claim.error && !(sent.whatsapp?.ok || sent.email?.ok)) {
       await supabase.from('orders').update({ shipped_notified_at: null }).eq('id', order.id);

@@ -876,6 +876,21 @@ function intlPhone(dial, raw) {
   n = n.replace(/^0+/, '');
   return n.length >= 6 && n.length <= 12 ? '+' + dial + n : '';
 }
+// Owner, 7 Dec 2026: once the postal code is in, put the country's calling
+// code on the phone for them. Empty phone -> "+44 "; a number typed without
+// it -> "+44 7911123456". A number already starting with + is left alone.
+function applyDialCode() {
+  if (!isIntl()) return;
+  const c = INTL_COUNTRIES[shipCountryCode()];
+  const pin = document.getElementById('ch-pin');
+  const phone = document.getElementById('ch-phone');
+  if (!c || !phone || !pin || !pin.value.trim()) return;
+  const raw = String(phone.value || '').trim();
+  if (raw.startsWith('+')) return;
+  if (!raw) { phone.value = '+' + c.dial + ' '; return; }
+  const full = intlPhone(c.dial, raw);
+  if (full) phone.value = '+' + c.dial + ' ' + full.slice(1 + c.dial.length);
+}
 function setCountry(code) {
   const sel = document.getElementById('ch-country');
   if (sel && (code === 'IN' || INTL_COUNTRIES[code])) { sel.value = code; onCountryChange(); }
@@ -906,6 +921,7 @@ function onCountryChange() {
     if (typeof clearShippingRestrictionUi === 'function') clearShippingRestrictionUi();
     const rz = document.querySelector('input[name="payMethod"][value="razorpay"]');
     if (rz && !rz.checked) { rz.checked = true; rz.dispatchEvent(new Event('change', { bubbles: true })); }
+    applyDialCode();
   }
   renderSummary();
 }
@@ -1797,7 +1813,7 @@ function ignoreAddrPin(p) {
 document.getElementById('ch-addr')?.addEventListener('change', checkPinMismatch);
 
 function handlePin(val) {
-  if (isIntl()) return;   // postal codes abroad are not looked up
+  if (isIntl()) { applyDialCode(); return; }   // postal codes abroad are not looked up
   const msg = document.getElementById('pinMsg');
   const cityCol  = document.querySelector('.ch-city-col');
   const stateCol = document.querySelector('.ch-state-col');
