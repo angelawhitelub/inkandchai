@@ -73,6 +73,12 @@ exports.handler = async (event, context, deps = {}) => {
 
   const now = new Date().toISOString();
   const update = { tracking_id: input.awb, courier_name: input.courier, status: 'shipped', shipped_at: now };
+  // A bare number on an international order (sales-channel orders) is stored
+  // with the country's calling code, so every later WhatsApp goes abroad, not to +91.
+  if (order.customer_phone && country.dial && !String(order.customer_phone).trim().startsWith('+')) {
+    const full = require('./utils/international').intlPhone(country.dial, order.customer_phone);
+    if (full) update.customer_phone = full;
+  }
   // India Post, Delhivery and DHL (the admin's courier list) get their own
   // tracking page when no link was typed; an unknown courier gets ours.
   const url = input.url || buildTrackingUrl({ courier: input.courier, awb: input.awb, orderNumber: order.razorpay_order_id || order.id });

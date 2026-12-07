@@ -52,3 +52,13 @@ test('looks the order up by its number, never compares the uuid id with a non-uu
   assert.deepEqual(seen[0], ['razorpay_order_id', 'IC-20261204-ABCDE']);
   assert.equal(r.body.tracking_url, 'https://t.17track.net/en#nums=LP992952795IN');
 });
+
+test('a bare number on a UK order is stored as +44, not left to become +91', async () => {
+  const db = fakeDb({ ...intlOrder, customer_phone: '7775324671', customer_address: '2A, Northstar Lane, Maidenhead, SL6 4HU, United Kingdom' });
+  const r = await call({ order_id: 'IC-20261204-ABCDE', awb: 'LP992952795IN', courier: 'India Post International Tracked Packet' }, db);
+  assert.equal(r.status, 200);
+  assert.equal(db.writes[0].customer_phone, '+447775324671');
+  const db2 = fakeDb({ ...intlOrder, customer_phone: '+971501234567' });
+  await call({ order_id: 'IC-20261204-ABCDE', awb: 'DHL1234567', courier: 'DHL' }, db2);
+  assert.equal('customer_phone' in db2.writes[0], false);
+});

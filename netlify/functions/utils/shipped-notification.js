@@ -88,6 +88,15 @@ async function sendShippedNotification(order, { awb, courier, trackingUrl }) {
   const out = { whatsapp: { skipped: true }, email: { skipped: true } };
 
   if (order.customer_phone) {
+    // An international order's number without its country code (orders from
+    // the sales channels store it bare) would be read as Indian (+91) by
+    // utils/whatsapp: put the destination country's calling code on it.
+    const intl = require('./international');
+    const country = intl.shipCountry(order);
+    const phoneTo = country && country.dial && !String(order.customer_phone).trim().startsWith('+')
+      ? intl.intlPhone(country.dial, order.customer_phone) || order.customer_phone
+      : order.customer_phone;
+    order = { ...order, customer_phone: phoneTo };
     const four = [firstName, courierName, awbText, trackingUrl];
     const five = [firstName, bookTitle, courierName, awbText, trackingUrl];
     let res;
