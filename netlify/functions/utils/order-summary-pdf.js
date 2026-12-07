@@ -189,7 +189,7 @@ async function buildOrderSummaryPdf({ orders: raw, title = 'Order Summary Report
   const late = orders.filter((o) => o.late).length;
   const units = orders.reduce((s, o) => s + o.units, 0);
   const runs = [{ t: `${orders.length} orders  |  ${units} total units` }];
-  if (late) runs.push({ t: `|  ! ${late} unshipped > ${LATE_THRESHOLD_DAYS} days - action needed`, f: bold, color: C.red });
+  if (late) runs.push({ t: `|  ${late} unshipped > ${LATE_THRESHOLD_DAYS} days - action needed`, f: bold, color: C.red });
   let rx = M;
   for (const r of runs) { page.drawText(safe(r.t), { x: rx, y: y - 10, size: 10, font: r.f || font, color: r.color || C.ink }); rx += (r.f || font).widthOfTextAtSize(safe(r.t), 10) + font.widthOfTextAtSize('  ', 10); }
   y -= 16;
@@ -227,8 +227,10 @@ async function buildOrderSummaryPdf({ orders: raw, title = 'Order Summary Report
     const prepaid = o.payment_mode.trim().toLowerCase() === 'prepaid';
     const badges = [prepaid ? { t: 'PREPAID', f: bold, color: C.white, bg: C.red } : { t: o.payment_mode || '-', color: C.grey }];
     if (o.late) badges.push({ t: `! LATE ${o.age}d`, f: bold, color: C.white, bg: C.darkRed });
-    const where = [o.panel, o.courier && o.courier !== o.panel ? o.courier : '', o.awb].filter(Boolean).join(' - ');
-    const idCell = [o.order_id, badges, ...(where ? [[{ t: where, color: C.grey }]] : [])];
+    // Panel / courier, then the AWB, each cut to the column so nothing runs into the books.
+    const fit = (t) => { let x = safe(t); while (x && font.widthOfTextAtSize(x, SIZE) > 45 * MM - 2 * PAD) x = x.slice(0, -1); return x; };
+    const where = [o.panel, o.courier && o.courier !== o.panel ? o.courier : ''].filter(Boolean).join(' - ');
+    const idCell = [o.order_id, badges, ...[where, o.awb].filter(Boolean).map((t) => [{ t: fit(t), color: C.grey }])];
     const bg = o.late ? C.late : prepaid ? C.prepaid : null;
     if (!items.length) rows.push({ cells: [idCell, ['(no books found)'], ['-'], ['0']], bg, rule: true });
     // One table row per order (the books stacked), so an order never splits across pages.
