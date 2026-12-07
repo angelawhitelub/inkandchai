@@ -290,3 +290,18 @@ test('ticket text for a re-attempt names the day', () => {
   assert.match(t, /again on Wednesday, 9 December/);
   assert.match(t, /\(9811122233\)/);
 });
+
+test("courier saying only RTO is allowed stops the hourly retries (Delhivery via NimbusPost, 8 Dec)", async () => {
+  const deps = npDeps(fakeDeps({ auto: true, ndrs: [], orders: [order({ tracking_id: '7D111222333' })] }), [npRow()]);
+  deps.npNdrAction = async (awb) => { deps.npSent.push(awb); return { ok: false, message: `Shipment ${awb} has completed 3 delivery attempts. Only 'RTO' instruction is allowed at this stage.` }; };
+  assert.equal((await fn._lib.cronRun(deps)).refused.length, 1);
+  const again = await fn._lib.cronRun(deps);
+  assert.equal(again.refused.length, 0); assert.equal(deps.npSent.length, 1);
+  const { rows } = await fn._lib.build(deps);
+  assert.equal(rows[0].action, null); assert.match(rows[0].why, /only a return/);
+  // Any other refusal is still retried.
+  const d2 = npDeps(fakeDeps({ auto: true, ndrs: [], orders: [order({ tracking_id: '7D111222333' })] }), [npRow()]);
+  d2.npNdrAction = async (awb) => { d2.npSent.push(awb); return { ok: false, message: 'Temporary error' }; };
+  await fn._lib.cronRun(d2); await fn._lib.cronRun(d2);
+  assert.equal(d2.npSent.length, 2);
+});

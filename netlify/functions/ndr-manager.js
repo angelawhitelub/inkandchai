@@ -232,6 +232,7 @@ async function messagesByPhone(deps, phones, sinceIso) {
 // Ticket messages count from a few days BEFORE the failure: customers often
 // write first ("my mobile number is …", TKT-T98G25, 7 Dec) and the courier
 // fails the next day.
+const RTO_ONLY = /only '?rto'? (instruction|action)s? (is |are )?allowed/i;
 const TICKET_LOOKBACK_DAYS = 5;
 
 /** order id -> customer messages on its support tickets, as { message, created_at, ticket_id, ticket_no, ticket_status }. */
@@ -303,6 +304,10 @@ async function build(deps, { aiBudget = AI_PER_RUN } = {}) {
     // NimbusPost says per row what it will take; no re-attempt offered = nothing to send.
     if (d.action && ndr.np_actions && !ndr.np_actions.includes('reattempt')) {
       d = { action: null, why: `NimbusPost offers no re-attempt for this one (${ndr.np_actions.join(', ') || 'no actions'})`, auto: false, reason: d.reason };
+    }
+    // The courier already said it will only return this parcel (e.g. Delhivery after 3 attempts): asking again just gets refused.
+    if (d.action && rec && !rec.ok && RTO_ONLY.test(rec.message || '')) {
+      d = { action: null, why: `Courier allows only a return now: ${String(rec.message).slice(0, 120)}`, auto: false, reason: d.reason };
     }
     rows.push({
       awb: ndr.awb_number, courier: ndr.courier || 'xpressbees', courier_name: ndr.courier_name || '', event_date: ndr.event_date, remark: ndr.courier_remarks || '', attempts: Number(ndr.total_attempts) || 0,
