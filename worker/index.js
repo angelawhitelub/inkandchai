@@ -689,7 +689,15 @@ const OLD_HANDLING_SUB = "'Allow ' + handling + ' extra ' + (handling === 1 ? 'd
 // Product page structure and polish (public/css/pdp.css), after the site theme.
 // Product folders whose name is not all lowercase (see the redirect in fetch()).
 const UPPERCASE_PRODUCT_SLUGS = { '5-hindi-bestsellers-combo-set-of-5-books-mbo-5': '5-hindi-bestsellers-combo-set-of-5-books-MBO-5' };
-const PDP_CSS_TAG = '<link rel="stylesheet" href="/css/pdp.css?v=20261127">';
+const PDP_CSS_TAG = '<link rel="stylesheet" href="/css/pdp.css?v=20261207">';
+// Product pages had a short header (logo, search, All Books, theme) while the
+// homepage has Track Order / Contact / My Orders / Sign In / Cart (owner, 7 Dec
+// 2026: "where did login and everything go"). My Orders and Sign In are
+// homepage modals: /?orders=1 and /?account=1 open them (app-shell.js).
+const PDP_NAV_LINKS = '<span class="pdp-nav-links"><a class="back" href="/track/">Track Order</a>'
+  + '<a class="back" href="/contact/">Contact Us</a><a class="back" href="/?orders=1">My Orders</a>'
+  + '<a class="back pdp-signin" href="/?account=1">Sign In</a></span>';
+const PDP_CART_BTN = '<button class="pdp-cart-btn" id="pdpCartBtn" onclick="if(window.openCart)openCart()" aria-label="Open cart" title="Cart">🛒<span class="pdp-cart-badge" id="cartBadge" style="display:none">0</span></button>';
 const NEW_FAQ_SHIPPING = 'Free shipping applies on prepaid orders above ₹399 and on cash-on-delivery orders of ₹499 or more.';
 // Per-book page themes (utils/book-themes.js; owner, 4 Dec 2026: "Spiritual
 // night" on the three Umera Ahmed Roman English pages). Other pages pass through.
@@ -712,8 +720,21 @@ function withShippingCopy(response) {
   let readOpen = false;
   let ldBuf = '';
   let jsBuf = '';
+  let navSeen = false;
+  let navLinks = false;
+  let hasCart = false;
   const out = new HTMLRewriter()
     .on('head', { element(el) { el.append(PDP_CSS_TAG, { html: true }); } })
+    .on('nav', {
+      element(el) {
+        if (navSeen) return;
+        navSeen = true;
+        // Baked pages carry a cart button; function-rendered ones do not.
+        el.onEndTag((end) => { if (!hasCart) end.before(PDP_CART_BTN, { html: true }); });
+      },
+    })
+    .on('nav #pdpCartBtn', { element() { hasCart = true; } })
+    .on('nav a.back', { element(el) { if (navLinks) return; navLinks = true; el.after(PDP_NAV_LINKS, { html: true }); } })
     .on('script:not([src]):not([type="application/ld+json"])', {
       text(chunk) {
         jsBuf += chunk.text;
