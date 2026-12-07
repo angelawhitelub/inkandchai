@@ -20,6 +20,7 @@ const { requireAdmin } = require('./utils/admin-auth');
 const AI = require('./utils/support-ticket-ai');
 const A = require('./utils/support-ticket-actions');
 const D = require('./utils/support-ticket-deps');
+const TC = require('./utils/ticket-cod-cancel');
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -54,7 +55,7 @@ async function run(deps, { dryRun }) {
   let holdFor = () => null;
   try { holdFor = await (deps.preorderChecker || require('./utils/preorder-hold').preorderChecker)(deps.db, now); } catch (e) { console.warn('[ticket-ai] holds unreadable:', e.message); }
 
-  const out = { auto: !!settings.auto, close: !!settings.close, waiting: waiting.length, drafted: [], sent: [], would_send: [], closed: [], would_close: [], failed: [], already: 0 };
+  const out = { auto: !!settings.auto, close: !!settings.close, waiting: waiting.length, drafted: [], sent: [], would_send: [], closed: [], would_close: [], failed: [], already: 0, cod_cancelled: [], would_cod_cancel: [], cod_cancel_skipped: [] };
 
   // Auto-close: tickets whose order is already settled (utils/support-ticket-ai autoClose).
   const closedIds = new Set();
@@ -84,6 +85,31 @@ async function run(deps, { dryRun }) {
       } catch (e) { out.failed.push({ ticket: t.ticket_no, error: e.message }); }
     }
   }
+  // A cancel request on an unshipped Cash on Delivery order: cancel it and
+  // close the ticket (owner, 8 Dec 2026; utils/ticket-cod-cancel). Under the
+  // auto-close switch. true = handled (cancelled and closed, or would be).
+  const codCancel = async (t, intent, order) => {
+    if (intent !== 'cancel_request' || !(settings.close || dryRun)) return false;
+    const events = await A.loadEvents(deps, t.id);
+    if (order === undefined) {
+      const { data } = await deps.db.from('orders').select('*').eq('razorpay_order_id', t.order_id).limit(1).maybeSingle();
+      order = data || null;
+    }
+    const e = TC.eligible({ ticket: t, order, intent, text: TC.customerText(t, events) });
+    if (!e.ok) { out.cod_cancel_skipped.push({ ticket: t.ticket_no, why: e.why }); return false; }
+    if (dryRun) { out.would_cod_cancel.push({ ticket: t.ticket_no, order: order.razorpay_order_id }); closedIds.add(t.id); return true; }
+    const c = await (deps.codCancel || TC.cancelCod)(deps, order);
+    if (!c.ok) { out.failed.push({ ticket: t.ticket_no, error: `cancel: ${c.why}` }); return false; }
+    const res = await A.staffClose(deps, { id: t.id, resolution: TC.closeText(order) });
+    if (res.status !== 200) out.failed.push({ ticket: t.ticket_no, error: `cancelled ${order.razorpay_order_id} but close failed: ${res.body && res.body.error}` });
+    await deps.db.from('support_ticket_events').insert({ ticket_id: t.id, actor: 'system', kind: 'note', internal: true,
+      body: `🤖 Order ${order.razorpay_order_id} cancelled automatically: the customer asked to cancel, it is cash on delivery (nothing paid) and not shipped. NimbusPost: ${c.np}.`,
+      attachments: [], created_at: new Date(now + 1).toISOString() }).then(() => {}, () => {});
+    out.cod_cancelled.push({ ticket: t.ticket_no, order: order.razorpay_order_id, np: c.np });
+    closedIds.add(t.id);
+    return true;
+  };
+
   let budget = dryRun ? PREVIEW_MAX : MAX_PER_RUN;     // new AI drafts (OpenAI calls)
   let recheck = dryRun ? 300 : 60;                     // re-checks of stored drafts (no AI)
   for (const t of waiting) {
@@ -92,6 +118,12 @@ async function run(deps, { dryRun }) {
     const key = `s:${t.id}`;
     const have = await store.get(key, { type: 'json' }).catch(() => null);
     if (have && have.for === AI.messageKey(t) && have.v === AI.DRAFT_V) {
+      if (have.intent === 'cancel_request' && !have.cod_checked) {
+        try {
+          if (await codCancel(t, have.intent)) continue;
+          if (!dryRun && settings.close) await store.setJSON(key, { ...have, cod_checked: true }, { ttl: 30 * 86400 }).catch(() => {});
+        } catch (e) { out.failed.push({ ticket: t.ticket_no, error: `cod cancel: ${e.message}` }); }
+      }
       // Drafted while auto was off and judged safe then: re-check against the
       // order as it is NOW and send the fact template (owner switched auto on).
       if (!(settings.auto || dryRun) || have.sent_at || (!have.auto_ok && have.rules === AI.RULES) || recheck <= 0) { out.already += 1; continue; }
@@ -121,8 +153,14 @@ async function run(deps, { dryRun }) {
       const events = await A.loadEvents(deps, t.id);
       const { data: order } = await deps.db.from('orders').select('*').eq('razorpay_order_id', t.order_id).limit(1).maybeSingle();
       const d = await (deps.aiDraft || AI.draft)({ ticket: t, events, order, now });
+      if (await codCancel(t, d.intent, order || null)) {
+        if (!dryRun) await store.setJSON(key, { for: AI.messageKey(t), at: new Date(now).toISOString(), rules: AI.RULES, v: AI.DRAFT_V, ...d, auto_ok: false, cod_cancelled: true, cod_checked: true }, { ttl: 30 * 86400 }).catch(() => {});
+        out.drafted.push({ ticket: t.ticket_no, intent: d.intent, summary: d.summary, auto_ok: false, why: 'cancelled (COD, not shipped)' });
+        continue;
+      }
       const elig = AI.autoEligible({ ticket: t, order, intent: d.intent, now });
       const rec = { for: AI.messageKey(t), at: new Date(now).toISOString(), rules: AI.RULES, v: AI.DRAFT_V, ...d, auto_ok: elig.ok, auto_why: elig.why || null,
+        cod_checked: d.intent === 'cancel_request' && !!settings.close,
         auto_text: elig.ok ? AI.autoReplyText({ ticket: t, order, now, hold: order ? holdFor(order) : null }) : null };
       const row = { ticket: t.ticket_no, intent: d.intent, summary: d.summary, auto_ok: elig.ok, why: elig.why || null };
       if (dryRun) { out.drafted.push(row); if (elig.ok) out.would_send.push({ ticket: t.ticket_no, text: rec.auto_text }); continue; }
