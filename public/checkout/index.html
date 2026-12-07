@@ -601,7 +601,7 @@ gtag('config', 'G-ZPZDFWMDP6');
         <div class="pincode-row">
           <div>
             <label for="ch-pin" id="ch-pin-label">Pincode *</label>
-            <input id="ch-pin" type="text" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" placeholder="6 digits"
+            <input id="ch-pin" type="text" inputmode="numeric" maxlength="8" placeholder="6 digits" autocomplete="postal-code"
               oninput="handlePin(this.value)"/>
           </div>
           <div class="ch-city-col">
@@ -852,12 +852,15 @@ function freeByAmount(subtotal, method) {
   return method === 'online' ? subtotal > PREPAID_FREE_ABOVE : subtotal >= FREE_SHIPPING_THRESHOLD;
 }
 // ── International delivery ───────────────────────────────────────────────
-// Owner, 4 Dec 2026: these countries only, ₹1,500 per 500 g (checkout charges
-// the first 500 g; heavier parcels are charged the difference after the order),
+// Owner, 4 Dec 2026: these countries only. Shipping per country (7 Dec 2026)
+// is worked out server side in utils/international.js (checkoutShippingTable);
+// this copy must match it (international.test.js checks). Heavier than 500 g:
+// the difference is asked for after the order,
 // Razorpay only (foreign cards, charged in INR), no COD / partial / PhonePe /
 // Pay Later. Server side: netlify/functions/utils/international.js (keep the
 // list in step) and create-order.js.
-const INTL_SHIPPING = 1500;
+const INTL_SHIPPING = {"AE":820,"SA":1005,"QA":1110,"KW":955,"OM":835,"BH":970,"US":1215,"GB":925,"CA":1220,"AU":1230,"SG":820,"NP":855};
+const intlShipping = () => INTL_SHIPPING[shipCountryCode()] || 0;
 const INTL_COUNTRIES = {
   AE: { name: 'United Arab Emirates', dial: '971' }, SA: { name: 'Saudi Arabia', dial: '966' },
   QA: { name: 'Qatar', dial: '974' }, KW: { name: 'Kuwait', dial: '965' }, OM: { name: 'Oman', dial: '968' },
@@ -906,7 +909,7 @@ function onCountryChange() {
   const state = document.getElementById('ch-state');
   if (pin) {
     if (intl) { pin.removeAttribute('maxlength'); pin.removeAttribute('pattern'); pin.setAttribute('inputmode', 'text'); pin.placeholder = c.postal ? c.postal : 'If you have one'; }
-    else { pin.setAttribute('maxlength', '6'); pin.setAttribute('pattern', '[0-9]{6}'); pin.setAttribute('inputmode', 'numeric'); pin.placeholder = '6 digits'; }
+    else { pin.setAttribute('maxlength', '8'); pin.removeAttribute('pattern'); pin.setAttribute('inputmode', 'numeric'); pin.placeholder = '6 digits'; }
   }
   if (pinLabel) pinLabel.textContent = intl ? ((c.postal || 'Postal code') + (c.postal ? ' *' : ' (optional)')) : 'Pincode *';
   if (phoneLabel) phoneLabel.textContent = intl ? `Phone (+${c.dial}) *` : 'Phone Number *';
@@ -934,16 +937,16 @@ function applyCountryUi() {
   const note = document.getElementById('intlNote');
   if (note) {
     note.style.display = intl ? '' : 'none';
-    if (intl) note.innerHTML = `🌍 <strong>International delivery to ${esc(INTL_COUNTRIES[shipCountryCode()].name)}</strong>: ₹${INTL_SHIPPING.toLocaleString('en-IN')} for a parcel up to 500 g. If your books weigh more, we will contact you before shipping to collect ₹${INTL_SHIPPING.toLocaleString('en-IN')} for each extra 500 g. Pay online with Razorpay: cards from any country are accepted and charged in Indian rupees. Cash on Delivery is not available outside India. Customs duties in your country, if any, are paid by you on delivery.`;
+    if (intl) note.innerHTML = `🌍 <strong>International delivery to ${esc(INTL_COUNTRIES[shipCountryCode()].name)}</strong>: shipping ₹${intlShipping().toLocaleString('en-IN')} for a parcel up to 500 g. If your books weigh more, we will contact you before shipping to collect the extra shipping. Pay online with Razorpay: cards from any country are accepted and charged in Indian rupees. Cash on Delivery is not available outside India. Customs duties in your country, if any, are paid by you on delivery.`;
   }
 }
 function calcShipping(subtotal, cart = getCart(), method = 'cod') {
-  if (isIntl()) return INTL_SHIPPING;
+  if (isIntl()) return intlShipping();
   return freeByAmount(subtotal, method) || cart.some(i => i && i._free_delivery === true) ? 0 : SHIPPING_FEE;
 }
 // The free-delivery line under the summary: what each way of paying costs.
 function shippingNoteHtml(cart, subtotal) {
-  if (isIntl()) return `<div style="font-size:0.62rem;letter-spacing:0.03em;line-height:1.5;padding:0 0 0.6rem;color:var(--gold);">🌍 International shipping: ₹${INTL_SHIPPING.toLocaleString('en-IN')} per 500 g (first 500 g charged now)</div>`;
+  if (isIntl()) return `<div style="font-size:0.62rem;letter-spacing:0.03em;line-height:1.5;padding:0 0 0.6rem;color:var(--gold);">🌍 Shipping to ${esc(INTL_COUNTRIES[shipCountryCode()].name)}: ₹${intlShipping().toLocaleString('en-IN')} (parcel up to 500 g)</div>`;
   const bookFree = cart.some(i => i && i._free_delivery === true);
   const style = 'font-size:0.62rem;letter-spacing:0.03em;line-height:1.5;padding:0 0 0.6rem;';
   if (bookFree && !freeByAmount(subtotal, 'cod')) return `<div style="${style}color:#5d9b55;">🚚 Free delivery — a book in your order ships free</div>`;
@@ -1812,7 +1815,28 @@ function ignoreAddrPin(p) {
 }
 document.getElementById('ch-addr')?.addEventListener('change', checkPinMismatch);
 
+// Owner, 7 Dec 2026: pick the country from the postcode where its shape is
+// unmistakable. UK and Canadian postcodes mix letters and digits; a US ZIP+4
+// has a dash. Number-only codes are left to "Deliver to country": a Singapore
+// code is 6 digits like an Indian pincode, and US / Saudi / Nepal all use 5.
+function postalCountry(raw) {
+  const v = String(raw || '').trim().toUpperCase();
+  if (/^(GIR ?0AA|[A-PR-UWYZ][A-HK-Y]?\d[A-Z\d]? ?\d[ABD-HJLNP-UW-Z]{2})$/.test(v)) return 'GB';
+  if (/^[ABCEGHJ-NPRSTVXY]\d[ABCEGHJ-NPRSTV-Z] ?\d[ABCEGHJ-NPRSTV-Z]\d$/.test(v)) return 'CA';
+  if (/^\d{5}-\d{4}$/.test(v)) return 'US';
+  return '';
+}
+let _postalSwitchedFor = '';
 function handlePin(val) {
+  const seen = postalCountry(val);
+  const key = String(val || '').trim().toUpperCase();
+  // Once per postcode: if they then pick another country by hand, it stays.
+  if (seen && seen !== shipCountryCode() && key !== _postalSwitchedFor) {
+    _postalSwitchedFor = key;
+    setCountry(seen);
+    const msg = document.getElementById('pinMsg');
+    if (msg) { msg.style.display = ''; msg.style.color = 'var(--gold)'; msg.textContent = `📍 ${INTL_COUNTRIES[seen].name} postcode: delivering to ${INTL_COUNTRIES[seen].name}. Not right? Change "Deliver to country" above.`; }
+  }
   if (isIntl()) { applyDialCode(); return; }   // postal codes abroad are not looked up
   const msg = document.getElementById('pinMsg');
   const cityCol  = document.querySelector('.ch-city-col');

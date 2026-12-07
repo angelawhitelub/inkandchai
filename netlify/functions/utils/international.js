@@ -3,9 +3,12 @@
  * International delivery (owner, 4 Dec 2026).
  *
  *   - Countries: the main diaspora list below. Checkout offers only these.
- *   - Shipping: ₹1,500 per 500 g. Checkout charges one slab (₹1,500); if the
- *     parcel weighs more, the owner asks the customer for the difference after
- *     the order is placed.
+ *   - Shipping (owner, 7 Dec 2026): India Post International Tracked Packet
+ *     (ITPS) rate for the country at 500 g + ₹500 (HANDLING_FEE). Checkout
+ *     charges that one figure; the customer never sees the India Post rate or
+ *     the ₹500 split out. A heavier parcel owes the India Post difference
+ *     (feeForWeight − what was paid), asked after the order is placed.
+ *     Was a flat ₹1,500 per 500 g (4–7 Dec).
  *   - Payment: Razorpay only (it takes foreign cards), charged in INR. No COD,
  *     no partial COD, no PhonePe, no Pay Later.
  *   - Booking: by hand. No domestic courier path may book an international
@@ -18,8 +21,32 @@
  * The checkout page keeps its own copy of COUNTRIES; keep the two in step.
  */
 
-const PER_500G_FEE = 1500;
-const SLAB_GRAMS = 500;
+const SLAB_GRAMS = 500;          // what checkout charges for
+const HANDLING_FEE = 500;        // owner's amount on top of India Post, never shown on its own
+const ITPS_STEP_GRAMS = 50;
+
+/**
+ * India Post ITPS tariff, INR: first 50 g, each further 50 g, max kg.
+ * DOP CF-71/38-2024 (w.e.f. 1 Apr 2025) and CF-71/17/2025 (w.e.f. 29 Oct 2025),
+ * read from third-party copies of the OMs. GB is not in either OM: its figure
+ * is from a shipping guide (Nov 2026) -- confirm at the counter.
+ */
+const ITPS = {
+  AE: { first: 185, step: 15, maxKg: 5 }, SA: { first: 280, step: 25, maxKg: 2 },
+  QA: { first: 385, step: 25, maxKg: 2 }, KW: { first: 230, step: 25, maxKg: 2 },
+  OM: { first: 200, step: 15, maxKg: 5 }, BH: { first: 290, step: 20, maxKg: 2 },
+  US: { first: 400, step: 35, maxKg: 2 }, GB: { first: 200, step: 25, maxKg: 5 },
+  CA: { first: 360, step: 40, maxKg: 2 }, AU: { first: 370, step: 40, maxKg: 2 },
+  SG: { first: 185, step: 15, maxKg: 5 }, NP: { first: 220, step: 15, maxKg: 2 },
+};
+
+/** India Post's own charge for this weight, or null for a country without a rate. */
+function itpsCost(code, grams) {
+  const r = ITPS[String(code || '').trim().toUpperCase()];
+  if (!r) return null;
+  const steps = Math.max(1, Math.ceil((Number(grams) || 0) / ITPS_STEP_GRAMS));
+  return r.first + r.step * (steps - 1);
+}
 
 const COUNTRIES = [
   { code: 'AE', name: 'United Arab Emirates', dial: '971' },
@@ -62,13 +89,19 @@ function shipCountry(order) {
 }
 const isInternational = (order) => !!shipCountry(order);
 
-/** Shipping charged at checkout for an international order: one 500 g slab. */
-function internationalShipping() { return PER_500G_FEE; }
+/** Shipping a parcel of this weight costs the customer: India Post + ₹500. */
+function feeForWeight(grams, code) {
+  const cost = itpsCost(code, Math.max(1, Number(grams) || 0));
+  if (cost == null) throw new Error(`No international rate for ${code || '(no country)'}`);
+  return cost + HANDLING_FEE;
+}
 
-/** Shipping owed for a real parcel weight, ₹1,500 per started 500 g. */
-function feeForWeight(grams) {
-  const g = Math.max(1, Number(grams) || 0);
-  return Math.ceil(g / SLAB_GRAMS) * PER_500G_FEE;
+/** Shipping charged at checkout for an international order: the 500 g figure. */
+function internationalShipping(code) { return feeForWeight(SLAB_GRAMS, code); }
+
+/** Every country's checkout shipping, { AE: 820, ... } -- what the checkout page shows. */
+function checkoutShippingTable() {
+  return Object.fromEntries(COUNTRIES.map((c) => [c.code, internationalShipping(c.code)]));
 }
 
 /**
@@ -90,7 +123,7 @@ function intlPhone(dial, raw) {
 }
 
 module.exports = {
-  COUNTRIES, PER_500G_FEE, SLAB_GRAMS,
+  COUNTRIES, SLAB_GRAMS, HANDLING_FEE, ITPS,
   countryByCode, countryFromAddress, shipCountry, isInternational,
-  internationalShipping, feeForWeight, intlPhone,
+  internationalShipping, feeForWeight, itpsCost, checkoutShippingTable, intlPhone,
 };

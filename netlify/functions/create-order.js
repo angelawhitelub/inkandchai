@@ -114,7 +114,7 @@ exports.handler = async (event) => {
   // that check is a 500ms debounce the customer can out-click — this is the gate
   // that decides. Fails open on a missing pincode or an unreachable lookup.
   // International delivery (utils/international): only the listed countries,
-  // full prepaid only, flat ₹1,500 for the first 500 g, no Indian pincode rules.
+  // full prepaid only, shipping = India Post 500 g rate + ₹500 (utils/international), no Indian pincode rules.
   const intl = require('./utils/international');
   const wantCountry = String((customer && customer.country) || 'IN').trim().toUpperCase();
   const abroad = wantCountry === 'IN' ? null : intl.countryByCode(wantCountry);
@@ -161,7 +161,7 @@ exports.handler = async (event) => {
       if (codRisk.blocked) return { statusCode: 403, headers: CORS, body: JSON.stringify({ error: codRisk.message, code: codRisk.code }) };
     }
     // Partial COD is a COD order (free from ₹499); full prepaid is free above ₹399.
-    const shipping   = abroad ? intl.internationalShipping() : orderShipping(cart, subtotal, isPartial ? 'cod' : 'prepaid');
+    const shipping   = abroad ? intl.internationalShipping(abroad.code) : orderShipping(cart, subtotal, isPartial ? 'cod' : 'prepaid');
     if (abroad && cart[0]) cart[0]._ship_country = abroad.code;
     const couponInfo = await resolveCoupon(supabase, cart, subtotal, rawCoupon, { saleOnly: isPartial });
     const partialDiscount = couponInfo.source === 'site_sale' ? couponInfo.discount : 0;

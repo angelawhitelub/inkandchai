@@ -28,12 +28,25 @@ test('international phone keeps a leading + and strips repeats of the code', () 
   assert.strictEqual(intl.intlPhone('977', '12'), '');
 });
 
-test('₹1,500 per started 500 g', () => {
-  assert.strictEqual(intl.internationalShipping(), 1500);
-  assert.strictEqual(intl.feeForWeight(450), 1500);
-  assert.strictEqual(intl.feeForWeight(500), 1500);
-  assert.strictEqual(intl.feeForWeight(501), 3000);
-  assert.strictEqual(intl.feeForWeight(1200), 4500);
+test('shipping = India Post ITPS rate + ₹500 (UK 500 g: 425 + 500)', () => {
+  assert.strictEqual(intl.itpsCost('GB', 500), 425);
+  assert.strictEqual(intl.internationalShipping('GB'), 925);
+  assert.strictEqual(intl.internationalShipping('us'), 400 + 35 * 9 + 500);
+  assert.strictEqual(intl.feeForWeight(501, 'GB'), 200 + 25 * 10 + 500);
+  assert.strictEqual(intl.feeForWeight(1, 'AE'), 185 + 500);
+  assert.throws(() => intl.internationalShipping('FR'));
+  for (const c of intl.COUNTRIES) assert.ok(intl.ITPS[c.code], `rate for ${c.code}`);
+});
+
+test('checkout page shows exactly the server totals, and never the India Post rates', () => {
+  const html = require('fs').readFileSync(require('path').join(__dirname, '../../../public/checkout/index.html'), 'utf8');
+  const m = /const INTL_SHIPPING = (\{[^}]*\});/.exec(html);
+  assert.ok(m, 'INTL_SHIPPING table in checkout');
+  assert.deepStrictEqual(JSON.parse(m[1]), intl.checkoutShippingTable());
+  // The international part of the page (domestic COD fee / PIN lookup wording is elsewhere).
+  const intlPart = html.slice(html.indexOf('these countries only'), html.indexOf('function itemQty'));
+  assert.ok(intlPart.length > 500);
+  assert.doesNotMatch(intlPart, /India Post|ITPS|handling|surcharge|\+ ?₹?500\b/i);
 });
 
 test('WhatsApp keeps a +-prefixed Singapore number as it is', () => {
