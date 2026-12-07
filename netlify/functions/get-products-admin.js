@@ -37,6 +37,14 @@ function findCataloguePath() {
   return found;
 }
 
+const DETAIL_KEYS = ['format', 'language', 'pages', 'dimensions', 'weight_grams', 'edition', 'published_on', 'reading_age'];
+/** A custom product's optional book details, null kept as null (blank box in the editor). */
+function bookDetails(p) {
+  const out = {};
+  for (const k of DETAIL_KEYS) out[k] = p[k] == null ? null : p[k];
+  return out;
+}
+
 exports.handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: CORS, body: '' };
   if (event.httpMethod !== 'GET') return { statusCode: 405, headers: CORS, body: JSON.stringify({ error: 'Method Not Allowed' }) };
@@ -186,6 +194,9 @@ exports.handler = async (event) => {
         tags: p.tags || '',
         seo_title: p.seo_title || '',
         meta_description: p.meta_description || '',
+        // "Other details": the editor shows and re-saves these, so leaving one
+        // out here wiped it on every save (Published → pre-order lost, 8 Dec).
+        ...bookDetails(p),
         is_active: p.is_active !== false,
       }));
       return { statusCode: 200, headers: CORS, body: JSON.stringify({ products, overrides, aplus_content: aplusContent, shipping_rules: shippingRules }) };
@@ -268,6 +279,9 @@ exports.handler = async (event) => {
         tags: p.tags || '',
         seo_title: p.seo_title || '',
         meta_description: p.meta_description || '',
+        // "Other details": the editor shows and re-saves these, so leaving one
+        // out here wiped it on every save (Published → pre-order lost, 8 Dec).
+        ...bookDetails(p),
         is_active: p.is_active !== false,
       });
     }
@@ -277,3 +291,5 @@ exports.handler = async (event) => {
     return { statusCode: 500, headers: CORS, body: JSON.stringify({ error: err.message }) };
   }
 };
+
+exports._test = { bookDetails, DETAIL_KEYS };
