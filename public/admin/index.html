@@ -805,6 +805,14 @@ select,input,textarea{font-size:1rem;}
   .toolbar, .filters, .export-bar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .toolbar::-webkit-scrollbar, .filters::-webkit-scrollbar, .export-bar::-webkit-scrollbar { display: none; }
   .filter-btn { flex: 0 0 auto; }
+  .region-bar { display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap; margin:0 0 0.7rem; padding-bottom:0.7rem; border-bottom:1px solid var(--border); }
+  .region-label { font-size:0.78rem; color:var(--cream-dim); margin-right:0.2rem; }
+  .region-btn { background:transparent; border:1px solid var(--border); color:var(--cream-dim); padding:0.42rem 0.9rem; border-radius:999px; font-family:'Manrope',sans-serif; font-size:0.8rem; cursor:pointer; }
+  .region-btn:hover { border-color:var(--gold); color:var(--cream); }
+  .region-btn.active { background:var(--gold); border-color:var(--gold); color:#1a1408; font-weight:700; }
+  .region-count { display:inline-block; min-width:1.2em; padding:0 6px; margin-left:3px; border-radius:8px; background:rgba(255,255,255,0.1); font-size:0.85em; }
+  .region-btn.active .region-count { background:rgba(0,0,0,0.15); }
+  .region-count:empty { display:none; }
   .search-box { min-width: 100%; }
 
   /* Any remaining desktop table keeps its own scroller instead of widening
@@ -1231,6 +1239,13 @@ select,input,textarea{font-size:1rem;}
     <p id="orderSearchHint">Order or payment ID, AWB, customer, phone, email or book title. Spaces and dashes don't matter; paste several IDs separated by commas to see them together.</p>
   </div>
 
+  <!-- ── Domestic / International (combines with every status tab) ── -->
+  <div class="region-bar" role="group" aria-label="Domestic or international orders">
+    <span class="region-label">Orders:</span>
+    <button class="region-btn active" data-region="" onclick="setRegion(this,'')">🌐 All</button>
+    <button class="region-btn" data-region="domestic" onclick="setRegion(this,'domestic')" title="Orders delivered in India">🇮🇳 Domestic <span class="region-count" id="regionCountDomestic"></span></button>
+    <button class="region-btn" data-region="intl" onclick="setRegion(this,'intl')" title="Orders delivered outside India (booked by hand: India Post / Delhivery / DHL)">✈️ International <span class="region-count" id="regionCountIntl"></span></button>
+  </div>
   <!-- ── Status filters + search ────────────────────────────── -->
   <div class="toolbar">
     <button class="filter-btn active" data-status="" onclick="setFilter(this,'')">All</button>
@@ -8945,6 +8960,34 @@ function updateStats(opts = {}) {
 }
 
 // ── Filter + Search + Date ─────────────────────────────────────────────────
+// ── Domestic / International switch (intlCountry: _ship_country tag or address country) ──
+let currentRegion = '';
+function setRegion(el, region) {
+  currentRegion = region;
+  document.querySelectorAll('.region-btn').forEach(b => b.classList.toggle('active', b.dataset.region === region));
+  applyFilters();
+}
+// Counts follow the status tab in use (e.g. Unshipped → unshipped domestic / international).
+function updateRegionCounts() {
+  const tabMatch = (o) => {
+    if (!currentFilter) return !isCancelledOrder(o);
+    if (currentFilter === '__unshipped') return orderIsUnshipped(o);
+    if (currentFilter === 'cancelled') return isCancelledOrder(o);
+    if (currentFilter.startsWith('__') || ['partial_cod_pending', 'online_pending', 'cancel_requested', 'preorder_waiting', 'cw_only'].includes(currentFilter)) return null;
+    return String(o.status || '') === currentFilter;
+  };
+  let dom = 0, intl = 0, known = true;
+  for (const o of allOrders) {
+    const m = tabMatch(o);
+    if (m === null) { known = false; break; }
+    if (!m) continue;
+    if (intlCountry(o)) intl++; else dom++;
+  }
+  const d = document.getElementById('regionCountDomestic'), i = document.getElementById('regionCountIntl');
+  if (d) d.textContent = known ? dom.toLocaleString('en-IN') : '';
+  if (i) i.textContent = known ? intl.toLocaleString('en-IN') : '';
+}
+
 function setFilter(el, status) {
   document.querySelectorAll('.filter-btn,.stat-card').forEach(b => b.classList.remove('active'));
   document.querySelectorAll(`[data-status="${status}"]`).forEach(b => b.classList.add('active'));
@@ -9149,8 +9192,11 @@ function applyFilters() {
     if (dateTo   && new Date(o.created_at) > new Date(dateTo + 'T23:59:59')) return false;
     // Ship-by date (unshipped orders only)
     if (!shipByMatches(o)) return false;
+    // Domestic / International
+    if (currentRegion && (currentRegion === 'intl') !== !!intlCountry(o)) return false;
     return true;
   });
+  updateRegionCounts();
 
   // Sort
   filtered.sort((a, b) => {
