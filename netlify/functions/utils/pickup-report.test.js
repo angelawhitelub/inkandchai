@@ -79,3 +79,7 @@ test('handler: one panel failing still builds, and says so', async () => {
   assert.strictEqual(body.summary.xpressbees, 1);
   assert.match(body.summary.errors[0], /^NimbusPost/);
 });
+
+test('XpressBees string products are read', () => {
+  assert.deepStrictEqual(_test.panelItems({ products: 'Ikigai', product_qty: '2', products_sku: 'IKI' }), [{ name: 'Ikigai', sku: 'IKI', qty: 2 }]);
+});

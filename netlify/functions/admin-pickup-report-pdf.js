@@ -64,6 +64,10 @@ const payFromPanel = (v) => {
 /** Product lines a panel row carries, whatever it calls them. */
 function panelItems(r) {
   const list = [r.products, r.items, r.order_items, r.product_details].find(Array.isArray) || [];
+  // XpressBees shipment rows: products is one string, product_qty / products_sku beside it.
+  if (!list.length && typeof r.products === 'string' && r.products.trim()) {
+    return [{ name: r.products.trim(), sku: String(r.products_sku || '').trim(), qty: Math.max(1, parseInt(r.product_qty, 10) || 1) }];
+  }
   return list.map((p) => ({
     name: String(p.name || p.product_name || p.title || p.productName || '').trim(),
     sku: String(p.sku || p.product_sku || '').trim(),
@@ -122,7 +126,7 @@ async function ourOrders(db, numbers) {
   const map = new Map();
   for (let i = 0; i < want.length; i += 200) {
     const { data, error } = await db.from('orders')
-      .select('razorpay_order_id, created_at, status, cart_items, amount_paise, advance_paid_paise, razorpay_payment_id, payment_status, shipment_payment_type, source')
+      .select('razorpay_order_id, created_at, status, cart_items, amount_paise, advance_paid_paise, razorpay_payment_id, shipment_payment_type, source')
       .in('razorpay_order_id', want.slice(i, i + 200));
     if (error) throw new Error(`orders lookup failed: ${error.message}`);
     for (const o of data || []) map.set(String(o.razorpay_order_id).toUpperCase(), o);
