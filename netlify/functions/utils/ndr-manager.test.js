@@ -258,3 +258,35 @@ test('a customer who still wants it gets up to 6 attempts (owner, 8 Dec 2026)', 
   assert.equal(d(4, { delivery_failed_choice: 'want', status: 'rto' }).action, null, 'already returning');
   assert.equal(N.decide({ ndr: ndr({ total_attempts: '4' }), order: order(), ai: { customer_wants: 'deliver' }, now: NOW }).action, 're-attempt', 'said so in chat');
 });
+
+test('ticket messages feed the NDR read, and the customer is told on the ticket (TKT-T98G25, 8 Dec 2026)', async () => {
+  const o = order({ razorpay_order_id: 'IC-CW-20261127-9G0I5', customer_name: 'Pawan kumar', customer_phone: '90168175767' });
+  const tickets = [{ id: 't1', ticket_no: 'TKT-T98G25', order_id: 'IC-CW-20261127-9G0I5', status: 'in_progress' }];
+  const events = [{ ticket_id: 't1', actor: 'customer', kind: 'message', body: 'My mobile number 9016815767', created_at: '2026-12-02T10:52:00Z' }];
+  const deps = fakeDeps({ auto: true, ndrs: [ndr({ courier_remarks: 'Customer not available' })], orders: [o] });
+  const base = deps.db.from;
+  deps.db = { from: (t) => {
+    if (t !== 'support_tickets' && t !== 'support_ticket_events') return base(t);
+    const rows = t === 'support_tickets' ? tickets : events;
+    const q = { _r: rows, select() { return q; }, in(c, v) { q._r = q._r.filter((r) => v.includes(r[c])); return q; }, eq(c, v) { q._r = q._r.filter((r) => r[c] === v); return q; }, gte() { return q; }, order() { return q; }, limit() { return Promise.resolve({ data: q._r, error: null }); } };
+    return q;
+  } };
+  let seen = null;
+  deps.aiRead = async ({ messages }) => { seen = messages.map((m) => m.message); return { reason: 'customer_unavailable', customer_wants: 'deliver', phone: '9016815767', date: '', address: '', summary: '' }; };
+  const replies = [];
+  deps.ticketReply = async (id, text) => { replies.push([id, text]); return { status: 200 }; };
+  const out = await fn._lib.cronRun(deps);
+  assert.deepEqual(seen, ['[ticket TKT-T98G25] My mobile number 9016815767']);
+  assert.deepEqual(deps.created, [{ awb: '143449611670124', action: 'change_phone', action_data: { phone: '9016815767' } }]);
+  assert.equal(out.ticket_replies, 1);
+  assert.equal(replies[0][0], 't1');
+  assert.match(replies[0][1], /Hi Pawan, thank you\. We have given Xpressbees your number 9016815767/);
+  const again = await fn._lib.cronRun(deps);
+  assert.equal(again.ticket_replies, 0, 'once per action');
+});
+
+test('ticket text for a re-attempt names the day', () => {
+  const t = fn._lib.ticketText({ courier: 'xpressbees', customer: 'Asha Rao', order_id: 'IC-1', awb: '123', phone: '9811122233' }, { action: 're-attempt', data: { re_attempt_date: '2026-12-09' } });
+  assert.match(t, /again on Wednesday, 9 December/);
+  assert.match(t, /\(9811122233\)/);
+});

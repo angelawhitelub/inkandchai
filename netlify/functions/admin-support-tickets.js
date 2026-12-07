@@ -61,6 +61,9 @@ async function staffReplies(deps, ids) {
 
 const BUCKETS = {
   needs_reply: (t) => t.needs_reply,
+  // Owner, 8 Dec 2026 "filtering for latest customer replies": the customer
+  // wrote back AFTER our reply and is waiting on us again.
+  customer_replied: (t) => t.needs_reply && !!t.last_staff_reply_at,
   replied: (t) => (t.status === 'open' || t.status === 'in_progress') && !t.needs_reply,
   active: (t) => t.status === 'open' || t.status === 'in_progress',
   waiting: (t) => t.status === 'waiting_customer',
@@ -86,11 +89,11 @@ async function list(deps, q, now) {
     const lastReply = replies.get(t.id) || null;
     return { ...decorate(t, now), last_staff_reply_at: lastReply, needs_reply: AI.needsReply(t, lastReply), order: AI.orderSummary(orders.get(t.order_id), now) };
   });
-  const counts = { needs_reply: 0, replied: 0, active: 0, waiting: 0, closed: 0, overdue: 0, unanswered: 0 };
+  const counts = { needs_reply: 0, customer_replied: 0, replied: 0, active: 0, waiting: 0, closed: 0, overdue: 0, unanswered: 0 };
   for (const t of all) {
     if (t.status === 'closed') counts.closed += 1;
     else if (t.status === 'waiting_customer') counts.waiting += 1;
-    else { counts.active += 1; if (t.needs_reply) counts.needs_reply += 1; else counts.replied += 1; }
+    else { counts.active += 1; if (t.needs_reply) { counts.needs_reply += 1; if (t.last_staff_reply_at) counts.customer_replied += 1; } else counts.replied += 1; }
     // Overdue only matters while the next move is ours.
     if (t.overdue && t.needs_reply) counts.overdue += 1;
     if (t.status === 'open' && !t.first_response_at) counts.unanswered += 1;
@@ -103,7 +106,9 @@ async function list(deps, q, now) {
       .some((v) => String(v || '').toLowerCase().includes(needle)));
   }
   // Most urgent first: overdue, then high priority, then the one due soonest.
-  if (status !== 'closed' && status !== 'all') {
+  if (status === 'customer_replied') {
+    rows.sort((a, b) => new Date(b.last_customer_at || b.created_at) - new Date(a.last_customer_at || a.created_at));
+  } else if (status !== 'closed' && status !== 'all') {
     rows.sort((a, b) => (b.overdue - a.overdue) || ((b.priority === 'high') - (a.priority === 'high')) || (new Date(a.due_at) - new Date(b.due_at)));
   }
   return json(200, { tickets: rows.map(({ message, ...t }) => ({ ...t, preview: String(message || '').slice(0, 140) })), counts, bucket: status });

@@ -44,6 +44,17 @@ function realDeps() {
     aiRead: (a) => N.aiRead(a),
     normalizePhone: (p) => require('./utils/whatsapp').normalizePhone(p),
     now: () => Date.now(),
+    // Owner, 8 Dec 2026 "further utilise tickets for NDR management": tell
+    // the customer on their ticket what we asked the courier to do.
+    ticketReply: async (ticketId, message, note) => {
+      const A = require('./utils/support-ticket-actions');
+      const tdeps = require('./utils/support-ticket-deps').realDeps();
+      const res = await A.staffReply(tdeps, { id: ticketId, message, status: 'in_progress' });
+      if (res.status === 200 && note) {
+        await tdeps.db.from('support_ticket_events').insert({ ticket_id: ticketId, actor: 'system', kind: 'note', internal: true, body: note, attachments: [], created_at: new Date(Date.now() + 1).toISOString() }).then(() => {}, () => {});
+      }
+      return res;
+    },
     ...npDeps(),
   };
 }
@@ -218,6 +229,42 @@ async function messagesByPhone(deps, phones, sinceIso) {
   return map;
 }
 
+// Ticket messages count from a few days BEFORE the failure: customers often
+// write first ("my mobile number is …", TKT-T98G25, 7 Dec) and the courier
+// fails the next day.
+const TICKET_LOOKBACK_DAYS = 5;
+
+/** order id -> customer messages on its support tickets, as { message, created_at, ticket_id, ticket_no, ticket_status }. */
+async function ticketMessagesByOrder(deps, orderIds, sinceIso) {
+  const map = new Map();
+  const ids = [...new Set(orderIds.filter(Boolean))];
+  try {
+    const tickets = [];
+    for (let i = 0; i < ids.length; i += 150) {
+      const { data, error } = await deps.db.from('support_tickets').select('id,ticket_no,order_id,status')
+        .in('order_id', ids.slice(i, i + 150)).limit(2000);
+      if (error) throw new Error(error.message);
+      tickets.push(...(data || []));
+    }
+    if (!tickets.length) return map;
+    const byId = new Map(tickets.map((t) => [t.id, t]));
+    const tids = [...byId.keys()];
+    for (let i = 0; i < tids.length; i += 150) {
+      const { data, error } = await deps.db.from('support_ticket_events').select('ticket_id,actor,kind,body,created_at')
+        .in('ticket_id', tids.slice(i, i + 150)).eq('actor', 'customer').in('kind', ['created', 'message'])
+        .gte('created_at', sinceIso).order('created_at', { ascending: true }).limit(3000);
+      if (error) throw new Error(error.message);
+      for (const e of data || []) {
+        const t = byId.get(e.ticket_id);
+        if (!t || !e.body) continue;
+        if (!map.has(t.order_id)) map.set(t.order_id, []);
+        map.get(t.order_id).push({ message: `[ticket ${t.ticket_no}] ${String(e.body).slice(0, 500)}`, created_at: e.created_at, ticket_id: t.id, ticket_no: t.ticket_no, ticket_status: t.status });
+      }
+    }
+  } catch (e) { console.warn('[ndr] ticket messages unreadable:', e.message); }
+  return map;
+}
+
 /** Every NDR with its order, AI read, decision and what was already sent. */
 async function build(deps, { aiBudget = AI_PER_RUN } = {}) {
   const now = deps.now();
@@ -226,6 +273,9 @@ async function build(deps, { aiBudget = AI_PER_RUN } = {}) {
   const orders = await ordersByAwb(deps.db, ndrs.map((n) => n.awb_number));
   const oldest = ndrs.reduce((m, n) => (n.event_date && n.event_date < m ? n.event_date : m), N.istDate(now));
   const msgs = await messagesByPhone(deps, [...orders.values()].map((o) => deps.normalizePhone(o.customer_phone)), `${oldest}T00:00:00Z`);
+  const lookback = TICKET_LOOKBACK_DAYS * 86400e3;
+  const tmsgs = await ticketMessagesByOrder(deps, [...orders.values()].map((o) => o.razorpay_order_id),
+    new Date((Date.parse(`${oldest}T00:00:00Z`) || now) - lookback).toISOString());
   const rows = [];
   let aiCalls = 0;
   for (const ndr of ndrs) {
@@ -235,7 +285,11 @@ async function build(deps, { aiBudget = AI_PER_RUN } = {}) {
     const sent = rec && (N.covers(rec, ndr) || !rec.ok) ? rec : null;
     const phone = order ? deps.normalizePhone(order.customer_phone) : null;
     const since = Date.parse(`${ndr.event_date}T00:00:00Z`) || 0;   // the failure day onwards
-    const mine = (msgs.get(phone) || []).filter((m) => Date.parse(m.created_at) >= since);
+    const onTickets = order ? (tmsgs.get(order.razorpay_order_id) || []).filter((m) => Date.parse(m.created_at) >= since - lookback) : [];
+    const mine = [...(msgs.get(phone) || []).filter((m) => Date.parse(m.created_at) >= since), ...onTickets]
+      .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+    // The newest unresolved ticket on the order: where we tell the customer what we did.
+    const ticket = order ? [...(tmsgs.get(order.razorpay_order_id) || [])].reverse().find((m) => m.ticket_status !== 'closed') : null;
     // The AI reads only what changed: new customer messages or a new attempt.
     const aiKey = `ai:${ndr.awb_number}:${Number(ndr.total_attempts) || 0}:${mine.length}`;
     let ai = await deps.store.get(aiKey, { type: 'json' }).catch(() => null);
@@ -258,6 +312,7 @@ async function build(deps, { aiBudget = AI_PER_RUN } = {}) {
       status: order ? order.status : null, payment: order ? (order.payment_method || order.payment_mode || '') : '',
       asked: order ? { choice: order.delivery_failed_choice || '', reason: order.delivery_failed_reason || '', date: order.delivery_failed_future_date || '', alt: order.delivery_failed_alt_phone || '', state: order.delivery_failed_state || '' } : null,
       said: mine.slice(-3).map((m) => String(m.message).slice(0, 300)),
+      ticket: ticket ? { id: ticket.ticket_id, no: ticket.ticket_no } : null,
       ai: ai ? { reason: ai.reason, summary: ai.summary } : null,
       reason: d.reason, reason_label: N.REASONS[d.reason] || d.reason,
       action: d.action, data: d.data || null, why: d.why, auto: !!d.auto, wait: !!d.wait, needs_owner: !!d.needs_owner,
@@ -350,13 +405,47 @@ async function readSettings(deps) {
   return (await deps.store.get(N.SETTINGS_KEY, { type: 'json' }).catch(() => null)) || { auto: false };
 }
 
+/** What we asked the courier to do, in the customer's words. */
+function ticketText(row, result) {
+  const courier = row.courier === 'nimbuspost' ? (row.courier_name || 'the courier') : 'Xpressbees';
+  const first = String(row.customer || '').trim().split(/\s+/)[0] || 'there';
+  const d = result.data || row.data || {};
+  const day = (iso) => { const t = Date.parse(`${iso}T00:00:00Z`); return t ? new Date(t).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' }) : iso; };
+  if (result.action === 'change_phone') {
+    return `Hi ${first}, thank you. We have given ${courier} your number ${d.phone} and asked them to deliver your order ${row.order_id} (AWB ${row.awb}) again. Please keep that phone reachable so the delivery person can call you.`;
+  }
+  if (result.action === 're-attempt') {
+    return `Hi ${first}, we have asked ${courier} to try delivering your order ${row.order_id} (AWB ${row.awb}) again on ${day(d.re_attempt_date)}. Please keep your phone ${N.last10(row.phone) ? `(${N.last10(row.phone)}) ` : ''}reachable that day. If you need a different day or number, just reply here.`;
+  }
+  return '';
+}
+
+/** After the courier accepted an action: tell the customer on their open ticket (once per action). */
+async function replyOnTickets(deps, rows, results) {
+  if (!deps.ticketReply) return 0;
+  const byAwb = new Map(rows.map((r) => [r.awb, r]));
+  let n = 0;
+  for (const res of results || []) {
+    const row = byAwb.get(res.awb);
+    if (!res.ok || !row || !row.ticket) continue;
+    const text = ticketText(row, res);
+    if (!text) continue;
+    try {
+      const r = await deps.ticketReply(row.ticket.id, text, `🤖 NDR: sent ${res.action} to the courier for AWB ${row.awb} (${row.why}).`);
+      if (r && r.status === 200) n += 1;
+    } catch (e) { console.warn('[ndr] ticket reply failed:', e.message); }
+  }
+  return n;
+}
+
 async function cronRun(deps) {
   const settings = await readSettings(deps);
   const { rows, ai_calls } = await build(deps);
   const ready = rows.filter((r) => r.action && r.auto && !(r.sent && r.sent.ok));
   if (!settings.auto) return { auto: false, ndrs: rows.length, np_ndrs: rows.filter((r) => r.courier === 'nimbuspost').length, ready: ready.length, ai_calls };
   const results = ready.length ? await submit(deps, ready.map((r) => ({ awb: r.awb, action: r.action, data: r.data })), { by: 'auto' }) : [];
-  return { auto: true, ndrs: rows.length, np_ndrs: rows.filter((r) => r.courier === 'nimbuspost').length, sent: results.filter((r) => r.ok).length, refused: results.filter((r) => !r.ok), ai_calls };
+  const ticketed = await replyOnTickets(deps, rows, results);
+  return { auto: true, ticket_replies: ticketed, ndrs: rows.length, np_ndrs: rows.filter((r) => r.courier === 'nimbuspost').length, sent: results.filter((r) => r.ok).length, refused: results.filter((r) => !r.ok), ai_calls };
 }
 
 exports.handler = async (event = {}, ctx, depsIn) => {
@@ -410,4 +499,4 @@ exports.handler = async (event = {}, ctx, depsIn) => {
   }
 };
 
-exports._lib = { build, submit, validItem, cronRun, allNdrs, ndrsFor, ourOpenAwbs, npToNdr, npBody };
+exports._lib = { ticketText, replyOnTickets, ticketMessagesByOrder, build, submit, validItem, cronRun, allNdrs, ndrsFor, ourOpenAwbs, npToNdr, npBody };

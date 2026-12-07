@@ -2932,6 +2932,7 @@ select,input,textarea{font-size:1rem;}
       <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;">
         <select id="tkStatus" onchange="loadTickets()" style="background:var(--bg3);border:1px solid var(--border);color:var(--white);padding:0.5rem 0.8rem;font-size:0.88rem;border-radius:6px;outline:none;">
           <option value="needs_reply">Needs reply (customer waiting on us)</option>
+          <option value="customer_replied">Customer replied (wrote back after our reply)</option>
           <option value="replied">Replied (open, we answered last)</option>
           <option value="active">Active (open + in progress)</option>
           <option value="waiting">Waiting on customer</option>
@@ -5414,6 +5415,8 @@ async function loadTickets() {
   document.getElementById('tkDetail').style.display = 'none';
   list.style.display = '';
   const status = document.getElementById('tkStatus').value;
+  // "Customer replied": newest customer reply on top (not remembered as the sort choice).
+  if (status === 'customer_replied') { const so = document.getElementById('tkSort'); if (so) so.value = 'customer'; }
   const q = document.getElementById('tkSearch').value.trim();
   msg.style.color = 'var(--cream-dim)';
   msg.textContent = 'Loading…';
@@ -5432,7 +5435,9 @@ async function loadTickets() {
     const bucket = function (key, label, n, bold) {
       return '<a href="#" onclick="document.getElementById(\'tkStatus\').value=\'' + key + '\';loadTickets();return false;" style="color:' + (status === key ? 'var(--gold)' : 'inherit') + ';text-decoration:' + (status === key ? 'underline' : 'none') + ';">' + label + ' ' + (bold ? '<strong>' + n + '</strong>' : n) + '</a>';
     };
-    counts.innerHTML = bucket('needs_reply', 'Needs reply', c.needs_reply, true) + ' · ' + bucket('replied', 'Replied', c.replied) + ' · '
+    counts.innerHTML = bucket('needs_reply', 'Needs reply', c.needs_reply, true) + ' · '
+      + (c.customer_replied != null ? bucket('customer_replied', 'Customer replied', c.customer_replied) + ' · ' : '')
+      + bucket('replied', 'Replied', c.replied) + ' · '
       + bucket('waiting', 'Waiting on customer', c.waiting) + ' · ' + bucket('closed', 'Closed', c.closed)
       + (c.overdue ? ' · <strong style="color:#e06060;">' + c.overdue + ' overdue</strong>' : '')
       + (c.unanswered ? ' · <span style="color:#e0a060;">' + c.unanswered + ' never answered</span>' : '');
