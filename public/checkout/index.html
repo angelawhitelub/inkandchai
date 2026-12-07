@@ -2294,15 +2294,16 @@ async function addressLooksOk(addr) {
 }
 
 // Same book already ordered in the last 24 h by this phone or email (owner,
-// 8 Dec 2026): ask before placing a second order. "Place it anyway" goes on;
+// 8 Dec 2026): ask before placing a second Cash on Delivery order. "Place it anyway" goes on;
 // "Don't place this order" stops here. Fails open: no answer in 3 s, or any
 // error, places the order as before (server: check-duplicate-order).
 let _dupAccepted = '';
+let _dupAck = false;   // the customer saw the warning and chose "Place it anyway"
 async function duplicateOrderOk(addr) {
   const cart = getCart().map((i) => ({ slug: couponItemSlug(i), title: String(i.title || i.name || '') }));
   if (!cart.length) return true;
   const sig = String(addr.phone || '') + '|' + String(addr.email || '').toLowerCase() + '|' + cart.map((i) => i.slug || i.title).sort().join(',');
-  if (sig === _dupAccepted) return true;
+  if (sig === _dupAccepted) { _dupAck = true; return true; }
   let found = null;
   try {
     const ctrl = new AbortController();
@@ -2358,7 +2359,7 @@ async function duplicateOrderOk(addr) {
     stop.focus();
   });
   try { window.gtag && gtag('event', 'duplicate_order_check', { result: choice }); } catch (e) {}
-  if (choice === 'place') { _dupAccepted = sig; return true; }
+  if (choice === 'place') { _dupAccepted = sig; _dupAck = true; return true; }
   if (typeof showToast === 'function') showToast('Order not placed. Your earlier order is unchanged.');
   return false;
 }
@@ -2372,7 +2373,6 @@ async function submitOrder(method) {
   }
   const addr = collectAddr();
   if (!addr) return;
-  if (!(await duplicateOrderOk(addr))) return;
   if (addr.country && addr.country !== 'IN') {
     // International: Razorpay, paid in full (utils/international).
     saveAddressLocally(addr);
@@ -2398,6 +2398,11 @@ async function submitOrder(method) {
       method = 'online';
     }
   }
+  // Cash on Delivery only (owner, 8 Dec 2026): prepaid and partial COD orders
+  // are not asked. "Place it anyway" ships it (cod-order stamps _dup_ack and
+  // utils/duplicate-orders does not hold it).
+  _dupAck = false;
+  if (method === 'cod' && !(await duplicateOrderOk(addr))) return;
   // Persist the address NOW (not only after a successful order) so a failed or
   // cancelled payment still restores the form when the customer returns.
   saveAddressLocally(addr);
@@ -2637,6 +2642,7 @@ async function doCOD(addr) {
         coupon: totals.discount > 0 ? totals.couponCode : '',
         discount_grants: (window.iacDiscountGrants ? window.iacDiscountGrants() : []),
         ad_click: (window.iacAdClick ? window.iacAdClick() : null),
+        dup_ack: _dupAck,
       }),
     });
     const data = await res.json();

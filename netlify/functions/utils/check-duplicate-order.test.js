@@ -62,11 +62,34 @@ test('handler fails open and looks up by phone and email', async () => {
   assert.deepStrictEqual(JSON.parse(r2.body), { duplicate: false });
 });
 
-test('checkout asks before every payment path', () => {
+test('checkout asks only for plain Cash on Delivery, after the COD popup, and sends dup_ack', () => {
   const html = fs.readFileSync(path.join(__dirname, '../../../public/checkout/index.html'), 'utf8');
   const i = html.indexOf('async function submitOrder(method)');
-  const body = html.slice(i, i + 900);
-  assert.ok(body.indexOf('duplicateOrderOk(addr)') > -1, 'submitOrder calls duplicateOrderOk');
-  assert.ok(body.indexOf('duplicateOrderOk(addr)') < body.indexOf("addr.country !== 'IN'"), 'before the international branch too');
+  const body = html.slice(i, html.indexOf('async function doPartialPayment', i));
+  const at = body.indexOf("if (method === 'cod' && !(await duplicateOrderOk(addr))) return;");
+  assert.ok(at > -1, 'asked only when method is cod');
+  assert.strictEqual(body.split('duplicateOrderOk(').length, 2, 'called once');
+  assert.ok(at > body.indexOf('codConfirmChoice()'), 'after the COD popup (partial / pay-full choices are not asked)');
+  assert.ok(at < body.indexOf('doCOD(addr)'));
+  assert.ok(body.indexOf("addr.country !== 'IN'") < at, 'international (prepaid) returns before it');
+  const cod = html.slice(html.indexOf('async function doCOD'), html.indexOf('async function autoLogin'));
+  assert.ok(cod.includes('dup_ack: _dupAck'));
   assert.ok(html.includes("Don't place this order") && html.includes('Place it anyway'));
+});
+
+test('"Place it anyway" orders are never held, and hold nothing else', () => {
+  const dupLib = require('./duplicate-orders');
+  const base = { customer_phone: '7450968705', customer_address: 'Mazar gali, Kolkata, West Bengal, 700015', cart_items: [{ title: PK.title }] };
+  const a = { ...base, razorpay_order_id: 'IC-CW-20261207-5292W', status: 'cod_pending', created_at: ago(0.2) };
+  const b = { ...base, razorpay_order_id: 'IC-CW-20261207-WZQV8', status: 'cod_pending', created_at: ago(0.1) };
+  assert.ok(dupLib.findDuplicates([a, b]).has('IC-CW-20261207-WZQV8'), 'without the ack the later one is held');
+  const acked = { ...b, cart_items: [{ title: PK.title, _dup_ack: true }] };
+  assert.strictEqual(dupLib.findDuplicates([a, acked]).size, 0);
+  const moved = { ...acked, customer_address: 'Other street, Howrah, 711101' };
+  assert.strictEqual(dupLib.findDuplicates([a, moved]).size, 0, 'different address: neither held');
+});
+
+test('cod-order stamps _dup_ack only when the checkout sends dup_ack:true', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../cod-order.js'), 'utf8');
+  assert.ok(src.includes("if (body.dup_ack === true && cart[0] && typeof cart[0] === 'object') cart[0]._dup_ack = true;"));
 });

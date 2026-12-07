@@ -196,6 +196,11 @@ exports.handler = async (event, context) => {
     if (ac && cart[0] && typeof cart[0] === 'object') cart[0]._addr_check = ac;
   } catch (e) { console.warn('[cod-order] address check:', e.message); }
 
+  // The checkout warned "you already ordered this book" and the customer chose
+  // "Place it anyway" (owner, 8 Dec 2026): the duplicate hold must not stop it
+  // (utils/duplicate-orders isAcked).
+  if (body.dup_ack === true && cart[0] && typeof cart[0] === 'object') cart[0]._dup_ack = true;
+
   // Order ID — IC-CW-... for Crossword-migrated genuine-tag carts, IC-... otherwise.
   const orderId = await makeOrderId('IC', cart);
   const subtotal = priced.subtotal;

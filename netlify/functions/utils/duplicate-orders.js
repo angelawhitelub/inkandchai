@@ -64,6 +64,12 @@ function isBaseOrder(o) {
   return true;
 }
 
+/** Placed after the checkout's duplicate warning ("Place it anyway"): cod-order stamps cart[0]._dup_ack. */
+function isAcked(o) {
+  const items = Array.isArray(o && o.cart_items) ? o.cart_items : [];
+  return items.some((i) => i && typeof i === 'object' && i._dup_ack === true);
+}
+
 /** Same books = same set of normalised titles (qty ignored: x1 then x1 again is still a repeat). */
 function bookKey(o) {
   const items = Array.isArray(o && o.cart_items) ? o.cart_items : [];
@@ -98,6 +104,9 @@ function findDuplicates(orders, { windowH = WINDOW_H } = {}) {
     if (list.length < 2) continue;
     list.sort((a, b) => a.t - b.t || (a.id < b.id ? -1 : 1));
     for (let i = 1; i < list.length; i += 1) {
+      // The customer was warned at checkout and chose "Place it anyway"
+      // (owner, 8 Dec 2026): it ships, and it holds nothing else either.
+      if (isAcked(list[i].o)) continue;
       // Nearest earlier order in the window (chains A, B, C all point back).
       for (let j = i - 1; j >= 0; j -= 1) {
         const hours = (list[i].t - list[j].t) / 3600e3;
@@ -212,6 +221,6 @@ function holdReason(d) {
 }
 
 module.exports = {
-  findDuplicates, bookKey, sameAddress, isLive, isBaseOrder, duplicateHolds, holdReason,
+  findDuplicates, bookKey, sameAddress, isLive, isBaseOrder, isAcked, duplicateHolds, holdReason,
   readAllowed, setAllowed, resetCache, ALLOW_KEY, WINDOW_H, UNSHIPPED,
 };
