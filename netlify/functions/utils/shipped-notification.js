@@ -77,7 +77,7 @@ function shippedEmailHtml({ name, orderNumber, courier, awb, trackUrl, items }) 
  * already happened.
  * @returns {Promise<{whatsapp: object, email: object}>}
  */
-async function sendShippedNotification(order, { awb, courier, trackingUrl }) {
+async function sendShippedNotification(order, { awb, courier, trackingUrl, whatsappOnly = false }) {
   const orderNumber = order.razorpay_order_id || order.id;
   const firstName = String(order.customer_name || 'there').split(' ')[0];
   const items = Array.isArray(order.cart_items) ? order.cart_items : [];
@@ -114,7 +114,7 @@ async function sendShippedNotification(order, { awb, courier, trackingUrl }) {
     out.whatsapp = { ok: !!res.ok, status: res.status || null };
   }
 
-  if (order.customer_email) {
+  if (order.customer_email && !whatsappOnly) {
     try {
       const r = await sendEmail({
         to: order.customer_email,

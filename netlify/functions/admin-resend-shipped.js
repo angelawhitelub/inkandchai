@@ -58,6 +58,11 @@ exports.handler = async (event) => {
   // Default to a dry run: the destructive reading of an ambiguous request is
   // "send it", so the ambiguous request must not send.
   const dryRun = body.dryRun !== false;
+  // WhatsApp again for ONE named order whose first WhatsApp went to the wrong
+  // number (7 Dec: a UK order's bare number went to +91). The email already
+  // reached them, so it is not repeated, and the fire-once mark is not needed.
+  const whatsappOnly = body.whatsappOnly === true;
+  if (whatsappOnly && wanted.length !== 1) return json(400, { error: 'whatsappOnly takes exactly one order' });
 
   const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
 
@@ -96,7 +101,7 @@ exports.handler = async (event) => {
       results.push({ orderNumber, action: 'skipped', reason: 'no tracking_id' });
       continue;
     }
-    if (order.shipped_notified_at) {
+    if (order.shipped_notified_at && !whatsappOnly) {
       results.push({ orderNumber, action: 'skipped', reason: `already notified at ${order.shipped_notified_at}` });
       continue;
     }
@@ -111,6 +116,13 @@ exports.handler = async (event) => {
         orderNumber, action: 'would send', courier, awb: order.tracking_id, trackingUrl,
         to: { phone: order.customer_phone || null, email: order.customer_email || null },
       });
+      continue;
+    }
+
+    if (whatsappOnly) {
+      const sent = await sendShippedNotification(order, { awb: order.tracking_id, courier, trackingUrl, whatsappOnly: true })
+        .catch((e) => ({ error: e.message }));
+      results.push({ orderNumber, action: 'sent', courier, awb: order.tracking_id, trackingUrl, whatsappOnly: true, ...sent });
       continue;
     }
 
