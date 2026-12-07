@@ -244,3 +244,17 @@ test('NimbusPost client: NDR list follows the cursor, action reads 409 as refuse
 test('NimbusPost courier given as an object shows its name', () => {
   assert.equal(fn._lib.npToNdr(npRow({ courier: { id: 4, name: 'Delhivery' } })).courier_name, 'Delhivery');
 });
+
+test('a customer who still wants it gets up to 6 attempts (owner, 8 Dec 2026)', () => {
+  const d = (attempts, o) => N.decide({ ndr: ndr({ total_attempts: String(attempts) }), order: order(o), now: NOW });
+  assert.equal(d(3, { delivery_failed_choice: 'want' }).action, 're-attempt');
+  assert.equal(d(5, { delivery_failed_choice: 'want' }).action, 're-attempt');
+  assert.equal(d(4, { delivery_failed_reason: 'nobody_came' }).action, 're-attempt');
+  assert.equal(d(4, { delivery_failed_choice: 'want', delivery_failed_reason: 'future_delivery', delivery_failed_future_date: '2026-12-05' }).data.re_attempt_date, '2026-12-05');
+  assert.equal(d(6, { delivery_failed_choice: 'want' }).action, null, 'hard ceiling');
+  assert.match(d(6, { delivery_failed_choice: 'want' }).why, /most we try/);
+  assert.equal(d(3, {}).action, null, 'silent customer: still 3');
+  assert.equal(d(3, { delivery_failed_choice: 'cancel' }).action, null);
+  assert.equal(d(4, { delivery_failed_choice: 'want', status: 'rto' }).action, null, 'already returning');
+  assert.equal(N.decide({ ndr: ndr({ total_attempts: '4' }), order: order(), ai: { customer_wants: 'deliver' }, now: NOW }).action, 're-attempt', 'said so in chat');
+});

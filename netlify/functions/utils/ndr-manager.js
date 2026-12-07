@@ -36,6 +36,11 @@ const MODEL = 'gpt-4o-mini';
 const DAY = 86400000;
 const MAX_FUTURE_DAYS = 7;
 const MAX_ATTEMPTS = 3;          // XpressBees returns the parcel after 3 failures
+// Owner, 8 Dec 2026: a customer who told us they still want it gets more
+// tries ("raise the attempt limit for those who want it"). XB rows showed
+// 4-7 attempts still out for delivery, so the couriers accept them. A hard
+// ceiling so a parcel never loops for weeks.
+const WANTED_MAX_ATTEMPTS = 6;
 const SILENT_WAIT_MS = DAY;      // give the WhatsApp question a day before acting alone
 
 const REASONS = {
@@ -90,10 +95,15 @@ function decide({ ndr, order, ai = {}, now = Date.now() }) {
   const status = String(order.status || '').toLowerCase();
   if (['delivered', 'rto', 'rto_delivered', 'cancelled', 'refunded', 'returned'].includes(status)) return none(`Order is ${status}`);
   if (order.cancellation_requested_at || order.late_cancel_at) return none('Customer asked to cancel the order');
-  if (attempts >= MAX_ATTEMPTS) return none(`${attempts} attempts already; the courier returns it now`);
-
   // What the customer told us, structured answers first.
   const choice = order.delivery_failed_choice || (ai.customer_wants === 'cancel' ? 'cancel' : ai.customer_wants === 'deliver' ? 'want' : '');
+  const wantsIt = choice === 'want' || order.delivery_failed_reason === 'nobody_came'
+    || (order.delivery_failed_reason === 'future_delivery' && choice !== 'cancel');
+  if (attempts >= MAX_ATTEMPTS && !(wantsIt && attempts < WANTED_MAX_ATTEMPTS)) {
+    return none(wantsIt
+      ? `${attempts} attempts already (the most we try even when the customer wants it is ${WANTED_MAX_ATTEMPTS}); the courier returns it now`
+      : `${attempts} attempts already; the courier returns it now`);
+  }
   if (choice === 'cancel') return none('Customer said cancel on WhatsApp: let it return');
   if (reason === 'refused' && choice !== 'want') return none('Courier says the customer refused it');
 
@@ -201,4 +211,4 @@ function covers(rec, ndr) {
   return sentDay >= String((ndr && ndr.event_date) || '');
 }
 
-module.exports = { STORE, SETTINGS_KEY, REASONS, MAX_ATTEMPTS, MAX_FUTURE_DAYS, ruleReason, decide, aiRead, recordKey, legacyKeys, covers, istDate, addDays, last10 };
+module.exports = { STORE, SETTINGS_KEY, REASONS, MAX_ATTEMPTS, WANTED_MAX_ATTEMPTS, MAX_FUTURE_DAYS, ruleReason, decide, aiRead, recordKey, legacyKeys, covers, istDate, addDays, last10 };
