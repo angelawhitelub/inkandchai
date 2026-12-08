@@ -166,7 +166,8 @@ function askText(o, deadline) {
     + `The delivery address we have is incomplete:\n"${addressShown(o)}"\n\n`
     + 'To ship your books, please reply here with your full address: house/flat number, street, area and a nearby landmark. '
     + `You can also correct it here: ${trackLink(o)}\n\n`
-    + `If we don't have the full address by ${deadlineText(deadline)}, the order will be cancelled.`;
+    + `If we don't have the full address by ${deadlineText(deadline)}, the order will be cancelled.\n\n`
+    + 'Tap a button below, or just type your address.';
 }
 
 function askEmail(o, deadline) {
@@ -281,7 +282,9 @@ async function run(deps, opts = {}) {
       const res = await deps.sendTemplate({ to: o.customer_phone, template, params: askParams(o) }).catch((e) => ({ ok: false, error: e.message }));
       if (res && res.ok) via.whatsapp = 'template';
     } else if (wa === 'text') {
-      const res = await deps.sendText(o.customer_phone, askText(o, deadline)).catch((e) => ({ ok: false, error: e.message }));
+      const res = await (deps.sendButtons
+        ? deps.sendButtons(o.customer_phone, askText(o, deadline), [BUTTON_ADDRESS, BUTTON_CANCEL])
+        : deps.sendText(o.customer_phone, askText(o, deadline))).catch((e) => ({ ok: false, error: e.message }));
       if (res && res.ok) via.whatsapp = 'text';
     }
     if (via.whatsapp && deps.logMessage) await deps.logMessage(o.customer_phone, askText(o, deadline)).catch(() => {});
@@ -322,21 +325,49 @@ function addressFromReply(text, oldAddress) {
   return [typed, ...tail].join(', ').slice(0, 500);
 }
 
+// Quick replies: on the template (owner, 9 Dec: "add buttons also na i will
+// provide correct address/cancel order") and on the in-window free text.
+const BUTTON_ADDRESS = 'Provide correct address';
+const BUTTON_CANCEL = 'Cancel order';
+const isOwnButton = (t) => [BUTTON_ADDRESS, BUTTON_CANCEL].map((b) => b.toLowerCase()).includes(String(t || '').trim().toLowerCase());
+
 const NOT_AN_ADDRESS = /\b(cancel|refund|return|why|who|what|kab|kyu|kyon|kaise|nahi|don'?t|dont|wrong number|stop)\b|\?/i;
 
 /**
- * deps { db, store, now(), updateAddress(order, address) -> bool }
+ * deps { db, store, now(), updateAddress(order, address) -> bool,
+ *        cancelCod(order, note) -> bool, xbBooked(order) -> bool, queue(phone, reason, text) }
  * Returns { handled, reply }. Not handled: the bot answers as usual, with
  * contextFor(entry) telling the model what we are waiting for.
  */
 async function handleReply(deps, text, entry) {
   const raw = String(text || '').trim();
-  if (raw.length < 12 || NOT_AN_ADDRESS.test(raw)) return { handled: false };
+  const button = raw.toLowerCase();
+  if (button === BUTTON_ADDRESS.toLowerCase()) {
+    return { handled: true, reply: 'Please type your full delivery address in one message: house/flat number, street or building, area, and a nearby landmark. We\'ll update your order as soon as we get it.' };
+  }
+  const tappedCancel = button === BUTTON_CANCEL.toLowerCase();
+  if (!tappedCancel && (raw.length < 12 || NOT_AN_ADDRESS.test(raw))) return { handled: false };
   const { data: o, error } = await deps.db.from('orders')
-    .select('id,razorpay_order_id,status,customer_address,tracking_id,shipped_at,customer_name,razorpay_payment_id')
+    .select('id,razorpay_order_id,status,customer_address,tracking_id,shipped_at,customer_name,razorpay_payment_id,customer_phone')
     .eq('razorpay_order_id', entry.order).maybeSingle();
   if (error || !o) return { handled: false };
-  if (!COD_OPEN.includes(String(o.status || '').toLowerCase()) || String(o.tracking_id || '').trim() || o.shipped_at) return { handled: false };
+  const open = isPlainCod(o) && !String(o.tracking_id || '').trim() && !o.shipped_at;
+  const now = deps.now ? deps.now() : Date.now();
+  if (tappedCancel) {
+    // Their own choice, on a COD order nothing was paid for: cancelled in code.
+    let booked = !open;
+    if (!booked && deps.xbBooked) booked = await deps.xbBooked(o).catch(() => true);
+    if (booked || !deps.cancelCod) {
+      if (deps.queue) await deps.queue(o.customer_phone, `Customer tapped Cancel order on the address request: ${idOf(o)} (already booked or not plain COD)`, raw).catch(() => {});
+      return { handled: true, reply: `Thank you. Our team will cancel order ${idOf(o)} for you shortly.` };
+    }
+    const ok = await deps.cancelCod(o, 'Customer chose "Cancel order" on the delivery-address request');
+    if (!ok) return { handled: true, reply: `Thank you. Our team will cancel order ${idOf(o)} for you shortly.` };
+    await putEntry({ ...entry, state: 'cancelled', note: 'customer tapped Cancel order', closed_at: new Date(now).toISOString() }, deps);
+    await kvStore(deps).delete(`p:${entry.phone}`).catch(() => {});
+    return { handled: true, reply: `Your order ${idOf(o)} has been cancelled. Nothing was charged. You're welcome to order again any time with your full address.` };
+  }
+  if (!open) return { handled: false };
   const address = addressFromReply(raw, o.customer_address);
   // Usable: nothing missing now, or it adds a house number / words the old one did not have.
   const before = new Set(words(thinAddress(o.customer_address).left));
@@ -347,7 +378,6 @@ async function handleReply(deps, text, entry) {
   }
   const ok = await deps.updateAddress(o, address);
   if (!ok) return { handled: false };
-  const now = deps.now ? deps.now() : Date.now();
   await putEntry({ ...entry, state: 'fixed', address_after: address, closed_at: new Date(now).toISOString(), note: 'customer replied on WhatsApp' }, deps);
   await kvStore(deps).delete(`p:${entry.phone}`).catch(() => {});
   return { handled: true, reply: `Thank you! We've updated the delivery address for order ${idOf(o)} to:\n${address}\n\nYour order will be shipped soon.` };
@@ -375,6 +405,6 @@ function holdReason(order, held = new Set(), now = Date.now()) {
 }
 
 module.exports = {
-  STORE, enabled, askHours, askable, askParams, askText, askEmail, run, findOpen, handleReply,
+  STORE, BUTTON_ADDRESS, BUTTON_CANCEL, isOwnButton, enabled, askHours, askable, askParams, askText, askEmail, run, findOpen, handleReply,
   addressFromReply, contextFor, holdReason, heldOrders, loadModel, isPlainCod, getEntry, putEntry,
 };

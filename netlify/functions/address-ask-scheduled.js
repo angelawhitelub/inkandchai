@@ -46,6 +46,22 @@ exports.handler = async (event = {}) => {
         return res;
       },
       sendText,
+      // In-window free text, with the two quick replies.
+      sendButtons: async (to, text, titles) => {
+        const token = process.env.WHATSAPP_TOKEN;
+        const phoneId = process.env.WHATSAPP_PHONE_ID || '1188708014316574';
+        if (!token) return { ok: false, error: 'WHATSAPP_TOKEN not set' };
+        const res = await fetch(`https://graph.facebook.com/v20.0/${phoneId}/messages`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            messaging_product: 'whatsapp', to: normalizePhone(to), type: 'interactive',
+            interactive: { type: 'button', body: { text: String(text).slice(0, 1024) }, action: { buttons: titles.slice(0, 3).map((title, i) => ({ type: 'reply', reply: { id: `addr_${i + 1}`, title } })) } },
+          }),
+        }).catch((e) => ({ ok: false, error: e.message, json: async () => ({}) }));
+        const data = await res.json().catch(() => ({}));
+        return res.ok ? { ok: true, data } : { ok: false, status: res.status, data };
+      },
       sendEmail,
       isOptedOut: (client, phone) => isOptedOut(client, normalizePhone(phone)),
       logMessage: async (phone, message) => {

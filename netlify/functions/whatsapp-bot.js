@@ -2334,6 +2334,22 @@ async function handleAddressReply(from, text, entry, senderPhoneId, customerName
     const db = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
     const out = await addressAsk.handleReply({
       db,
+      cancelCod: async (order, note) => {
+        const { signAdminToken } = require('./utils/admin-auth');
+        const token = signAdminToken({ sub: 'system:address-ask', role: 'owner', ttlMs: 5 * 60 * 1000 });
+        const res = await require('./update-order-status').handler({
+          httpMethod: 'POST', headers: { 'x-admin-token': token },
+          body: JSON.stringify({ id: order.id, status: 'cancelled', cancel_reason: 'customer_request', cancel_note: note }),
+        });
+        if (res.statusCode !== 200) console.error(`[ADDRESS-ASK] cancel ${order.razorpay_order_id} -> ${res.statusCode} ${String(res.body || '').slice(0, 200)}`);
+        return res.statusCode === 200;
+      },
+      xbBooked: async (order) => {
+        const { xbPanelIndex, baseOrderNumber } = require('./utils/booking-guard');
+        const row = (await xbPanelIndex()).get(baseOrderNumber(order.razorpay_order_id || order.id));
+        return !!(row && row.state === 'booked');
+      },
+      queue: (phone, reason, t) => agentQueue.add(from, { reason, text: t }),
       updateAddress: async (order, address) => {
         const { data, error } = await db.from('orders')
           .update({ customer_address: address, address_updated_by_customer_at: new Date().toISOString() })
@@ -2542,6 +2558,10 @@ async function handleInboundMessage(msg, value) {
     const dupAsk = await duplicateAsk.findOpen(from).catch(() => null);
     if (dupAsk && tapped && duplicateAsk.isOwnButton(userText)
       && await handleDuplicateReply(from, userText, dupAsk, recvPhoneId, customerName)) return;
+    // And the address request's buttons (Provide correct address / Cancel order).
+    const addrAsk = await addressAsk.findOpen(from).catch(() => null);
+    if (addrAsk && tapped && addressAsk.isOwnButton(userText)
+      && await handleAddressReply(from, userText, addrAsk, recvPhoneId, customerName)) return;
 
     // ── If human has taken over this conversation, just persist + stop ────────
     if (await isHumanTakeover(from)) {
@@ -2564,7 +2584,6 @@ async function handleInboundMessage(msg, value) {
     if (rtoOffer && !tapped && await handleRtoOfferReply(from, userText, rtoOffer, recvPhoneId, customerName)) return;
     if (deliveryAsk && await handleDeliveryFailedReply(from, userText, deliveryAsk, recvPhoneId, customerName)) return;
     if (dupAsk && await handleDuplicateReply(from, userText, dupAsk, recvPhoneId, customerName)) return;
-    const addrAsk = await addressAsk.findOpen(from).catch(() => null);
     if (addrAsk && !tapped && await handleAddressReply(from, userText, addrAsk, recvPhoneId, customerName)) return;
 
     // ── Short YES/NO reply to the 5-min bot-order confirmation ping ──────────

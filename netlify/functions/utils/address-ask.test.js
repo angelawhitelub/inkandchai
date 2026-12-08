@@ -240,3 +240,38 @@ test('booking hold: switch on, plain COD, asked (or thin and just placed); never
     assert.equal(A.holdReason({ ...o, created_at: new Date(Date.now() - 5 * 86400e3).toISOString() }, held), null);
   } finally { process.env.ADDRESS_ASK = prev || ''; }
 });
+
+test('buttons: in-window text carries both quick replies', async () => {
+  const sentButtons = [];
+  const { d } = deps([thinOrder()], {
+    sendButtons: async (to, text, titles) => { sentButtons.push(titles); return { ok: true }; },
+  });
+  d.db.from = ((orig) => (t) => { const q = orig(t); if (t === 'bot_messages') q.limit = () => Promise.resolve({ data: [{ created_at: new Date(NOW - 3600e3).toISOString() }], error: null }); return q; })(d.db.from.bind(d.db));
+  const out = await A.run(d, { enabled: true, template: '' });
+  assert.equal(out.asked[0].via.whatsapp, 'text');
+  assert.deepEqual(sentButtons[0], ['Provide correct address', 'Cancel order']);
+});
+
+test('buttons: "Provide correct address" asks them to type it; "Cancel order" cancels the COD order', async () => {
+  const { d, sent } = deps([thinOrder()]);
+  await A.run(d, { enabled: true, template: 't' });
+  const entry = await A.findOpen('9876543210', d);
+  assert.ok(A.isOwnButton('Provide correct address') && A.isOwnButton('cancel order'));
+  const r1 = await A.handleReply(d, 'Provide correct address', entry);
+  assert.match(r1.reply, /type your full delivery address/);
+  assert.ok(await A.findOpen('9876543210', d));
+  const r2 = await A.handleReply(d, 'Cancel order', entry);
+  assert.match(r2.reply, /has been cancelled/);
+  assert.equal(sent.cancel.length, 1);
+  assert.equal(await A.findOpen('9876543210', d), null);
+  assert.equal((await A.heldOrders(d)).size, 0);
+});
+
+test('buttons: Cancel order on a parcel already booked on the XB panel goes to the team', async () => {
+  const { d, sent } = deps([thinOrder()], { xbBooked: async () => true });
+  await A.run(d, { enabled: true, template: 't' });
+  const r = await A.handleReply(d, 'Cancel order', await A.findOpen('9876543210', d));
+  assert.match(r.reply, /team will cancel/);
+  assert.equal(sent.cancel.length, 0);
+  assert.equal(sent.queue.length, 1);
+});
