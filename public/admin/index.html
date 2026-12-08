@@ -1236,6 +1236,7 @@ select,input,textarea{font-size:1rem;}
   <div class="order-search">
     <label for="searchBox">Search orders</label>
     <input class="search-box" id="searchBox" type="search" placeholder="Search orders…" aria-describedby="orderSearchHint" oninput="applyFilters()"/>
+    <div id="bookSearchSummary" class="hint" style="display:none;margin:.35rem 0 0;font-size:.8rem;line-height:1.6;"></div>
     <p id="orderSearchHint">Order or payment ID, AWB, customer, phone, email or book title. Spaces and dashes don't matter; paste several IDs separated by commas to see them together.</p>
   </div>
 
@@ -9152,6 +9153,55 @@ function compileOrderQuery(raw) {
   };
 }
 
+// ── Book search summary (owner, 9 Dec 2026: "find total order of amarbail
+// shipped unshipped" took a full scan). When the search box holds a book title,
+// count every loaded order with that book by where it stands. Copies count only
+// the matching lines; status tabs are ignored, the date range applies.
+function bookLineTitle(item) { return String(item?.title || item?.name || item?.product_name || item?.product_title || ''); }
+function bookStage(o) {
+  const s = String(o?.status || '').toLowerCase();
+  if (isCancelledOrder(o) || ['refund_pending', 'refund_failed', 'payment_failed', 'pending'].includes(s)) return 'cancelled';
+  if (/rto|returned|undelivered|lost/.test(s)) return 'rto';
+  if (s === 'delivered') return 'delivered';
+  if (orderIsUnshipped(o)) return 'unshipped';
+  if (s === 'out_for_delivery' || isInTransit(o) || isDeliveryFailed(o)) return 'transit';
+  return 'pickup';
+}
+const BOOK_STAGES = [
+  ['unshipped', 'Unshipped (no AWB)'], ['pickup', 'Booked, not picked up'], ['transit', 'In transit / out for delivery'],
+  ['delivered', 'Delivered'], ['rto', 'RTO / returned'], ['cancelled', 'Cancelled / refunded'],
+];
+function renderBookSummary(q, dateFrom, dateTo) {
+  const box = document.getElementById('bookSearchSummary');
+  if (!box) return;
+  const words = String(q || '').toLowerCase().replace(/[,;\n]+/g, ' ').split(/\s+/).filter(Boolean);
+  const looksLikeId = words.length === 1 && /\d{4,}/.test(words[0]);
+  if (!words.length || looksLikeId || words.join('').length < 3) { box.style.display = 'none'; box.textContent = ''; return; }
+  const norm = (t) => t.toLowerCase().replace(/[^a-z0-9\u0900-\u097f\u0600-\u06ff]+/g, ' ');
+  const wanted = words.map(norm).map((w) => w.trim()).filter(Boolean);
+  const hits = (t) => { const n = norm(t); const tight = n.replace(/ /g, ''); return wanted.every((w) => n.includes(w) || tight.includes(w.replace(/ /g, ''))); };
+  const stages = {}; const titles = new Map(); let orders = 0, copies = 0;
+  for (const o of allOrders) {
+    if (dateFrom && new Date(o.created_at) < new Date(dateFrom)) continue;
+    if (dateTo && new Date(o.created_at) > new Date(dateTo + 'T23:59:59')) continue;
+    const lines = (Array.isArray(o?.cart_items) ? o.cart_items : []).filter((i) => hits(bookLineTitle(i)));
+    if (!lines.length) continue;
+    const qty = lines.reduce((n, i) => n + (Number(i?.qty || i?.quantity) || 1), 0);
+    const k = bookStage(o);
+    stages[k] = stages[k] || { orders: 0, copies: 0 };
+    stages[k].orders += 1; stages[k].copies += qty; orders += 1; copies += qty;
+    for (const i of lines) titles.set(bookLineTitle(i), (titles.get(bookLineTitle(i)) || 0) + 1);
+  }
+  if (!orders) { box.style.display = 'none'; box.textContent = ''; return; }
+  const live = orders - (stages.cancelled?.orders || 0);
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const parts = BOOK_STAGES.filter(([k]) => stages[k]).map(([k, label]) => `${label}: <strong>${stages[k].orders}</strong>${stages[k].copies !== stages[k].orders ? ` (${stages[k].copies} copies)` : ''}`);
+  const names = [...titles.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([t, n]) => `${esc(t)} ×${n}`).join(' · ');
+  box.innerHTML = `📚 <strong>${orders}</strong> orders with this book (${copies} copies), <strong>${live}</strong> not cancelled — ${parts.join(' · ')}`
+    + `<br><span style="opacity:.75">Titles matched: ${names}${titles.size > 4 ? ` · +${titles.size - 4} more` : ''}. Counts every loaded order${dateFrom || dateTo ? ' in the date range' : ''}, whatever status tab is open.</span>`;
+  box.style.display = '';
+}
+
 function applyFilters() {
   tablePage = 1;
   const q       = (document.getElementById('searchBox')?.value || '').toLowerCase().trim();
@@ -9159,6 +9209,7 @@ function applyFilters() {
   const dateTo   = document.getElementById('dateTo')?.value;
 
   const match = compileOrderQuery(q);
+  renderBookSummary(q, dateFrom, dateTo);
   let cancHidden = 0;
   filtered = allOrders.filter(o => {
     // All leaves cancelled orders out (owner, 25 Nov 2026); the Cancelled tab has them.
