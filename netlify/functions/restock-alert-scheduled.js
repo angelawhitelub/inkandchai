@@ -21,7 +21,8 @@
  *     Until Meta approves it, the PDF goes as a plain document, which WhatsApp
  *     delivers only inside the 24-hour window; the email always carries it.
  *
- * Admin POST { dry_run: true, min_days? } builds the list and says who would get it.
+ * Admin POST { dry_run: true, min_days?, pdf? } builds the list and says who would
+ * get it; pdf: true also returns the PDF (base64) without sending anything.
  */
 
 const { createClient } = require('@supabase/supabase-js');
@@ -140,6 +141,8 @@ exports.handler = async (event = {}) => {
     if (dryRun) {
       return json(200, {
         dry_run: true, ...summary, would_email: emails, would_whatsapp: phones, pdf_bytes: pdf.bytes.length,
+        // { dry_run, pdf: true }: the PDF itself, for the owner to download now.
+        ...(body.pdf === true ? { filename, pdf_base64: Buffer.from(pdf.bytes).toString('base64') } : {}),
         top: rows.slice(0, 15).map((r) => ({ title: r.title, copies: r.copies, oldest_days: r.oldest_days, record: r.class, source: r.source })),
       });
     }
