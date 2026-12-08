@@ -2,7 +2,9 @@ const search = require('../../../public/js/book-search');
 const FIELDS = 'slug,title,author,price_inr,original_price_inr,image_url,tags';
 // Only normalised letters/numbers enter PostgREST filters, never raw user syntax.
 function termsFor(raw) {
-  return search.tokens(raw).filter(w=>w.length>=2).slice(0,8);
+  // "and" is dropped: tokens() turns "&" into "and", and a title spelled with
+  // "&" then never matched %and% ("Peer-e-Kamil & Aab-e-Hayat" combo, 8 Dec 2026).
+  return search.tokens(raw).filter(w=>w.length>=2&&w!=='and').slice(0,8);
 }
 function pattern(term) {
   return ({cant:'can%t',dont:'don%t',wont:'won%t',its:'it%s',mans:'man%s'})[term] || term;

@@ -104,6 +104,7 @@ function customRowToBook(b) {
 }
 
 const CUSTOM_MIN_COVERAGE = 0.75;
+const SET_WORDS = new Set(['combo', 'set', 'bundle', 'collection', 'boxset', 'pack']);
 
 /** Share of the customer's words found in this book's title and author. */
 function titleCoverage(queryTokens, book) {
@@ -146,8 +147,13 @@ async function lookupBook(rawTitle, deps = {}) {
   // Best live book, and best of everything. A removed page never gets priced;
   // if it is the closest match the caller is told it was removed, so the bot
   // can say "not available" instead of quoting it or guessing a price.
+  // A combo / set request is never one single book: "Peer-e-Kamil & Aab-e-Hayat
+  // Combo" was priced as the ₹279 Urdu Peer-e-Kamil (8 Dec 2026). Unmatched is
+  // better: it is flagged for a person instead of quietly charging one book.
+  const wantsSet = qTokens.some((t) => SET_WORDS.has(t));
   let best = null, bestScore = 0, bestAny = null, bestAnyScore = 0;
   for (const b of all) {
+    if (wantsSet && !b._titleTokens.some((t) => SET_WORDS.has(t))) continue;
     const s = scoreMatch(qTokens, b);
     if (s > bestAnyScore) { bestAnyScore = s; bestAny = b; }
     if (!isRemoved(b) && s > bestScore) { bestScore = s; best = b; }

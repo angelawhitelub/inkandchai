@@ -140,3 +140,16 @@ test('a book whose page was taken down is never priced; the bot is told it was r
   const open = await lookupBook('the secret', { ...deps, deletedSlugSet: async () => { throw new Error('kv down'); } });
   assert.equal(open.price, 299);
 });
+
+test('a combo request finds the combo listing, never a single book (Peer-e-Kamil & Aab-e-Hayat, 8 Dec)', async () => {
+  const { termsFor } = require('./search-candidates');
+  assert.ok(!termsFor('Peer-e-Kamil & Aab-e-Hayat Combo').includes('and'), '"&" must not become a required word');
+  const single = { title: 'Urdu Peer e Kamil', author: 'Umera Ahmed', price: 279, slug: 'urdu-peer-e-kamil', source: 'static', _titleTokens: ['urdu', 'peer', 'e', 'kamil', 'umera', 'ahmed'] };
+  const combo = { slug: 'peer-e-kamil-aab-e-hayat-combo', title: 'Peer-e-Kamil & Aab-e-Hayat by Umera Ahmed | Roman Urdu (Roman English Edition) | Combo of 2 Books', author: 'Umera Ahmed', price_inr: 1099 };
+  const hit = await lookupBook('Peer-e-Kamil & Aab-e-Hayat by Umera Ahmed Roman Urdu Combo', { staticBooks: [single], findCustomProducts: async () => [combo] });
+  assert.equal(hit.slug, 'peer-e-kamil-aab-e-hayat-combo');
+  // Combo not found at all: unmatched (flagged), not the single book's price.
+  assert.equal(await lookupBook('Peer-e-Kamil & Aab-e-Hayat Combo', { staticBooks: [single], findCustomProducts: async () => [] }), null);
+  // A plain title still finds the single book.
+  assert.equal((await lookupBook('Urdu Peer e Kamil', { staticBooks: [single], findCustomProducts: async () => [] })).slug, 'urdu-peer-e-kamil');
+});
