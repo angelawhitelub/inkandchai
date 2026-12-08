@@ -102,6 +102,18 @@ exports.handler = async (event = {}) => {
   const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
   const { getStore } = require('@netlify/blobs');
   const store = getStore('catalog');
+  // Admin { rescore_only: true }: re-check the pending queue against the
+  // catalogue now (drafts already listed leave it); no Amazon search, no email.
+  if (!fromCron && body.rescore_only === true) {
+    try {
+      const catalogue = await loadCatalogue(supabase);
+      const demand = await scout.requestDemand(supabase, { now: Date.now() });
+      const units = scout.authorUnits(await require('./utils/lifetime-sales').readLifetimeSales().catch(() => null), catalogue);
+      const r = await scout.rescorePending(supabase, { demand, units, now: new Date(), catalogue });
+      return json(200, { ok: true, catalogue: catalogue.length, pending: r.pending, now_listed: r.now_listed, changed: r.changed });
+    } catch (e) { return json(500, { error: e.message }); }
+  }
+
   const trigger = fromCron ? 'scout-cron' : 'scout-admin';
   const runId = dryRun ? null : await startRun(supabase, trigger);
 

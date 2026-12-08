@@ -37,7 +37,10 @@ async function loadCatalogue(supabase) {
     seen.add(b.slug);
     entries.push({ title: b.title, slug: b.slug, source: 'catalogue', weak: /preloved/i.test(`${b.title} ${b.slug}`) });
   }
-  for (let from = 0; from < 20000; from += 1000) {
+  // Every page: the catalogue passed 20,000 custom books, and a cap here made
+  // ~7,600 listed books (slugs R-Z) look unlisted, so the scout kept drafting
+  // books we sell (Rich Dad, Psychology of Money, Without Fear or Favour).
+  for (let from = 0; from < 500000; from += 1000) {
     const { data, error } = await supabase.from('custom_products')
       .select('slug, title, author, isbn, is_active')
       .order('slug', { ascending: true })
