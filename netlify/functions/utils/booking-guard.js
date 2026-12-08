@@ -180,7 +180,10 @@ async function bookingGuard({ courier, released = [], deps = {} } = {}) {
     const block = blockReason(order, courier, index.get(baseOrderNumber(orderKey(order))), releasedSet, opts);
     if (block || (opts && opts.rebookingAwb)) return block;
     const d = dups.get(orderKey(order).toUpperCase());
-    return d ? { kind: 'possible_duplicate', reason: require('./duplicate-orders').holdReason(d), of: d.of } : null;
+    if (d) return { kind: 'possible_duplicate', reason: require('./duplicate-orders').holdReason(d), of: d.of };
+    // Thin address while the customer is asked for the full one (utils/address-ask).
+    const thin = require('./address-ask').holdReason(order);
+    return thin ? { kind: 'address_incomplete', reason: thin } : null;
   };
   check.panelRows = index.size;
   check.duplicates = dups.size;

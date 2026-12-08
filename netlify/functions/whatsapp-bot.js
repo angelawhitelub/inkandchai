@@ -37,6 +37,7 @@ const { pushBotOrder } = require('./utils/push-bot-order');
 const rtoReship = require('./utils/rto-reship');
 const deliveryFailedAsk = require('./utils/delivery-failed-ask');
 const duplicateAsk = require('./utils/duplicate-ask');
+const addressAsk = require('./utils/address-ask');
 const { draftOrderRequest, confirmDraftOrder, draftReplyDecision, botOrdersContext, activeOrdersContext, lookupBotRequest, describeRequest } = require('./utils/bot-order-request');
 const {
   findAwaitingOrders, applyRecoveredDetails, isAwaitingDetails,
@@ -2325,6 +2326,34 @@ async function handleDuplicateReply(from, text, entry, senderPhoneId, customerNa
   }
 }
 
+// ── Full-address request reply (utils/address-ask.js) ────────────────────────
+// A usable address is saved onto the order in code; anything else falls
+// through to the assistant, which is told what we are waiting for.
+async function handleAddressReply(from, text, entry, senderPhoneId, customerName) {
+  try {
+    const db = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
+    const out = await addressAsk.handleReply({
+      db,
+      updateAddress: async (order, address) => {
+        const { data, error } = await db.from('orders')
+          .update({ customer_address: address, address_updated_by_customer_at: new Date().toISOString() })
+          .eq('id', order.id).eq('customer_address', order.customer_address).is('tracking_id', null)
+          .select('id');
+        if (error) console.error(`[ADDRESS-ASK] update ${order.razorpay_order_id}: ${error.message}`);
+        return !error && Array.isArray(data) && data.length > 0;
+      },
+    }, text, entry);
+    if (!out.handled) return false;
+    await sendReply(from, out.reply, senderPhoneId);
+    await persistMessage(from, 'bot', out.reply, customerName, senderPhoneId);
+    console.log(`[ADDRESS-ASK] ${from} -> ${entry.order}: ${String(text).slice(0, 40)}`);
+    return true;
+  } catch (e) {
+    console.error('handleAddressReply error:', e.message);
+    return false;
+  }
+}
+
 function extractOrderId(text) {
   // IC-W- (WhatsApp), IC-CW- (Crossword) and IC-R- (replacement) ids too — the
   // bot used to answer "not our format" to the ids it had issued itself.
@@ -2535,6 +2564,8 @@ async function handleInboundMessage(msg, value) {
     if (rtoOffer && !tapped && await handleRtoOfferReply(from, userText, rtoOffer, recvPhoneId, customerName)) return;
     if (deliveryAsk && await handleDeliveryFailedReply(from, userText, deliveryAsk, recvPhoneId, customerName)) return;
     if (dupAsk && await handleDuplicateReply(from, userText, dupAsk, recvPhoneId, customerName)) return;
+    const addrAsk = await addressAsk.findOpen(from).catch(() => null);
+    if (addrAsk && !tapped && await handleAddressReply(from, userText, addrAsk, recvPhoneId, customerName)) return;
 
     // ── Short YES/NO reply to the 5-min bot-order confirmation ping ──────────
     // Only act on it if a follow-up was actually sent for this customer, so a
@@ -2551,7 +2582,7 @@ async function handleInboundMessage(msg, value) {
     }
 
     // ── Check order context by ID or customer phone ──────────────────────────
-    const extraContext = [rtoOffer ? rtoReship.offerContext(rtoOffer) : '', deliveryFailedAsk.contextFor(deliveryAsk), duplicateAsk.contextFor(dupAsk), await buildOrderContext(from, userText)]
+    const extraContext = [rtoOffer ? rtoReship.offerContext(rtoOffer) : '', deliveryFailedAsk.contextFor(deliveryAsk), duplicateAsk.contextFor(dupAsk), addressAsk.contextFor(addrAsk), await buildOrderContext(from, userText)]
       .filter(Boolean).join('\n\n');
 
     // ── Get AI reply ──────────────────────────────────────────────────────────
