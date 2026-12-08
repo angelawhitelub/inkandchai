@@ -48,6 +48,7 @@ export const ENABLED_JOBS = new Set([
   'xpressbees-labels-send-scheduled',
   'nimbuspost-labels-send-scheduled',
   'stock-delay-notify-scheduled',
+  'restock-alert-scheduled',        // 10:30 IST: books to order (email + WhatsApp to the owner)
   'deploy-drift-check',
   // money safety nets
   'phonepe-payment-sweep-scheduled',

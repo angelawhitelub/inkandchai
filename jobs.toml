@@ -616,6 +616,12 @@
 [functions."stock-delay-notify-scheduled"]
   schedule = "0 7 * * *"
 
+# "Books to order": books waiting in orders no courier has picked up, with each
+# book's stock record (missing reports + pickup cycle) -- email + WhatsApp to
+# the owner, 10:30 IST, after the 10:00 Not Picked Up live check. Internal only.
+[functions."restock-alert-scheduled"]
+  schedule = "0 5 * * *"
+
 # NDR manager: reads XpressBees' failed-delivery list, the customer's WhatsApp
 # answers and the AI read of both; sends re-attempt / change-phone to XpressBees
 # only when the owner's switch is ON (KV ndr/settings, default OFF). Owner, 3 Dec 2026.
