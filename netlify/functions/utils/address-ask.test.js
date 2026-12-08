@@ -29,8 +29,30 @@ test('not thin: a house number, a locality, another script, a locality in the st
   ]) assert.equal(thinAddress(a).thin, false, a);
 });
 
+// ── address-risk ────────────────────────────────────────────────────────────
+const R = require('./address-risk');
+// A real model learns from ~20k delivered addresses; repeating a few gives it counts of that order.
+const MODEL = JSON.parse(JSON.stringify(R.buildModel(Array(60).fill([
+  'H.No 12, Gali 3, Sangam Vihar, South Delhi, Delhi, 110062', 'Flat 4, Kharadi Road, Kharadi, Pune, Maharashtra, 411014',
+  'Near Hanuman Mandir, Sangam Vihar, South Delhi, Delhi, 110062', '22 Station Road, Kharadi, Pune, Maharashtra, 411014',
+  'Village Dhimarkheda near school, Udham Singh Nagar, Uttarakhand, 263152', 'Ward 5 Dhimarkheda, Udham Singh Nagar, Uttarakhand, 263152',
+  'Opposite Bus Stand, Main Bazaar, Bardhaman, West Bengal, 713301', 'Shop 7 Gandhi Market, Raipur, Chhattisgarh, 492001',
+]).flat())));
+
+test('risk: missing, short, fake, fine', () => {
+  assert.equal(R.addressRisk('New Delhi 110062, Delhi, South Delhi, Delhi, 110062', MODEL).risk, 'missing');
+  assert.equal(R.addressRisk('Kharadi, Pune, Maharashtra, 411014', MODEL).risk, 'short');
+  assert.equal(R.addressRisk('Jdhfhdjdidjjdhdud, Bardhaman, West Bengal, 713301', MODEL).risk, 'fake');
+  assert.equal(R.addressRisk('Qwertyasdf Zxcvb, Bardhaman, West Bengal, 713301', MODEL).risk, 'fake');
+  assert.equal(R.addressRisk('Flat 4, Kharadi, Pune, Maharashtra, 411014', MODEL).risk, null);
+  // A rare real name next to a house number is never "fake".
+  assert.equal(R.addressRisk('House 46, Pohkseh North, Shillong, Meghalaya, 793006', MODEL).risk, null);
+  // Without a model, only missing / short are judged.
+  assert.equal(R.addressRisk('Jdhfhdjdidjjdhdud Xyzzq, Bardhaman, West Bengal, 713301', null).risk, null);
+});
+
 // ── run() ────────────────────────────────────────────────────────────────────
-const NOW = Date.parse('2026-12-09T06:30:00Z');   // 12:00 IST
+const NOW = Date.parse('2026-12-08T21:00:00Z');   // 02:30 IST: no daytime wait any more
 function kv() {
   const m = new Map();
   return {
@@ -41,12 +63,17 @@ function kv() {
     async delete(k) { m.delete(k); },
   };
 }
-function fakeDb(orders, inbound = []) {
+function fakeDb(orders, delivered = []) {
   return {
     from(table) {
       const q = {
-        _t: table, select() { return q; }, in() { return q; }, gte() { return q; }, order() { return q; }, eq(k, v) { q._eq = [k, v]; return q; },
-        limit() { return table === 'orders' ? Promise.resolve({ data: orders, error: null }) : Promise.resolve({ data: inbound, error: null }); },
+        select() { return q; }, in() { return q; }, gte() { return q; }, order() { return q; },
+        eq(k, v) { q._eq = [k, v]; return q; },
+        limit() {
+          if (table !== 'orders') return Promise.resolve({ data: [], error: null });
+          if (q._eq && q._eq[0] === 'status' && q._eq[1] === 'delivered') return Promise.resolve({ data: delivered, error: null });
+          return Promise.resolve({ data: orders, error: null });
+        },
         maybeSingle() { return Promise.resolve({ data: orders.find((o) => o[q._eq[0]] === q._eq[1]) || null, error: null }); },
       };
       return q;
@@ -63,7 +90,7 @@ function deps(orders, extra = {}) {
   return {
     sent,
     d: {
-      db: fakeDb(orders), store: kv(), now: () => NOW,
+      db: fakeDb(orders, extra.delivered || []), store: kv(), now: () => NOW, model: MODEL,
       sendTemplate: async (m) => { sent.template.push(m); return { ok: true }; },
       sendText: async (to, t) => { sent.text.push(t); return { ok: true }; },
       sendEmail: async (m) => { sent.email.push(m); return { ok: true }; },
@@ -82,16 +109,39 @@ test('off: nothing happens', async () => {
   assert.equal(sent.email.length, 0);
 });
 
-test('asks once by template + email, with the deadline; then waits', async () => {
+test('asks once (any hour) by template + email, with the deadline; then waits', async () => {
   const { d, sent } = deps([thinOrder(), thinOrder({ id: 2, razorpay_order_id: 'IC-2', customer_address: 'B-12, Sector 5, Noida, Uttar Pradesh, 201301' })]);
   const out = await A.run(d, { enabled: true, template: 'address_incomplete', hours: 24 });
   assert.deepEqual(out.asked.map((a) => a.order), ['IC-CW-20261208-JLYA8']);
+  assert.equal(out.asked[0].risk, 'missing');
   assert.deepEqual(sent.template[0].params, ['Faiz', 'IC-CW-20261208-JLYA8', 'New Delhi 110062, Delhi, South Delhi, Delhi, 110062', 'https://inkandchai.in/track/?id=IC-CW-20261208-JLYA8']);
   assert.match(sent.email[0].html, /will be cancelled/);
+  assert.ok((await A.heldOrders(d)).has('IC-CW-20261208-JLYA8'));
   const again = await A.run(d, { enabled: true, template: 'address_incomplete', hours: 24 });
   assert.equal(again.asked.length, 0);
   assert.equal(again.waiting.length, 1);
   assert.equal(sent.template.length, 1);
+});
+
+test('COD only: paid, part paid and Pay Later orders are never asked', async () => {
+  const { d, sent } = deps([
+    thinOrder({ status: 'paid', razorpay_payment_id: 'pay_1' }),
+    thinOrder({ id: 3, razorpay_order_id: 'IC-3', status: 'partial_cod_pending', razorpay_payment_id: 'pay_2' }),
+    thinOrder({ id: 4, razorpay_order_id: 'IC-4', status: 'cod_pending', razorpay_payment_id: 'pay_3' }),
+  ]);
+  const out = await A.run(d, { enabled: true, template: 't' });
+  assert.equal(out.asked.length, 0);
+  assert.equal(sent.email.length, 0);
+});
+
+test('short and fake addresses are asked too; delivered-here-before is not', async () => {
+  const short = thinOrder({ razorpay_order_id: 'IC-S', customer_address: 'Kharadi, Pune, Maharashtra, 411014' });
+  const fake = thinOrder({ id: 2, razorpay_order_id: 'IC-F', customer_phone: '919800000001', customer_address: 'Jdhfhdjdidjjdhdud, Bardhaman, West Bengal, 713301' });
+  const known = thinOrder({ id: 3, razorpay_order_id: 'IC-K', customer_phone: '919800000002', customer_address: 'Dhimarkheda, Udham Singh Nagar, Uttarakhand, 263152' });
+  const { d } = deps([short, fake, known], { delivered: [{ customer_address: 'Dhimarkheda, Udham Singh Nagar, Uttarakhand, 263152' }] });
+  const out = await A.run(d, { enabled: true, template: 't' });
+  assert.deepEqual(out.asked.map((a) => `${a.order}:${a.risk}`).sort(), ['IC-F:fake', 'IC-S:short']);
+  assert.match(out.skipped[0].reason, /delivered to this phone at this address before/);
 });
 
 test('no template and no recent message: email only', async () => {
@@ -102,30 +152,42 @@ test('no template and no recent message: email only', async () => {
   assert.equal(sent.text.length, 0);
 });
 
-test('unreachable (no WhatsApp, no email): never held as asked, never cancelled', async () => {
+test('unreachable (no WhatsApp, no email): never held, never cancelled', async () => {
   const { d } = deps([thinOrder({ customer_email: '' })]);
   const out = await A.run(d, { enabled: true, template: '' });
   assert.equal(out.failed.length, 1);
   assert.equal((await A.getEntry('IC-CW-20261208-JLYA8', d)).state, 'unreachable');
+  assert.equal((await A.heldOrders(d)).size, 0);
   d.now = () => NOW + 30 * 3600e3;
-  const later = await A.run(d, { enabled: true, template: '' });
-  assert.equal(later.cancelled.length, 0);
+  assert.equal((await A.run(d, { enabled: true, template: '' })).cancelled.length, 0);
 });
 
-test('past the deadline: plain COD cancelled (incomplete_address); paid goes to the team', async () => {
-  const cod = thinOrder();
-  const paid = thinOrder({ id: 2, razorpay_order_id: 'IC-PAID', status: 'paid', razorpay_payment_id: 'pay_1', customer_phone: '919800000000' });
-  const { d, sent } = deps([cod, paid]);
+test('24 h after asking -- even at night -- the order is cancelled (incomplete_address)', async () => {
+  const { d, sent } = deps([thinOrder()]);
   await A.run(d, { enabled: true, template: 't', hours: 24 });
-  d.now = () => NOW + 25 * 3600e3;    // next day 13:00 IST
+  d.now = () => NOW + 23.9 * 3600e3;
+  assert.equal((await A.run(d, { enabled: true, template: 't', hours: 24 })).cancelled.length, 0);
+  d.now = () => NOW + 24.1 * 3600e3;   // 02:36 IST next night
   const out = await A.run(d, { enabled: true, template: 't', hours: 24 });
   assert.deepEqual(out.cancelled.map((c) => c.order), ['IC-CW-20261208-JLYA8']);
-  assert.deepEqual(out.team.map((t) => t.order), ['IC-PAID']);
   assert.equal(sent.cancel.length, 1);
-  assert.match(sent.queue[0], /IC-PAID/);
+  assert.equal((await A.heldOrders(d)).size, 0);
 });
 
-test('fixed before the deadline (track page / admin edit): closed, not cancelled', async () => {
+test('answered with something still incomplete, or booked on the XB panel: to the team, not cancelled', async () => {
+  const o = thinOrder();
+  const { d, sent } = deps([o]);
+  await A.run(d, { enabled: true, template: 't' });
+  o.customer_address = 'South Delhi, Delhi, 110062';
+  o.address_updated_by_customer_at = new Date(NOW + 3600e3).toISOString();
+  d.now = () => NOW + 25 * 3600e3;
+  const out = await A.run(d, { enabled: true, template: 't' });
+  assert.equal(out.cancelled.length, 0);
+  assert.match(out.team[0].why, /answered/);
+  assert.equal(sent.queue.length, 1);
+});
+
+test('fixed before the deadline (track page / admin edit): closed and released', async () => {
   const o = thinOrder();
   const { d, sent } = deps([o]);
   await A.run(d, { enabled: true, template: 't' });
@@ -134,20 +196,11 @@ test('fixed before the deadline (track page / admin edit): closed, not cancelled
   const out = await A.run(d, { enabled: true, template: 't' });
   assert.equal(out.fixed.length, 1);
   assert.equal(sent.cancel.length, 0);
-});
-
-test('deadline at night waits for 09:00 IST', async () => {
-  const { d, sent } = deps([thinOrder()]);
-  await A.run(d, { enabled: true, template: 't', hours: 12 });
-  d.now = () => NOW + 13 * 3600e3;    // 01:00 IST
-  const out = await A.run(d, { enabled: true, template: 't', hours: 12 });
-  assert.equal(out.cancelled.length, 0);
-  assert.equal(sent.cancel.length, 0);
+  assert.equal((await A.heldOrders(d)).size, 0);
 });
 
 test('WhatsApp reply: a full address is saved with the city/state/pincode we had', async () => {
-  const o = thinOrder();
-  const { d } = deps([o]);
+  const { d } = deps([thinOrder()]);
   await A.run(d, { enabled: true, template: 't' });
   const entry = await A.findOpen('9876543210', d);
   assert.ok(entry);
@@ -157,9 +210,10 @@ test('WhatsApp reply: a full address is saved with the city/state/pincode we had
   assert.equal(r.handled, true);
   assert.equal(saved, 'H.No 45, Gali No 3, Sangam Vihar near Hanuman Mandir, South Delhi, Delhi, 110062');
   assert.equal(await A.findOpen('9876543210', d), null);
+  assert.equal((await A.heldOrders(d)).size, 0);
 });
 
-test('WhatsApp reply: still thin -> asked again; questions and cancels go to the assistant', async () => {
+test('WhatsApp reply: still incomplete -> asked again; questions and cancels go to the assistant', async () => {
   const { d } = deps([thinOrder()]);
   await A.run(d, { enabled: true, template: 't' });
   const entry = await A.findOpen('9876543210', d);
@@ -170,16 +224,19 @@ test('WhatsApp reply: still thin -> asked again; questions and cancels go to the
   assert.equal((await A.handleReply(d, 'ok', entry)).handled, false);
 });
 
-test('booking hold only while the switch is on, for recent non-replacement orders', () => {
+test('booking hold: switch on, plain COD, asked (or thin and just placed); never paid', () => {
   const prev = process.env.ADDRESS_ASK;
   try {
     const o = thinOrder({ created_at: new Date().toISOString() });
+    const held = new Set(['IC-HELD']);
     process.env.ADDRESS_ASK = '';
-    assert.equal(A.holdReason(o), null);
+    assert.equal(A.holdReason(o, held), null);
     process.env.ADDRESS_ASK = 'on';
-    assert.match(A.holdReason(o), /no house\/street/);
-    assert.equal(A.holdReason({ ...o, razorpay_order_id: 'IC-R-20261208-AB' }), null);
-    assert.equal(A.holdReason({ ...o, customer_address: 'B-12, Sector 5, Noida, Uttar Pradesh, 201301' }), null);
-    assert.equal(A.holdReason({ ...o, created_at: new Date(Date.now() - 20 * 86400e3).toISOString() }), null);
+    assert.match(A.holdReason(o, held), /full delivery address/);
+    assert.match(A.holdReason({ ...o, razorpay_order_id: 'IC-HELD', customer_address: 'Kharadi, Pune, Maharashtra, 411014', created_at: '2026-12-01T00:00:00Z' }, held), /full delivery address/);
+    assert.equal(A.holdReason({ ...o, status: 'paid', razorpay_payment_id: 'pay_1' }, held), null);
+    assert.equal(A.holdReason({ ...o, razorpay_order_id: 'IC-R-20261208-AB' }, held), null);
+    assert.equal(A.holdReason({ ...o, customer_address: 'B-12, Sector 5, Noida, Uttar Pradesh, 201301' }, held), null);
+    assert.equal(A.holdReason({ ...o, created_at: new Date(Date.now() - 5 * 86400e3).toISOString() }, held), null);
   } finally { process.env.ADDRESS_ASK = prev || ''; }
 });

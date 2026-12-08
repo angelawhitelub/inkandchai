@@ -1,51 +1,57 @@
 /**
- * Thin delivery address: ask the customer for the full one, cancel if they
- * never give it.
+ * Missing, too short or fake-looking delivery address on a COD order: ask the
+ * customer for the full one, hold the order, cancel it if the address does
+ * not come within 24 hours.
  *
  * Owner, 9 Dec 2026 (an order to "New Delhi 110062, Delhi, South Delhi, Delhi,
- * 110062"): "such type of orders should be auto confirmed from the customer
- * and auto cancelled if they dont respond in a specific time frame by
- * providing complete address."
+ * 110062"): "it should be only be implemented for cod orders. customer shall
+ * respond before order gets shipped. order shall be on hold if customer does
+ * not respond. it should not be shipped. cancel it as soon 24 hours reaches.
+ * also implement address checking via the existing delivered orders addresses
+ * to create a smarter program to catch potential fake addresses or missing
+ * addresses."
  *
- *   1. An open, unbooked order whose address is thin (utils/address-thin) is
- *      asked once, by WhatsApp and email, for the full address -- with the
- *      deadline and the track link where they can correct it themselves.
+ *   1. A plain COD order (nothing paid, not Pay Later, no AWB) whose address
+ *      utils/address-risk calls missing / short / fake is asked once, any time
+ *      of day (they have just ordered), by WhatsApp and email, with the
+ *      deadline and the track link where they can correct it. Skipped when the
+ *      same phone already had an order delivered to the same address.
  *      While asked, no courier path books it (utils/booking-guard).
  *   2. Their WhatsApp reply, if it is a usable address, is saved onto the
  *      order (whatsapp-bot -> handleReply); a fix on the track page or by
  *      admin "Edit details" counts the same. The order then books as normal.
- *   3. Still thin at the deadline (ADDRESS_ASK_HOURS, default 24, and only
- *      09:00-21:00 IST): plain cash on delivery is cancelled, reason
- *      incomplete_address (which sends the address-cancellation email and
- *      WhatsApp). Anything with money paid, Pay Later, or a customer who did
- *      answer with another thin address goes to the Bot Inbox agent queue --
- *      a refund is a person's decision. Never cancelled if no message reached
- *      them.
+ *   3. Still not fixed ADDRESS_ASK_HOURS (default 24) after asking: cancelled
+ *      at once, reason incomplete_address (the address-cancellation email and
+ *      WhatsApp go out). If they did answer with something still incomplete,
+ *      or the order is booked on the XpressBees panel, it goes to the Bot
+ *      Inbox agent queue instead. Never cancelled if no message reached them.
  *
- * Switch: ADDRESS_ASK=on (Worker secret). Off: nothing is sent, nothing is
- * held, nothing is cancelled.
+ * Switch: ADDRESS_ASK=on (Worker secret). Off: nothing is sent, held or
+ * cancelled.
  *
  * WhatsApp: WHATSAPP_ADDRESS_INCOMPLETE_TEMPLATE (approved UTILITY template,
  * {{1}} first name, {{2}} order id, {{3}} the address as typed, {{4}} track
  * link). Without it WhatsApp reaches only customers who messaged us in the
  * last 23 h; the email always goes.
  *
- * State: KV store "addr-ask", key = order id:
- *   { order, phone, asked_at, deadline, via: {whatsapp, email}, state:
+ * State: KV store "addr-ask": key = order id
+ *   { order, phone, risk, asked_at, deadline, via: {whatsapp, email}, state:
  *     asked|fixed|cancelled|team|unreachable, address_before, address_after,
  *     closed_at, note }
- * and "p:<last 10 digits of phone>" -> order id, for the bot.
+ * "p:<last 10 digits>" -> order id (for the bot), "open" -> { id: deadline }
+ * (for the booking guard), "model" -> the delivered-address model.
  */
 'use strict';
 
 const { thinAddress } = require('./address-thin');
+const { addressRisk, buildModel, addressKey, words } = require('./address-risk');
 
 const STORE = 'addr-ask';
-const SETTLE_MS = 20 * 60e3;          // let the order confirmation go first
+const SETTLE_MS = 10 * 60e3;          // let the order confirmation go first
+const MODEL_MAX_AGE_MS = 24 * 3600e3;
 const LOOKBACK_MS = 4 * 86400e3;      // only orders placed in the last 4 days are asked
 const WINDOW_MS = 23 * 3600e3;        // WhatsApp's 24 h service window, with a margin
 const MAX_PER_RUN = 30;
-const OPEN_STATUSES = ['cod_pending', 'cod_awaiting_confirmation', 'paid', 'confirmed', 'processing', 'partial_cod_pending'];
 const COD_OPEN = ['cod_pending', 'cod_awaiting_confirmation'];
 
 const last10 = (p) => String(p || '').replace(/\D/g, '').slice(-10);
@@ -60,10 +66,6 @@ function askHours(raw = process.env.ADDRESS_ASK_HOURS) {
   return Number.isFinite(h) && h >= 2 && h <= 168 ? h : 24;
 }
 function askTemplate() { return String(process.env.WHATSAPP_ADDRESS_INCOMPLETE_TEMPLATE || '').trim(); }
-function daytimeIST(now = Date.now()) {
-  const h = new Date(now + 330 * 60000).getUTCHours();
-  return h >= 9 && h < 21;
-}
 
 function kvStore(deps = {}) {
   if (deps.store) return deps.store;
@@ -77,6 +79,43 @@ async function putEntry(entry, deps = {}) {
   const store = kvStore(deps);
   await store.setJSON(upper(entry.order), entry, { ttl: 30 * 86400 });
   if (entry.phone && entry.state === 'asked') await store.set(`p:${entry.phone}`, upper(entry.order), { ttl: 14 * 86400 });
+  // The orders on hold, for the booking guard.
+  let open = {};
+  try { open = (await store.get('open', { type: 'json' })) || {}; } catch { open = {}; }
+  if (entry.state === 'asked') open[upper(entry.order)] = entry.deadline;
+  else delete open[upper(entry.order)];
+  await store.setJSON('open', open, { ttl: 30 * 86400 });
+}
+
+/** Order ids held for their address right now. Empty on any error (fails open). */
+async function heldOrders(deps = {}) {
+  try { return new Set(Object.keys((await kvStore(deps).get('open', { type: 'json' })) || {})); } catch { return new Set(); }
+}
+
+/** The delivered-address model: from KV, rebuilt from delivered orders once a day. */
+async function loadModel(deps = {}, { rebuild = true } = {}) {
+  if (deps.model !== undefined) return deps.model;
+  const store = kvStore(deps);
+  let model = null;
+  try { model = await store.get('model', { type: 'json' }); } catch { model = null; }
+  const now = deps.now ? deps.now() : Date.now();
+  if (rebuild && deps.db && (!model || now - Date.parse(model.built_at) > MODEL_MAX_AGE_MS)) {
+    try {
+      const addresses = [];
+      for (let from = 0; from < 200000; from += 1000) {
+        const { data, error } = await deps.db.from('orders').select('customer_address').eq('status', 'delivered')
+          .order('created_at', { ascending: true }).range(from, from + 999);
+        if (error) throw new Error(error.message);
+        for (const o of data || []) addresses.push(o.customer_address);
+        if (!data || data.length < 1000) break;
+      }
+      if (addresses.length >= 500) {
+        model = buildModel(addresses);
+        await store.setJSON('model', model, { ttl: 14 * 86400 });
+      }
+    } catch (e) { console.warn('[address-ask] model rebuild failed:', e.message); }
+  }
+  return model;
 }
 
 function isPayLater(o) {
@@ -90,20 +129,27 @@ function isPlainCod(o) {
 function isReplacement(o) {
   return /^IC-R-/i.test(idOf(o)) || String(o.source || '').toLowerCase() === 'replacement';
 }
-function isOpenUnbooked(o) {
-  return OPEN_STATUSES.includes(String(o.status || '').toLowerCase())
-    && !String(o.tracking_id || '').trim() && !o.shipped_at;
-}
 
 /** Should this order be asked now? Returns null or the reason it is skipped. */
 function askable(o, now) {
-  if (!isOpenUnbooked(o)) return 'not open or already booked';
+  if (!isPlainCod(o)) return 'not plain cash on delivery';
+  if (String(o.tracking_id || '').trim() || o.shipped_at) return 'already booked';
   if (isReplacement(o)) return 'replacement order';
   const created = Date.parse(o.created_at) || 0;
-  if (now - created < SETTLE_MS) return 'placed under 20 min ago; next run';
+  if (now - created < SETTLE_MS) return 'placed under 10 min ago; next run';
   if (now - created > LOOKBACK_MS) return 'placed over 4 days ago';
-  if (!thinAddress(o.customer_address).thin) return 'address is complete';
   return null;
+}
+
+/** Delivered to this phone at this same address before: the courier found them. */
+async function deliveredHereBefore(db, o) {
+  const t = last10(o.customer_phone);
+  if (t.length !== 10) return false;
+  const { data, error } = await db.from('orders').select('customer_address')
+    .in('customer_phone', [`91${t}`, t, `+91${t}`]).eq('status', 'delivered').limit(20);
+  if (error || !data) return false;
+  const k = addressKey(o.customer_address);
+  return data.some((d) => addressKey(d.customer_address) === k);
 }
 
 const firstName = (o) => String(o.customer_name || '').trim().split(/\s+/)[0] || 'there';
@@ -150,7 +196,7 @@ async function lastInboundAt(db, phone) {
 }
 
 /**
- * One run. deps { db, store, now(), sendTemplate({to, template, params}),
+ * One run. deps { db, store, now(), model?, sendTemplate({to, template, params}),
  *   sendText(to, text), sendEmail({to, subject, html}), isOptedOut(db, phone),
  *   logMessage(phone, text), cancelCod(order, note) -> bool,
  *   xbBooked(order) -> bool, queue(phone, reason, text) }
@@ -163,14 +209,15 @@ async function run(deps, opts = {}) {
   const on = opts.enabled != null ? opts.enabled : enabled();
   const hours = opts.hours || askHours();
   const template = opts.template != null ? opts.template : askTemplate();
-  const day = daytimeIST(now);
-  const out = { dry_run: dryRun, enabled: on, hours, template: template || null, daytime: day, asked: [], would_ask: [], fixed: [], cancelled: [], would_cancel: [], team: [], waiting: [], skipped: [], failed: [] };
+  const out = { dry_run: dryRun, enabled: on, hours, template: template || null, asked: [], would_ask: [], fixed: [], cancelled: [], would_cancel: [], team: [], waiting: [], skipped: [], failed: [] };
   if (!on && !dryRun) return { ...out, note: 'ADDRESS_ASK is off' };
+  const model = await loadModel(deps);
+  out.model = model ? { built_at: model.built_at, addresses: model.addresses } : null;
 
   const since = new Date(now - LOOKBACK_MS - 10 * 86400e3).toISOString();
   const { data, error } = await db.from('orders')
     .select('id,razorpay_order_id,status,created_at,customer_name,customer_phone,customer_email,customer_address,tracking_id,shipped_at,razorpay_payment_id,source,cart_items,address_updated_by_customer_at,amount_paise')
-    .in('status', OPEN_STATUSES).gte('created_at', since).order('created_at', { ascending: true }).limit(3000);
+    .in('status', COD_OPEN).gte('created_at', since).order('created_at', { ascending: true }).limit(3000);
   if (error) throw new Error(`orders: ${error.message}`);
 
   for (const o of data || []) {
@@ -179,29 +226,30 @@ async function run(deps, opts = {}) {
 
     // ── Already asked: fixed, still waiting, or past the deadline ───────────
     if (entry && entry.state === 'asked') {
-      if (!thinAddress(o.customer_address).thin) {
+      const r = addressRisk(o.customer_address, model);
+      if (!r.risk) {
         out.fixed.push({ order: id });
         if (!dryRun) await putEntry({ ...entry, state: 'fixed', address_after: addressShown(o), closed_at: new Date(now).toISOString() }, deps);
         continue;
       }
-      if (now < Date.parse(entry.deadline)) { out.waiting.push({ order: id, deadline: entry.deadline }); continue; }
-      if (!day) { out.waiting.push({ order: id, deadline: entry.deadline, note: 'deadline passed; acts at 09:00 IST' }); continue; }
-      if (!isOpenUnbooked(o)) continue;
-      const answered = o.address_updated_by_customer_at && Date.parse(o.address_updated_by_customer_at) > Date.parse(entry.asked_at);
-      let cod = isPlainCod(o) && !answered;
-      if (cod && deps.xbBooked) {
+      if (now < Date.parse(entry.deadline)) { out.waiting.push({ order: id, risk: entry.risk, deadline: entry.deadline }); continue; }
+      if (String(o.tracking_id || '').trim() || o.shipped_at) continue;
+      const answered = (o.address_updated_by_customer_at && Date.parse(o.address_updated_by_customer_at) > Date.parse(entry.asked_at))
+        || addressKey(o.customer_address) !== addressKey(entry.address_before);
+      let why = answered ? 'they answered, but the address is still incomplete' : '';
+      if (!why && isPlainCod(o) && deps.xbBooked) {
         const booked = await deps.xbBooked(o).catch(() => true);   // unreadable panel: treat as booked
-        if (booked) cod = false;
+        if (booked) why = 'already booked on the XpressBees panel';
       }
-      if (cod) {
+      if (!why && !isPlainCod(o)) why = 'no longer plain cash on delivery';
+      if (!why) {
         if (dryRun) { out.would_cancel.push({ order: id, asked_at: entry.asked_at }); continue; }
-        const ok = await deps.cancelCod(o, `No complete delivery address given within ${hours} h of asking (asked ${entry.asked_at.slice(0, 16)}Z)`);
+        const ok = await deps.cancelCod(o, `No complete delivery address within ${hours} h of asking (asked ${entry.asked_at.slice(0, 16)}Z)`);
         if (ok) {
           out.cancelled.push({ order: id });
           await putEntry({ ...entry, state: 'cancelled', closed_at: new Date(now).toISOString() }, deps);
         } else out.failed.push({ order: id, error: 'cancel failed; next run' });
       } else {
-        const why = answered ? 'answered with an address that is still incomplete' : isPlainCod(o) ? 'booked on the XpressBees panel' : 'paid or part paid (a refund is your call)';
         out.team.push({ order: id, why });
         if (!dryRun) {
           if (deps.queue) await deps.queue(o.customer_phone, `Address still incomplete after ${hours} h: ${id} (${why})`, addressShown(o)).catch(() => {});
@@ -213,9 +261,10 @@ async function run(deps, opts = {}) {
     if (entry) continue;   // fixed / cancelled / team / unreachable: asked once only
 
     // ── Not asked yet ────────────────────────────────────────────────────────
-    const skip = askable(o, now);
-    if (skip) continue;
-    if (!day) { out.skipped.push({ order: id, reason: 'outside 09:00-21:00 IST; next daytime run' }); continue; }
+    if (askable(o, now)) continue;
+    const r = addressRisk(o.customer_address, model);
+    if (!r.risk) continue;
+    if (await deliveredHereBefore(db, o).catch(() => false)) { out.skipped.push({ order: id, reason: 'delivered to this phone at this address before' }); continue; }
     const optedOut = deps.isOptedOut ? await deps.isOptedOut(db, o.customer_phone).catch(() => false) : false;
     let wa = '';
     if (!optedOut && last10(o.customer_phone).length === 10) {
@@ -224,28 +273,28 @@ async function run(deps, opts = {}) {
     }
     const email = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(o.customer_email || '').trim()) ? String(o.customer_email).trim() : '';
     const deadline = new Date(now + hours * 3600e3).toISOString();
-    if (dryRun) { out.would_ask.push({ order: id, address: addressShown(o), whatsapp: wa || null, email: !!email, cod: isPlainCod(o) }); continue; }
+    if (dryRun) { out.would_ask.push({ order: id, risk: r.risk, why: r.why, address: addressShown(o), whatsapp: wa || null, email: !!email }); continue; }
     if (out.asked.length + out.failed.length >= MAX_PER_RUN) { out.skipped.push({ order: id, reason: 'per-run cap; next run' }); continue; }
 
     const via = { whatsapp: null, email: false };
     if (wa === 'template') {
-      const r = await deps.sendTemplate({ to: o.customer_phone, template, params: askParams(o) }).catch((e) => ({ ok: false, error: e.message }));
-      if (r && r.ok) via.whatsapp = 'template';
+      const res = await deps.sendTemplate({ to: o.customer_phone, template, params: askParams(o) }).catch((e) => ({ ok: false, error: e.message }));
+      if (res && res.ok) via.whatsapp = 'template';
     } else if (wa === 'text') {
-      const r = await deps.sendText(o.customer_phone, askText(o, deadline)).catch((e) => ({ ok: false, error: e.message }));
-      if (r && r.ok) via.whatsapp = 'text';
+      const res = await deps.sendText(o.customer_phone, askText(o, deadline)).catch((e) => ({ ok: false, error: e.message }));
+      if (res && res.ok) via.whatsapp = 'text';
     }
     if (via.whatsapp && deps.logMessage) await deps.logMessage(o.customer_phone, askText(o, deadline)).catch(() => {});
     if (email) {
-      const r = await deps.sendEmail({ to: email, ...askEmail(o, deadline) }).catch(() => ({ ok: false }));
-      via.email = !!(r && r.ok !== false);
+      const res = await deps.sendEmail({ to: email, ...askEmail(o, deadline) }).catch(() => ({ ok: false }));
+      via.email = !!(res && res.ok !== false);
     }
     const reached = !!(via.whatsapp || via.email);
     await putEntry({
-      order: id, phone: last10(o.customer_phone), asked_at: new Date(now).toISOString(), deadline, via,
+      order: id, phone: last10(o.customer_phone), risk: r.risk, why: r.why, asked_at: new Date(now).toISOString(), deadline, via,
       state: reached ? 'asked' : 'unreachable', address_before: addressShown(o),
     }, deps);
-    if (reached) out.asked.push({ order: id, via });
+    if (reached) out.asked.push({ order: id, risk: r.risk, via });
     else out.failed.push({ order: id, error: 'neither WhatsApp nor email reached them; not held, not cancelled' });
   }
   return out;
@@ -284,12 +333,16 @@ async function handleReply(deps, text, entry) {
   const raw = String(text || '').trim();
   if (raw.length < 12 || NOT_AN_ADDRESS.test(raw)) return { handled: false };
   const { data: o, error } = await deps.db.from('orders')
-    .select('id,razorpay_order_id,status,customer_address,tracking_id,shipped_at,customer_name')
+    .select('id,razorpay_order_id,status,customer_address,tracking_id,shipped_at,customer_name,razorpay_payment_id')
     .eq('razorpay_order_id', entry.order).maybeSingle();
   if (error || !o) return { handled: false };
-  if (!isOpenUnbooked(o)) return { handled: false };
+  if (!COD_OPEN.includes(String(o.status || '').toLowerCase()) || String(o.tracking_id || '').trim() || o.shipped_at) return { handled: false };
   const address = addressFromReply(raw, o.customer_address);
-  if (thinAddress(address).thin) {
+  // Usable: nothing missing now, or it adds a house number / words the old one did not have.
+  const before = new Set(words(thinAddress(o.customer_address).left));
+  const added = words(thinAddress(address).left).filter((w) => !before.has(w));
+  const usable = !thinAddress(address).thin && (!addressRisk(address, deps.model || null).risk || added.some((w) => /\d/.test(w)) || added.length >= 2);
+  if (!usable) {
     return { handled: true, reply: 'Thank you! That still looks incomplete. Please send the full address in one message: house/flat number, street or building, area, and a nearby landmark.' };
   }
   const ok = await deps.updateAddress(o, address);
@@ -302,21 +355,26 @@ async function handleReply(deps, text, entry) {
 
 function contextFor(entry) {
   if (!entry) return '';
-  return `WAITING FOR ADDRESS: we asked this customer for their full delivery address for order ${entry.order} (the one on the order has no house/street). `
+  return `WAITING FOR ADDRESS: we asked this customer for their full delivery address for order ${entry.order} (the one on the order is incomplete; it is on hold until they send it, and cancelled if it does not come by ${deadlineText(entry.deadline)} IST). `
     + 'If they send an address, ask for it in one message with house/flat number, street, area and landmark. Do not promise to cancel or refund.';
 }
 
-/** For booking-guard: is this order held for its address? */
-function holdReason(order, now = Date.now()) {
-  if (!enabled() || !order || isReplacement(order)) return null;
-  // Orders older than the ask window were never asked: booked as before.
+/**
+ * For booking-guard: is this order held for its address? `held` = heldOrders().
+ * Also holds a thin COD address not asked yet (placed minutes ago), so the
+ * 9 PM auto-ship cannot slip it out before the ask.
+ */
+function holdReason(order, held = new Set(), now = Date.now()) {
+  if (!enabled() || !order || isReplacement(order) || !isPlainCod(order)) return null;
+  const id = upper(idOf(order));
+  const reason = 'waiting for the customer\'s full delivery address (asked on WhatsApp/email; cancelled if it does not come in time) -- or fix it with Edit details';
+  if (held.has(id)) return reason;
   const created = Date.parse(order.created_at) || 0;
-  if (created && now - created > LOOKBACK_MS + (askHours() + 24) * 3600e3) return null;
-  if (!thinAddress(order.customer_address).thin) return null;
-  return 'the delivery address has no house/street; the customer has been (or will be) asked for it -- fix it with Edit details, or wait for their reply';
+  if (created && now - created < SETTLE_MS + 30 * 60e3 && thinAddress(order.customer_address).thin) return reason;
+  return null;
 }
 
 module.exports = {
-  STORE, enabled, askHours, daytimeIST, askable, askParams, askText, askEmail, run, findOpen, handleReply,
-  addressFromReply, contextFor, holdReason, isPlainCod, getEntry, putEntry,
+  STORE, enabled, askHours, askable, askParams, askText, askEmail, run, findOpen, handleReply,
+  addressFromReply, contextFor, holdReason, heldOrders, loadModel, isPlainCod, getEntry, putEntry,
 };

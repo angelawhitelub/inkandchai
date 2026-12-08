@@ -176,13 +176,16 @@ async function bookingGuard({ courier, released = [], deps = {} } = {}) {
   if (dupLoader) {
     try { dups = (await dupLoader()) || new Map(); } catch (e) { console.warn('[booking-guard] duplicate check skipped:', e.message); }
   }
+  // Orders held while the customer is asked for a full address (utils/address-ask).
+  let addrHeld = new Set();
+  if (!deps.panelOrders) addrHeld = await require('./address-ask').heldOrders().catch(() => new Set());
   const check = (order, opts) => {
     const block = blockReason(order, courier, index.get(baseOrderNumber(orderKey(order))), releasedSet, opts);
     if (block || (opts && opts.rebookingAwb)) return block;
     const d = dups.get(orderKey(order).toUpperCase());
     if (d) return { kind: 'possible_duplicate', reason: require('./duplicate-orders').holdReason(d), of: d.of };
     // Thin address while the customer is asked for the full one (utils/address-ask).
-    const thin = require('./address-ask').holdReason(order);
+    const thin = require('./address-ask').holdReason(order, addrHeld);
     return thin ? { kind: 'address_incomplete', reason: thin } : null;
   };
   check.panelRows = index.size;
