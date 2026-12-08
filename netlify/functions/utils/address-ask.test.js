@@ -275,3 +275,13 @@ test('buttons: Cancel order on a parcel already booked on the XB panel goes to t
   assert.equal(sent.cancel.length, 0);
   assert.equal(sent.queue.length, 1);
 });
+
+test('asked by email only before the template existed: WhatsApp template sent once it does', async () => {
+  const { d, sent } = deps([thinOrder()]);
+  await A.run(d, { enabled: true, template: '' });
+  assert.equal(sent.template.length, 0);
+  const out = await A.run(d, { enabled: true, template: 'address_incomplete' });
+  assert.equal(out.late_whatsapp[0].ok, true);
+  await A.run(d, { enabled: true, template: 'address_incomplete' });
+  assert.equal(sent.template.length, 1);
+});

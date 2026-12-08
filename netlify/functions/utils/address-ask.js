@@ -233,7 +233,19 @@ async function run(deps, opts = {}) {
         if (!dryRun) await putEntry({ ...entry, state: 'fixed', address_after: addressShown(o), closed_at: new Date(now).toISOString() }, deps);
         continue;
       }
-      if (now < Date.parse(entry.deadline)) { out.waiting.push({ order: id, risk: entry.risk, deadline: entry.deadline }); continue; }
+      if (now < Date.parse(entry.deadline)) {
+        // Asked by email only (no template yet then): send the WhatsApp once it is approved.
+        if (template && !(entry.via && entry.via.whatsapp) && !dryRun && last10(o.customer_phone).length === 10
+          && !(deps.isOptedOut && await deps.isOptedOut(db, o.customer_phone).catch(() => false))) {
+          const res = await deps.sendTemplate({ to: o.customer_phone, template, params: askParams(o) }).catch((e) => ({ ok: false, error: e.message }));
+          const via = { ...(entry.via || {}), whatsapp: res && res.ok ? 'template-late' : null, whatsapp_error: res && res.ok ? undefined : String((res && (res.data?.error?.message || res.error)) || 'failed').slice(0, 160) };
+          if (res && res.ok && deps.logMessage) await deps.logMessage(o.customer_phone, askText(o, entry.deadline)).catch(() => {});
+          if (res && res.ok) { entry.via = via; await putEntry(entry, deps); }
+          out.late_whatsapp = [...(out.late_whatsapp || []), { order: id, ok: !!(res && res.ok), error: via.whatsapp_error }];
+        }
+        out.waiting.push({ order: id, risk: entry.risk, deadline: entry.deadline, via: entry.via });
+        continue;
+      }
       if (String(o.tracking_id || '').trim() || o.shipped_at) continue;
       const answered = (o.address_updated_by_customer_at && Date.parse(o.address_updated_by_customer_at) > Date.parse(entry.asked_at))
         || addressKey(o.customer_address) !== addressKey(entry.address_before);
