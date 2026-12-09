@@ -335,3 +335,30 @@ test('several asked in one run are all held, even when the store serves a stale 
   stale = false;
   assert.equal((await A.heldOrders(d)).size, 3);
 });
+
+test('reply: a question or chat is never saved as the address', async () => {
+  for (const t of ['Is this trustworthy', 'Are you genuine seller', 'I already gave the address to you', 'My order of 2 books not received', 'okay thank you so much', 'Please deliver it soon bhai', 'I want to order another book']) assert.equal(A.readsLikeAddress(t), false, t);
+  for (const t of ['House 12/34, Pincode 274502, Post Lar, Village ramnagar nai masjid', 'H.No 45, Gali No 3\nSangam Vihar near Hanuman Mandir', 'My address is H.No 4-12, Sai Colony, near temple', 'Narsingi traffic police station back side', 'Ramnagar, Post Lar, Salempur', '4-7/2 Srinivasa Residency Kondapur', 'flat 12 green towers baner']) assert.equal(A.readsLikeAddress(t), true, t);
+  const { d } = deps([thinOrder()]);
+  await A.run(d, { enabled: true, template: 't' });
+  const entry = await A.findOpen('9876543210', d);
+  let saved = null;
+  d.updateAddress = async (_o, a) => { saved = a; return true; };
+  assert.equal((await A.handleReply(d, 'Is this trustworthy', entry)).handled, false);
+  assert.equal(saved, null);
+  assert.equal((await A.findOpen('9876543210', d)).state, 'asked');
+});
+
+test('closed as fixed but incomplete again: waits again without another message', async () => {
+  const o = thinOrder();
+  const { d, sent } = deps([o]);
+  await A.run(d, { enabled: true, template: 't' });
+  const full = o.customer_address; o.customer_address = 'B-12, Sector 5, Noida, Uttar Pradesh, 201301';
+  assert.equal((await A.run(d, { enabled: true, template: 't' })).fixed.length, 1);
+  o.customer_address = full;
+  const out = await A.run(d, { enabled: true, template: 't' });
+  assert.equal(out.reopened.length, 1);
+  assert.equal(sent.template.length, 1);
+  assert.ok((await A.heldOrders(d)).has(o.razorpay_order_id));
+  assert.equal((await A.run(d, { enabled: true, template: 't' })).waiting.length, 1);
+});

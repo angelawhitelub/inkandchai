@@ -140,13 +140,13 @@ function isReplacement(o) {
 }
 
 /** Should this order be asked now? Returns null or the reason it is skipped. */
-function askable(o, now) {
+function askable(o, now, { anyAge = false } = {}) {
   if (!isPlainCod(o)) return 'not plain cash on delivery';
   if (String(o.tracking_id || '').trim() || o.shipped_at) return 'already booked';
   if (isReplacement(o)) return 'replacement order';
   const created = Date.parse(o.created_at) || 0;
   if (now - created < SETTLE_MS) return 'placed under 10 min ago; next run';
-  if (now - created > LOOKBACK_MS) return 'placed over 4 days ago';
+  if (!anyAge && now - created > LOOKBACK_MS) return 'placed over 4 days ago';
   return null;
 }
 
@@ -282,6 +282,14 @@ async function run(deps, opts = {}) {
       }
       continue;
     }
+    // Closed as fixed, but the address is incomplete again (a wrong save put
+    // right by the team): wait again, on hold; no second message.
+    if (entry && entry.state === 'fixed' && !askable(o, now, { anyAge: true }) && addressRisk(o.customer_address, model).risk) {
+      out.reopened = [...(out.reopened || []), { order: id }];
+      const deadline = new Date(Math.max(Date.parse(entry.deadline) || 0, now + 12 * 3600e3)).toISOString();
+      if (!dryRun) await putEntry({ ...entry, state: 'asked', deadline, reopened_at: new Date(now).toISOString() }, deps);
+      continue;
+    }
     if (entry) continue;   // fixed / cancelled / team / unreachable: asked once only
 
     // ── Not asked yet ────────────────────────────────────────────────────────
@@ -393,6 +401,23 @@ const isOwnButton = (t) => [BUTTON_ADDRESS, BUTTON_CANCEL].map((b) => b.toLowerC
 
 const NOT_AN_ADDRESS = /\b(cancel|refund|return|why|who|what|kab|kyu|kyon|kaise|nahi|don'?t|dont|wrong number|stop)\b|\?/i;
 
+// "Is this trustworthy" was saved as an address (24P8N, 9 Dec): a reply counts
+// as one only when it reads like one.
+const PLACE_WORD = /\b(h\.?\s?no|house|flat|plot|door|room|shop|floor|building|bldg|apartments?|apt|residency|towers?|society|road|rd|street|st|lane|gali|galli|marg|chowk|cross|main|near|opp|opposite|behind|beside|next to|village|vill|gaon|gram|post|po|ps|thana|tehsil|taluka|mandal|dist|district|ward|block|sector|phase|colony|nagar|vihar|enclave|layout|puram|pura|pur|mohalla|para|bazar|bazaar|market|temple|mandir|masjid|school|college|hospital|station|office|pin ?code|landmark)\b/i;
+const CHAT_WORD = /\b(is|are|am|was|it|this|that|you|your|yours|u|i|we|trust\w*|genuine|fake|fraud|scam|real|legit|safe|original|order|orders|book|books|parcel|deliver\w*|received?|send|sent|give|when|how|will|can|should|already|want|need|ok|okay|yes|thanks?|thank|hello|hi|hai|hain|kya|mera|mujhe|aap|bhai|sir|madam|paid|pay\w*|money|price|cod)\b/gi;
+function readsLikeAddress(text) {
+  const raw = String(text || '').trim();
+  const chat = (raw.match(CHAT_WORD) || []).length;
+  const place = PLACE_WORD.test(raw);
+  const digit = /\d/.test(raw);
+  const pieces = raw.split(/[,\n]+/).map((x) => x.trim()).filter(Boolean).length;
+  if (digit && (place || pieces >= 2)) return true;       // "My address is H.No 4, ..." still counts
+  if (chat >= 2) return false;
+  if (digit) return chat === 0;
+  if (chat) return place && pieces >= 2;
+  return place || pieces >= 2;
+}
+
 /**
  * deps { db, store, now(), updateAddress(order, address) -> bool,
  *        cancelCod(order, note) -> bool, xbBooked(order) -> bool, queue(phone, reason, text) }
@@ -407,6 +432,7 @@ async function handleReply(deps, text, entry) {
   }
   const tappedCancel = button === BUTTON_CANCEL.toLowerCase();
   if (!tappedCancel && (raw.length < 12 || NOT_AN_ADDRESS.test(raw))) return { handled: false };
+  if (!tappedCancel && !readsLikeAddress(raw)) return { handled: false };   // the assistant answers, and still knows what we are waiting for
   const { data: o, error } = await deps.db.from('orders')
     .select('id,razorpay_order_id,status,customer_address,tracking_id,shipped_at,customer_name,razorpay_payment_id,customer_phone')
     .eq('razorpay_order_id', entry.order).maybeSingle();
@@ -467,5 +493,5 @@ function holdReason(order, held = new Set(), now = Date.now()) {
 
 module.exports = {
   STORE, BUTTON_ADDRESS, BUTTON_CANCEL, isOwnButton, enabled, askHours, askable, askParams, askText, askEmail, run, findOpen, handleReply,
-  addressFromReply, contextFor, holdReason, heldOrders, loadModel, askNow, isPlainCod, getEntry, putEntry,
+  addressFromReply, readsLikeAddress, contextFor, holdReason, heldOrders, loadModel, askNow, isPlainCod, getEntry, putEntry,
 };
