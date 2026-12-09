@@ -182,12 +182,12 @@ test('an empty NimbusPost wallet stops its booking; a NimbusPost failure never l
   assert.match(auto.summaryLines(down.job).join('\n'), /NimbusPost shipping: .*NimbusPost down/);
 });
 
-test('Amazon channel orders: listed from 9 Dec IST without our order/guard, priced and booked without Ekart, nothing saved here', async () => {
+test('Amazon channel orders: listed from 8 Dec IST without our order/guard, priced and booked without Ekart, nothing saved here', async () => {
   const row = (id, num, extra = {}) => ({ order_id: id, order_number: num, status_tab: 'new', payment_mode: 'Prepaid', total_amount: 399, order_date: '2026-12-09T05:00:00Z', shipping_address: { pincode: 560001 }, package: { weight: 0.4 }, ...extra });
   const rows = [
     row('m1', '403-1234567-1234567', { channel_type: 'amazon' }),
     row('m2', '171-7654321-7654321'),                                             // Amazon number, channel unnamed
-    row('m3', '402-1111111-2222222', { channel_type: 'amazon', order_date: '2026-12-08T10:00:00Z' }),   // before 9 Dec IST
+    row('m3', '402-1111111-2222222', { channel_type: 'amazon', order_date: '2026-12-07T10:00:00Z' }),   // before 8 Dec IST
     row('m4', '405-9999999-9999999', { channel_type: 'amazon', shipment: { awb: 'X' } }),
   ];
   const supabase = { from: () => ({ select: () => ({ in: async () => ({ data: [], error: null }) }) }) };

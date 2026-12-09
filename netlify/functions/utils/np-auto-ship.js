@@ -37,7 +37,8 @@ const PREFERRED = [
 // nimbuspost from today onwards ... no amazon order shall be shipped via ekart
 // since amazon does not accept ekart awb". They are not in our orders table,
 // so no booking guard / AWB save / customer message: Amazon tells its buyer.
-const AMAZON_FROM = Date.parse('2026-12-08T18:30:00Z');   // 9 Dec 2026 00:00 IST
+// Owner, same night: the 75 from 8 Dec too.
+const AMAZON_FROM = Date.parse('2026-12-07T18:30:00Z');   // 8 Dec 2026 00:00 IST
 const AMAZON_NEVER = new Set(['ekart']);
 const AMAZON_NUMBER = /^\d{3}-\d{7}-\d{7}$/;
 /** Pure: is this NimbusPost row an Amazon channel order? */
