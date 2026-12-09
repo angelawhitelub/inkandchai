@@ -35,6 +35,7 @@ const { bookingGuard, releasedFrom } = require('./utils/booking-guard');
 const { isReplacementOrder } = require('./utils/replacement-order');
 const { classifyShipmentMoney, parseCartItems } = require('./utils/shipment-money');
 const xb = require('./utils/xpressbees');
+const weightSlab = require('./utils/xb-weight-slab');
 const { sendShippedNotification } = require('./utils/shipped-notification');
 const { classifyXbError, availableServices } = require('./utils/xpressbees-errors');
 
@@ -145,6 +146,24 @@ function chooseCourier(quotes, { forceId, priority }) {
     (Number(a.total_charges) || Infinity) - (Number(b.total_charges) || Infinity))[0];
 }
 
+/**
+ * Courier for this parcel. 2+ books go on their weight slab (utils/xb-weight-slab)
+ * whenever the caller asked for nothing or for the default Surface 0.5 kg
+ * (auto-ship always passes '1'); any other explicit courier_id still wins.
+ * No serviceable slab -> the "not serviceable ... Available:" refusal, which
+ * auto-ship already sends on to NimbusPost.
+ */
+function slabCourier(quotes, built, { forceId, priority }) {
+  const slab = weightSlab.slabFor(built._meta.books || 1);
+  if (slab.courier_id === weightSlab.DEFAULT_ID || (forceId && String(forceId) !== weightSlab.DEFAULT_ID)) {
+    return chooseCourier(quotes, { forceId, priority });
+  }
+  const hit = weightSlab.pickSlabQuote(quotes, slab);
+  if (hit) return hit;
+  const usable = (quotes || []).filter(q => q && (q.id || q.id === 0));
+  throw new Error(`Courier ${slab.courier_id} is not serviceable for this pincode (${slab.name}, ${built._meta.books} books). Available: ${usable.map(q => `${q.id}=${q.name}`).join(', ')}`);
+}
+
 async function buildOrder(order, suffix = '') {
   const orderId = order.razorpay_order_id || order.id;
 
@@ -170,9 +189,13 @@ async function buildOrder(order, suffix = '') {
       }))
     : [{ name: 'Books', qty: '1', sku: '', price: String(money.orderValueRs) }];
 
+  // Owner, 9 Dec: 2-3 books ship on the 1 K.G slab, 4+ on 5 K.G.
+  const slab = weightSlab.slabFor(weightSlab.bookCount(items));
+
   return {
     _meta: {
       order_id: orderId, db_id: order.id,
+      books: weightSlab.bookCount(items), slab: slab.name,
       booked_as: (String(orderId).slice(0, 20 - suffix.length) + suffix),
       payment_type: money.shipmentPaymentType,
       order_amount: money.orderValueRs,
@@ -197,7 +220,7 @@ async function buildOrder(order, suffix = '') {
       // Prepaid MUST be zero; COD must be <= order_amount. classifyShipmentMoney
       // already guarantees both, which is the whole reason it is shared.
       collectable_amount: money.collectableAmount,
-      package_weight: BOX.weight,
+      package_weight: slab.grams,
       package_length: BOX.length,
       package_breadth: BOX.breadth,
       package_height: BOX.height,
@@ -252,7 +275,7 @@ const STICKY_FAILURES = new Set(['no_service', 'pincode', 'address', 'phone']);
 function quoteSig(order, courierId, suffix) {
   const fields = ['customer_address', 'customer_phone', 'customer_name', 'cart_items', 'amount_paise',
     'advance_paid_paise', 'status', 'source', 'razorpay_payment_id'];
-  const raw = JSON.stringify([fields.map((f) => order[f] ?? null), String(courierId || ''), suffix || '', pickupPincodeSafe()]);
+  const raw = JSON.stringify([fields.map((f) => order[f] ?? null), String(courierId || ''), suffix || '', pickupPincodeSafe(), 'slab1']);
   return require('node:crypto').createHash('sha1').update(raw).digest('hex');
 }
 function pickupPincodeSafe() { try { return xb.pickupFromEnv().pincode; } catch { return ''; } }
@@ -443,9 +466,9 @@ async function processOrders(ids, opts = {}) {
           origin: pickupPincode, destination: built._meta.pincode,
           paymentType: built.payload.payment_type,
           orderAmount: built.payload.order_amount,
-          weight: BOX.weight, length: BOX.length, breadth: BOX.breadth, height: BOX.height,
+          weight: built.payload.package_weight, length: BOX.length, breadth: BOX.breadth, height: BOX.height,
         });
-        courier = chooseCourier(quotes, { forceId: opts.courier_id, priority });
+        courier = slabCourier(quotes, built, { forceId: opts.courier_id, priority });
         if (!courier) throw new Error(`No XpressBees service is serviceable for pincode ${built._meta.pincode}`);
         courier = { id: courier.id, name: courier.name, total_charges: courier.total_charges };
         if (sig) await writeQuote(store, orderId, { sig, built, courier });
@@ -667,12 +690,13 @@ exports.handler = async (event) => {
         origin: xb.pickupFromEnv().pincode, destination: built._meta.pincode,
         paymentType: built.payload.payment_type,
         orderAmount: built.payload.order_amount,
-        weight: BOX.weight, length: BOX.length, breadth: BOX.breadth, height: BOX.height,
+        weight: built.payload.package_weight, length: BOX.length, breadth: BOX.breadth, height: BOX.height,
       });
       return json(200, {
         order_id: built._meta.order_id, pincode: built._meta.pincode,
         payment_type: built.payload.payment_type,
-        chosen: chooseCourier(quotes, { forceId: body.courier_id, priority }),
+        books: built._meta.books, slab: built._meta.slab,
+        chosen: slabCourier(quotes, built, { forceId: body.courier_id, priority }),
         couriers: quotes,
       });
     }
@@ -713,3 +737,4 @@ module.exports.jobCall       = jobCall;
 module.exports.listCandidates = listCandidates;
 module.exports.reshipSuffix = reshipSuffix;
 module.exports.quoteSig      = quoteSig;
+module.exports.slabCourier   = slabCourier;
