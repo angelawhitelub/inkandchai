@@ -55,6 +55,9 @@ function thinAddress(address) {
     // A locality typed into the state box ("howrah, ekshara bara masjid") is
     // address, not place: the state field must actually name a state.
     if (tail.length === 2 && !isState(tail[1])) parts.push(tail.pop());
+    // Likewise in the city box ("480,Near gov high school saili kullian
+    // pathankot,Punjab"): no city name runs to four words.
+    if (words(tail[0]).length >= 4) parts.push(tail.shift());
   }
   const place = new Set(tail.flatMap(words));
   let rest = ` ${words(parts.join(' ')).join(' ')} `;

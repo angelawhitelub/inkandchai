@@ -288,7 +288,7 @@ test('asked by email only before the template existed: WhatsApp template sent on
 
 test('short: only a house number, under the courier\'s 5 characters', () => {
   for (const a of ['92, Pulwama, Jammu & Kashmir, 192123', '4-7, Hyderabad, Telangana, 500089', '4-, Mahabub Nagar, Telangana, 509001']) assert.equal(R.addressRisk(a, MODEL).risk, 'short', a);
-  for (const a of ['B-12, Sector 5, Noida, Uttar Pradesh, 201301', '92 Main Road, Pulwama, Jammu & Kashmir, 192123']) assert.equal(R.addressRisk(a, MODEL).risk, null, a);
+  for (const a of ['B-12, Sector 5, Noida, Uttar Pradesh, 201301', '92 Main Road, Pulwama, Jammu & Kashmir, 192123', '480,Near gov high school saili kullian pathankot,Punjab, 145001']) assert.equal(R.addressRisk(a, MODEL).risk, null, a);
 });
 
 test('askNow: named orders, older ones and a paid one too; preview by default; once only', async () => {
