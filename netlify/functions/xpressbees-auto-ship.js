@@ -375,6 +375,7 @@ async function npStep(j, io, deps) {
         new_in_np: r.new_in_np, ready: r.list.length,
         not_ready: r.skipped.not_ready.length, duplicate: r.skipped.duplicate.length,
         blocked: r.skipped.blocked.length, blocked_eg: r.skipped.blocked.slice(0, 5),
+        amazon: r.amazon || 0, amazon_before: (r.skipped.amazon_before || []).length,
       };
       if (!r.list.length) return null;
       j.np_pickup = await np.pickupPincode(cx.call);
@@ -384,7 +385,7 @@ async function npStep(j, io, deps) {
     case 'np_quote': {
       const rows = (j.npq || []).slice(j.nqcursor, j.nqcursor + CHUNK.npq);
       const q = await np.quoteChunk(cx.call, rows, { pickup: j.np_pickup });
-      j.npr = [...(j.npr || []), ...q.map((x) => ({ np_id: x.np_id, order_id: x.order_id, couriers: x.couriers, none: x.none, error: x.error }))];
+      j.npr = [...(j.npr || []), ...q.map((x) => ({ np_id: x.np_id, order_id: x.order_id, couriers: x.couriers, none: x.none, error: x.error, ...(x.amazon ? { amazon: true } : {}) }))];
       j.nqcursor += rows.length;
       if (j.nqcursor < (j.npq || []).length) return { job: j };
       const ok = j.npr.filter((x) => x.couriers && x.couriers.length);
@@ -498,7 +499,7 @@ function npLines(job) {
   const out = [];
   if (!l) { out.push(`6. NimbusPost shipping: ${a.np_error ? RED(esc(a.np_error)) : 'not reached'}.`); return out; }
   const skip = [l.not_ready && `${l.not_ready} not ours / already shipped / held / cancelled`, l.duplicate && `${l.duplicate} duplicate copies`, l.blocked && `${l.blocked} blocked by the booking guard (${esc((l.blocked_eg || []).join('; '))})`].filter(Boolean).join(', ');
-  out.push(`6. NimbusPost: ${l.new_in_np} order(s) waiting in New, <b>${l.ready}</b> ready to ship${skip ? ` (left: ${skip})` : ''}${q ? `; priced ${q.shippable}: ${byCourier(q.first)}${q.none.length ? `, ${RED(`${q.none.length} not served by DT/DTDC/Ekart/Shadowfax`)} (${esc(q.none.slice(0, 8).join(', '))})` : ''}${q.errors.length ? `, ${q.errors.length} price check failed` : ''} — ${rs(q.freight)} with GST` : ''}.`);
+  out.push(`6. NimbusPost: ${l.new_in_np} order(s) waiting in New, <b>${l.ready}</b> ready to ship${l.amazon ? ` incl. ${l.amazon} Amazon (never Ekart)` : ''}${skip ? ` (left: ${skip})` : ''}${q ? `; priced ${q.shippable}: ${byCourier(q.first)}${q.none.length ? `, ${RED(`${q.none.length} not served by DT/DTDC/Ekart/Shadowfax`)} (${esc(q.none.slice(0, 8).join(', '))})` : ''}${q.errors.length ? `, ${q.errors.length} price check failed` : ''} — ${rs(q.freight)} with GST` : ''}.`);
   if (!f) { if (a.np_error) out.push(`7. NimbusPost: ${RED(esc(a.np_error))}`); return out; }
   if (f.balance == null) out.push(`7. NimbusPost wallet: ${RED(esc(f.error || 'could not be read'))}.`);
   else if (f.interrupted) out.push(`7. NimbusPost wallet: ${RED(esc(f.error))}`);
@@ -511,10 +512,11 @@ function npLines(job) {
   if (!b) { if (a.np_error) out.push(`8. NimbusPost booking: ${RED(esc(a.np_error))}`); return out; }
   const keys = {};
   for (const x of b.booked) keys[x.key] = (keys[x.key] || 0) + 1;
-  const unsaved = b.booked.filter((x) => !x.saved);
+  const unsaved = b.booked.filter((x) => !x.saved && !x.amazon);
+  const amz = b.booked.filter((x) => x.amazon).length;
   const reasons = new Map();
   for (const x of b.failed.filter((y) => y.kind !== 'not_sent')) { const k = String(x.error || x.kind).replace(/^.*?: /, '').slice(0, 70); reasons.set(k, (reasons.get(k) || 0) + 1); }
-  out.push(`8. NimbusPost booked <b>${b.booked.length}</b> (${byCourier(keys) || '—'})${b.booked.some((x) => x.fallback) ? `, ${b.booked.filter((x) => x.fallback).length} on a later choice after a refusal` : ''}${unsaved.length ? ` — ${RED(`${unsaved.length} AWB(s) not saved here`)}: ${esc(unsaved.slice(0, 5).map((x) => `${x.order_id} ${x.awb}`).join(', '))}` : ''}${reasons.size ? `; ${[...reasons].reduce((s, [, n]) => s + n, 0)} failed — ${esc([...reasons].map(([k, n]) => `${n} ${k}`).join('; '))}` : ''}${b.stop ? ` — ${RED(`stopped, the NimbusPost wallet ran out (${b.not_sent || 0} not sent)`)}` : ''}${a.np_error ? ` — ${RED(esc(a.np_error))}` : ''}.`);
+  out.push(`8. NimbusPost booked <b>${b.booked.length}</b>${amz ? ` (incl. ${amz} Amazon)` : ''} (${byCourier(keys) || '—'})${b.booked.some((x) => x.fallback) ? `, ${b.booked.filter((x) => x.fallback).length} on a later choice after a refusal` : ''}${unsaved.length ? ` — ${RED(`${unsaved.length} AWB(s) not saved here`)}: ${esc(unsaved.slice(0, 5).map((x) => `${x.order_id} ${x.awb}`).join(', '))}` : ''}${reasons.size ? `; ${[...reasons].reduce((s, [, n]) => s + n, 0)} failed — ${esc([...reasons].map(([k, n]) => `${n} ${k}`).join('; '))}` : ''}${b.stop ? ` — ${RED(`stopped, the NimbusPost wallet ran out (${b.not_sent || 0} not sent)`)}` : ''}${a.np_error ? ` — ${RED(esc(a.np_error))}` : ''}.`);
   return out;
 }
 

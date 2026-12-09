@@ -181,3 +181,33 @@ test('an empty NimbusPost wallet stops its booking; a NimbusPost failure never l
   assert.match(down.job.auto.np_error, /NimbusPost down/);
   assert.match(auto.summaryLines(down.job).join('\n'), /NimbusPost shipping: .*NimbusPost down/);
 });
+
+test('Amazon channel orders: listed from 9 Dec IST without our order/guard, priced and booked without Ekart, nothing saved here', async () => {
+  const row = (id, num, extra = {}) => ({ order_id: id, order_number: num, status_tab: 'new', payment_mode: 'Prepaid', total_amount: 399, order_date: '2026-12-09T05:00:00Z', shipping_address: { pincode: 560001 }, package: { weight: 0.4 }, ...extra });
+  const rows = [
+    row('m1', '403-1234567-1234567', { channel_type: 'amazon' }),
+    row('m2', '171-7654321-7654321'),                                             // Amazon number, channel unnamed
+    row('m3', '402-1111111-2222222', { channel_type: 'amazon', order_date: '2026-12-08T10:00:00Z' }),   // before 9 Dec IST
+    row('m4', '405-9999999-9999999', { channel_type: 'amazon', shipment: { awb: 'X' } }),
+  ];
+  const supabase = { from: () => ({ select: () => ({ in: async () => ({ data: [], error: null }) }) }) };
+  const r = await np.listShippable({ call: null, supabase }, { listOrders: async () => rows, listCandidates: async () => ({ ready: [] }), guard: async () => () => ({ reason: 'never asked' }) });
+  assert.deepEqual(r.list.map((x) => [x.np_id, x.amazon]), [['m1', true], ['m2', true]]);
+  assert.equal(r.amazon, 2);
+  assert.deepEqual(r.skipped.amazon_before, ['402-1111111-2222222']);
+  assert.equal(np.isAmazonRow({ order_number: 'IC-20261209-ABCDE', channel_type: 'manual' }), false);
+
+  // Ekart is never offered to an Amazon order, even when it is the only courier.
+  assert.deepEqual(np.rankCouriers(avail(DT, DTDC, EKART, SFX), { amazon: true }).map((c) => c.key), ['dt', 'dtdc', 'sfx']);
+  assert.deepEqual(np.rankCouriers(avail(EKART), { amazon: true }), []);
+  assert.deepEqual(np.rankCouriers(avail(EKART)).map((c) => c.key), ['ekart']);    // our own orders keep Ekart
+
+  // Booking skips Ekart even from an old quote and saves nothing on our side.
+  const booked = [];
+  const f = fakeCall({ 'POST /v2/shipments/book': (o) => { booked.push(o.body.courier_id); return o.body.courier_id === SFX.id ? ok({ awb: 'S1', courier_name: 'Shadowfax' }) : { httpStatus: 422, data: { message: 'not serviceable' } }; } });
+  let saves = 0;
+  const b = await np.bookChunk({ call: f.call, supabase: null }, [{ np_id: 'm1', order_id: '403-1234567-1234567', amazon: true, couriers: [{ key: 'ekart', id: EKART.id }, { key: 'sfx', id: SFX.id, name: 'Shadowfax' }] }], { sleep: async () => {}, saveAwb: async () => { saves += 1; return { ok: true }; } });
+  assert.deepEqual(booked, [SFX.id]);
+  assert.equal(saves, 0);
+  assert.deepEqual(b.booked.map((x) => [x.awb, x.key, x.amazon]), [['S1', 'sfx', true]]);
+});

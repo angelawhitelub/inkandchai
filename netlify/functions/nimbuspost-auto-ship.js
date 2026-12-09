@@ -57,6 +57,23 @@ exports.handler = async (event = {}) => {
   if (!v2.configured()) return json(503, { error: 'NimbusPost v2 key not configured' });
   try {
     if (event.httpMethod === 'GET' && (event.queryStringParameters || {}).probe === '1') return json(200, await probe(v2.makeV2Caller()));
+    // Read-only: Amazon channel orders in NimbusPost (last 10 days) and what Auto-ship would do with them.
+    if (event.httpMethod === 'GET' && (event.queryStringParameters || {}).amazon === '1') {
+      const np = require('./utils/np-auto-ship');
+      const call = v2.makeV2Caller();
+      const now = Date.now();
+      const rows = await v2.listOrders(call, { order_status: 'all', date_from: new Date(now - 10 * 86400e3).toISOString(), date_to: new Date(now).toISOString() }, { max: 3000 });
+      const channels = {};
+      for (const r of rows) { const k = `${r.channel_type || '-'}|${r.channel_id || '-'}`; channels[k] = (channels[k] || 0) + 1; }
+      const amz = rows.filter(np.isAmazonRow);
+      const tabs = {};
+      for (const r of amz) { const k = `${r.status_tab || ''}|${r.shipment && r.shipment.awb ? (r.shipment.courier_name || 'awb') : 'no awb'}`; tabs[k] = (tabs[k] || 0) + 1; }
+      const waiting = amz.filter((r) => String(r.status_tab || '').toLowerCase() === 'new' && !(r.shipment && r.shipment.awb));
+      return json(200, {
+        rows: rows.length, channels, amazon: amz.length, amazon_by_tab: tabs,
+        waiting: waiting.map((r) => ({ number: r.order_number, date: r.order_date, channel: r.channel_type, pay: r.payment_mode, pin: r.shipping_address && r.shipping_address.pincode, from_today: Date.parse(r.order_date || '') >= np.AMAZON_FROM })),
+      });
+    }
     // Read-only: the price check for one order exactly as Auto-ship sends it, with NimbusPost's reasons.
     const qn = String((event.queryStringParameters || {}).quote || '').trim().toUpperCase();
     if (event.httpMethod === 'GET' && qn) {

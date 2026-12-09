@@ -33,6 +33,19 @@ const PREFERRED = [
   // 4th, owner 30 Nov: the plain "Shadowfax", not "Shadowfax-Surface 1 K.G".
   { key: 'sfx', id: '6a0d96ef27ad772d357b22b6', code: 'shadowfax-4', name: 'Shadowfax' },
 ];
+// Amazon channel orders (owner, 9 Dec 2026): "ship amazon channel orders in
+// nimbuspost from today onwards ... no amazon order shall be shipped via ekart
+// since amazon does not accept ekart awb". They are not in our orders table,
+// so no booking guard / AWB save / customer message: Amazon tells its buyer.
+const AMAZON_FROM = Date.parse('2026-12-08T18:30:00Z');   // 9 Dec 2026 00:00 IST
+const AMAZON_NEVER = new Set(['ekart']);
+const AMAZON_NUMBER = /^\d{3}-\d{7}-\d{7}$/;
+/** Pure: is this NimbusPost row an Amazon channel order? */
+function isAmazonRow(r) {
+  if (!r) return false;
+  const ch = [r.channel_type, r.channel_name, r.channel && r.channel.name, r.channel_code].filter(Boolean).join(' ');
+  return /amazon/i.test(ch) || AMAZON_NUMBER.test(String(r.order_number || '').trim());
+}
 const GST = 0.18;
 const BUFFER = 200;
 const GAP_MS = 1100;
@@ -45,9 +58,10 @@ const errText = (out) => String((out && out.data && out.data.error && (out.data.
   || (out && out.data && out.data.message) || (out && out.raw) || '').slice(0, 200);
 
 /** Pure: the preferred couriers this quote offers, in the owner's order. */
-function rankCouriers(available) {
+function rankCouriers(available, { amazon = false } = {}) {
   const out = [];
   for (const p of PREFERRED) {
+    if (amazon && AMAZON_NEVER.has(p.key)) continue;
     const c = (available || []).find((x) => x && (x.courierId === p.id || x.courierCode === p.code || x.courierName === p.name));
     if (c) out.push({ key: p.key, id: c.courierId || p.id, name: c.courierName || p.name, paise: num(c.result && c.result.totalPaise) });
   }
@@ -70,6 +84,7 @@ function slimNp(r) {
     pin: String(s.pincode || ''), pay: /pre/i.test(String(r.payment_mode || '')) ? 'prepaid' : 'cod',
     value: num(r.total_amount) || num(r.order_collectable_amount) || 500,
     g: grams(p.chargeable_weight || p.weight), l: num(p.length) || 10, w: num(p.width) || 10, h: num(p.height) || 5,
+    ...(isAmazonRow(r) ? { amazon: true } : {}),
   };
 }
 
@@ -110,9 +125,17 @@ async function listShippable({ call, supabase }, deps = {}) {
   const fresh = rows.filter((r) => r && r.order_id && String(r.status_tab || '').toLowerCase() === 'new' && !(r.shipment && r.shipment.awb));
   const readySet = new Set((ready || []).map((o) => String(o.order_id).toUpperCase()));
   const byNumber = new Map();
-  const skipped = { not_ready: [], duplicate: [], blocked: [] };
+  const skipped = { not_ready: [], duplicate: [], blocked: [], amazon_before: [] };
+  const amazon = new Map();
   for (const r of fresh) {
     const s = slimNp(r);
+    if (s.amazon) {
+      const at = Date.parse(r.order_date || r.created_at || '');
+      if (!(at >= AMAZON_FROM)) { skipped.amazon_before.push(s.number); continue; }
+      if (amazon.has(s.order_id)) { skipped.duplicate.push(s.number); continue; }
+      amazon.set(s.order_id, s);
+      continue;
+    }
     if (!readySet.has(s.order_id)) { skipped.not_ready.push(s.number); continue; }
     if (byNumber.has(s.order_id)) { skipped.duplicate.push(s.number); continue; }
     byNumber.set(s.order_id, s);
@@ -134,7 +157,8 @@ async function listShippable({ call, supabase }, deps = {}) {
     if (block) { skipped.blocked.push(`${s.number}: ${block.reason || block.kind}`); continue; }
     list.push(s);
   }
-  return { new_in_np: fresh.length, list, skipped };
+  list.push(...amazon.values());
+  return { new_in_np: fresh.length, list, skipped, amazon: amazon.size };
 }
 
 /** Quote a chunk; each row gets .couriers (ranked) or .none. */
@@ -149,7 +173,7 @@ async function quoteChunk(call, rows, { pickup }, deps = {}) {
     const d = q.data && q.data.data;
     if (q.httpStatus !== 200 || !d) out.push({ ...r, error: errText(q) || `HTTP ${q.httpStatus}` });
     else {
-      const couriers = rankCouriers(d.available);
+      const couriers = rankCouriers(d.available, { amazon: !!r.amazon });
       out.push(couriers.length ? { ...r, couriers } : { ...r, none: true });
     }
     await wait(GAP_MS);
@@ -228,6 +252,7 @@ async function bookChunk({ call, supabase }, rows, deps = {}) {
     const tried = [];
     let done = null;
     for (const c of r.couriers || []) {
+      if (r.amazon && AMAZON_NEVER.has(c.key)) continue;   // never, even from an old saved quote
       const out = await call('/v2/shipments/book', { method: 'POST', body: { order_id: r.np_id, courier_id: c.id }, ms: 45000 });
       await wait(GAP_MS);
       const d = out.data && out.data.data;
@@ -239,6 +264,10 @@ async function bookChunk({ call, supabase }, rows, deps = {}) {
     if (!done) { failed.push({ order_id: r.order_id, np_id: r.np_id, kind: stop || 'refused', error: tried.join(' | ') || 'no courier' }); continue; }
     const awb = String(done.d.awb);
     const name = done.d.courier_name || done.c.name;
+    if (r.amazon) {
+      booked.push({ order_id: r.order_id, np_id: r.np_id, awb, courier: name, key: done.c.key, price: num(done.d.price && done.d.price.total), fallback: tried.length, amazon: true });
+      continue;
+    }
     const saved = await save(supabase, { order_id: r.order_id, awb, courier: name, tracking_url: done.d.tracking_url || '' }, deps)
       .catch((e) => ({ ok: false, error: e.message }));
     booked.push({ order_id: r.order_id, np_id: r.np_id, awb, courier: name, key: done.c.key, price: num(done.d.price && done.d.price.total), fallback: tried.length, saved: !!saved.ok, notified: !!saved.notified, save_error: saved.ok ? undefined : saved.error });
@@ -267,4 +296,4 @@ async function saveAwb(supabase, { order_id: orderId, awb, courier, tracking_url
   return { ok: true, notified: !!n && !n.error };
 }
 
-module.exports = { PREFERRED, GST, BUFFER, rankCouriers, grams, slimNp, pickupPincode, listShippable, quoteChunk, freightOf, walletBalance, remittanceAvailable, fundNp, bookChunk, saveAwb };
+module.exports = { AMAZON_FROM, isAmazonRow, PREFERRED, GST, BUFFER, rankCouriers, grams, slimNp, pickupPincode, listShippable, quoteChunk, freightOf, walletBalance, remittanceAvailable, fundNp, bookChunk, saveAwb };
