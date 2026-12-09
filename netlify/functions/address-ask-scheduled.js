@@ -6,8 +6,10 @@
  * delivery ones are cancelled if it never comes. Rules: utils/address-ask.js.
  * Off until the Worker secret ADDRESS_ASK=on.
  *
- * Over HTTP (owner only) it is always a preview: who would be asked, who is
- * waiting, who would be cancelled. Nothing is sent or changed.
+ * Over HTTP (owner only) it is a preview: who would be asked, who is waiting,
+ * who would be cancelled. Nothing is sent or changed. The one exception:
+ * POST { ask_ids: ["IC-..."], send: true } asks those named orders now
+ * (without send: a preview of just them). Cancels nothing.
  */
 'use strict';
 
@@ -36,7 +38,7 @@ exports.handler = async (event = {}) => {
     const { sendEmail } = require('./utils/email');
     const { isOptedOut } = require('./utils/bot-optout');
     const agentQueue = require('./utils/agent-queue');
-    const out = await ask.run({
+    const deps = {
       db,
       // The template may have been made as English (en) or English US (en_US).
       sendTemplate: async (m) => {
@@ -83,7 +85,13 @@ exports.handler = async (event = {}) => {
         return !!(row && row.state === 'booked');
       },
       queue: (phone, reason, text) => agentQueue.add(normalizePhone(phone), { reason, text }),
-    }, { dryRun });
+    };
+    if (!fromCron && event.httpMethod === 'POST') {
+      let body = {};
+      try { body = JSON.parse(event.body || '{}'); } catch { return json(400, { error: 'Invalid JSON' }); }
+      if (Array.isArray(body.ask_ids)) return json(200, { ok: true, ...(await ask.askNow(deps, body.ask_ids, { dryRun: body.send !== true })) });
+    }
+    const out = await ask.run(deps, { dryRun });
     console.log(`[address-ask] ${dryRun ? 'preview' : 'run'} asked=${out.asked.length} fixed=${out.fixed.length} cancelled=${out.cancelled.length} team=${out.team.length} waiting=${out.waiting.length} failed=${out.failed.length}`);
     return json(200, { ok: true, ...out });
   } catch (e) {

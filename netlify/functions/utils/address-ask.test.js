@@ -285,3 +285,53 @@ test('asked by email only before the template existed: WhatsApp template sent on
   await A.run(d, { enabled: true, template: 'address_incomplete' });
   assert.equal(sent.template.length, 1);
 });
+
+test('short: only a house number, under the courier\'s 5 characters', () => {
+  for (const a of ['92, Pulwama, Jammu & Kashmir, 192123', '4-7, Hyderabad, Telangana, 500089', '4-, Mahabub Nagar, Telangana, 509001']) assert.equal(R.addressRisk(a, MODEL).risk, 'short', a);
+  for (const a of ['B-12, Sector 5, Noida, Uttar Pradesh, 201301', '92 Main Road, Pulwama, Jammu & Kashmir, 192123']) assert.equal(R.addressRisk(a, MODEL).risk, null, a);
+});
+
+test('askNow: named orders, older ones and a paid one too; preview by default; once only', async () => {
+  const old = new Date(NOW - 7 * 86400e3).toISOString();
+  const orders = [
+    thinOrder({ razorpay_order_id: 'IC-COD', created_at: old, customer_address: '92, Pulwama, Jammu & Kashmir, 192123' }),
+    thinOrder({ id: 2, razorpay_order_id: 'IC-PAID', status: 'paid', razorpay_payment_id: 'pay_1', created_at: old, customer_phone: '919876500000', customer_address: '4-7, Hyderabad, Telangana, 500089' }),
+    thinOrder({ id: 3, razorpay_order_id: 'IC-OK', customer_address: 'B-12, Sector 5, Noida, Uttar Pradesh, 201301' }),
+    thinOrder({ id: 4, razorpay_order_id: 'IC-AWB', tracking_id: '1434' }),
+  ];
+  const { d, sent } = deps(orders);
+  const ids = ['ic-cod', 'IC-PAID', 'IC-OK', 'IC-AWB', 'IC-NONE'];
+  const dry = await A.askNow(d, ids, { template: 'address_incomplete' });
+  assert.deepEqual(dry.would_ask.map((x) => x.order), ['IC-COD', 'IC-PAID']);
+  assert.equal(sent.template.length + sent.email.length, 0);
+  const out = await A.askNow(d, ids, { template: 'address_incomplete', dryRun: false });
+  assert.deepEqual(out.asked.map((x) => x.order), ['IC-COD', 'IC-PAID']);
+  assert.equal(out.skipped.length, 3);
+  assert.equal(sent.template.length, 1);                              // the template says "will be cancelled": never to a paid order
+  assert.equal(sent.email.length, 2);
+  assert.match(sent.email[0].html, /will be cancelled/);
+  assert.doesNotMatch(sent.email[1].html, /cancel/i);
+  assert.deepEqual([...(await A.heldOrders(d))], ['IC-COD']);
+  assert.equal((await A.askNow(d, ids, { template: 't', dryRun: false })).asked.length, 0);
+
+  // The paid customer's reply is saved; their Cancel tap goes to the team.
+  const entry = await A.findOpen('9876500000', d);
+  assert.equal(entry.order, 'IC-PAID');
+  assert.doesNotMatch(A.contextFor(entry), /cancelled if/);
+  assert.match((await A.handleReply(d, 'Cancel order', entry)).reply, /Our team/);
+  assert.equal(sent.cancel.length, 0);
+  let saved = '';
+  d.updateAddress = async (_o, a) => { saved = a; return true; };
+  assert.equal((await A.handleReply(d, 'Flat 4-7, Sai Residency, Kondapur', entry)).handled, true);
+  assert.equal(saved, 'Flat 4-7, Sai Residency, Kondapur, Hyderabad, Telangana, 500089');
+});
+
+test('several asked in one run are all held, even when the store serves a stale copy', async () => {
+  const { d } = deps([thinOrder(), thinOrder({ id: 2, razorpay_order_id: 'IC-2', customer_phone: '919876500002' }), thinOrder({ id: 3, razorpay_order_id: 'IC-3', customer_phone: '919876500003' })]);
+  const get = d.store.get.bind(d.store);
+  let stale = true;
+  d.store.get = async (k, o) => (k === 'open' && stale ? null : get(k, o));
+  await A.run(d, { enabled: true, template: 't' });
+  stale = false;
+  assert.equal((await A.heldOrders(d)).size, 3);
+});

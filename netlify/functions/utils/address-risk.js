@@ -26,6 +26,7 @@ const words = (s) => String(s || '').normalize('NFKC').toLowerCase().replace(/[^
 const LATIN = /^[a-z]+$/;
 const MASH = /(qwe|asd|zxc|sdf|xcv|jkl|hjk|fgh|dfg|cvb|bnm|uio|yui|tyu|rty|ghj|wer)/;
 const ALPHA = 27;
+const MIN_TYPED = 5;
 const GIBBERISH_SCORE = -3.6;   // mean log P(letter | previous two) below this: unlike any delivered address
 
 /** Letter-trigram counts and the vocabulary of delivered addresses. */
@@ -83,6 +84,11 @@ function gibberishWords(model, left) {
 function addressRisk(address, model) {
   const t = thinAddress(address);
   if (t.thin) return { risk: 'missing', why: 'no house, street or area -- only the city / state / pincode', left: '' };
+  // "92, Pulwama, Jammu & Kashmir, 192123": only a house number. XpressBees
+  // refuses any address under 5 characters (10 orders, 9 Dec 2026).
+  if (t.typed.replace(/[\s,.-]+$/, '').length < MIN_TYPED) {
+    return { risk: 'short', why: `only "${t.typed}" -- the courier refuses an address under ${MIN_TYPED} characters`, left: t.left };
+  }
   const content = words(t.left);
   // Fake: no number, and EVERY word is made up. Rare real place names are
   // unlike delivered ones too, so one odd word next to real ones is not enough

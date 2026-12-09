@@ -45,7 +45,7 @@ const isState = (part) => STATE_SET.has(words(part).join(' '));
  */
 function thinAddress(address) {
   const text = String(address || '').replace(/\s+/g, ' ').trim();
-  if (!text) return { thin: true, left: '' };
+  if (!text) return { thin: true, left: '', typed: '' };
   const parts = text.split(',').map((p) => p.trim()).filter(Boolean);
   // [address..., city, state, pincode]: the tail fields name the place.
   const tail = [];
@@ -61,7 +61,8 @@ function thinAddress(address) {
   for (const st of STATES) while (rest.includes(` ${st} `)) rest = rest.replace(` ${st} `, ' ');
   const left = words(rest).filter((w) => !place.has(w) && !FILLER.has(w) && !/^\d{6}$/.test(w));
   const meaningful = left.filter((w) => /\d/.test(w) || w.length >= 3 || /[^\x00-\x7f]/.test(w));
-  return { thin: meaningful.length === 0, left: meaningful.join(' ') };
+  // typed = the address field itself, without the city/state/pincode fields.
+  return { thin: meaningful.length === 0, left: meaningful.join(' '), typed: parts.join(', ') };
 }
 
 module.exports = { thinAddress };

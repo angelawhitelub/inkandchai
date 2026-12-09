@@ -54,6 +54,8 @@ const WINDOW_MS = 23 * 3600e3;        // WhatsApp's 24 h service window, with a 
 const MAX_PER_RUN = 30;
 const COD_OPEN = ['cod_pending', 'cod_awaiting_confirmation'];
 
+const ASK_COLS = 'id,razorpay_order_id,status,created_at,customer_name,customer_phone,customer_email,customer_address,tracking_id,shipped_at,razorpay_payment_id,source,cart_items,address_updated_by_customer_at,amount_paise';
+
 const last10 = (p) => String(p || '').replace(/\D/g, '').slice(-10);
 const idOf = (o) => String((o && (o.razorpay_order_id || o.id)) || '');
 const upper = (s) => String(s || '').toUpperCase();
@@ -79,11 +81,13 @@ async function putEntry(entry, deps = {}) {
   const store = kvStore(deps);
   await store.setJSON(upper(entry.order), entry, { ttl: 30 * 86400 });
   if (entry.phone && entry.state === 'asked') await store.set(`p:${entry.phone}`, upper(entry.order), { ttl: 14 * 86400 });
-  // The orders on hold, for the booking guard.
-  let open = {};
-  try { open = (await store.get('open', { type: 'json' })) || {}; } catch { open = {}; }
-  if (entry.state === 'asked') open[upper(entry.order)] = entry.deadline;
+  // The orders on hold, for the booking guard. Read once per run: KV serves a
+  // stale copy for up to a minute, so re-reading after each write drops entries.
+  let open = deps.openCache;
+  if (!open) { try { open = (await store.get('open', { type: 'json' })) || {}; } catch { open = {}; } }
+  if (entry.state === 'asked' && entry.deadline) open[upper(entry.order)] = entry.deadline;
   else delete open[upper(entry.order)];
+  deps.openCache = open;
   await store.setJSON('open', open, { ttl: 30 * 86400 });
 }
 
@@ -126,6 +130,11 @@ function isPlainCod(o) {
   return COD_OPEN.includes(String(o.status || '').toLowerCase())
     && !String(o.razorpay_payment_id || '').trim() && !isPayLater(o);
 }
+/** Paid in full online and not booked yet: may be asked by the owner, never cancelled for it. */
+const PAID_OPEN = ['paid', 'confirmed'];
+function isPaidOpen(o) {
+  return PAID_OPEN.includes(String(o.status || '').toLowerCase()) && !!String(o.razorpay_payment_id || '').trim() && !isPayLater(o);
+}
 function isReplacement(o) {
   return /^IC-R-/i.test(idOf(o)) || String(o.source || '').toLowerCase() === 'replacement';
 }
@@ -161,13 +170,15 @@ function addressShown(o) { return String(o.customer_address || '').replace(/\s+/
 
 function askParams(o) { return [firstName(o), idOf(o), addressShown(o), trackLink(o)]; }
 
+/** deadline null = a paid order: asked, but nothing about cancelling. */
 function askText(o, deadline) {
   return `Hi ${firstName(o)}, thank you for your order ${idOf(o)} from Ink & Chai.\n\n`
     + `The delivery address we have is incomplete:\n"${addressShown(o)}"\n\n`
     + 'To ship your books, please reply here with your full address: house/flat number, street, area and a nearby landmark. '
     + `You can also correct it here: ${trackLink(o)}\n\n`
-    + `If we don't have the full address by ${deadlineText(deadline)}, the order will be cancelled.\n\n`
-    + 'Tap a button below, or just type your address.';
+    + (deadline
+      ? `If we don't have the full address by ${deadlineText(deadline)}, the order will be cancelled.\n\nTap a button below, or just type your address.`
+      : 'We will ship your order as soon as we have it.');
 }
 
 function askEmail(o, deadline) {
@@ -181,7 +192,7 @@ function askEmail(o, deadline) {
       <p>The courier needs your <strong>house/flat number, street, area and a nearby landmark</strong> to deliver your books.</p>
       <p><a href="${trackLink(o)}" style="display:inline-block;background:#3b2a20;color:#fff;padding:10px 16px;border-radius:6px;text-decoration:none;">Add your full address</a></p>
       <p>Open the link, enter the phone number or email you ordered with, and choose <em>Update address</em>. You can also reply to our WhatsApp message with the full address.</p>
-      <p>If we don't have the full address by <strong>${esc(deadlineText(deadline))}</strong>, the order will be cancelled.</p>
+      ${deadline ? `<p>If we don't have the full address by <strong>${esc(deadlineText(deadline))}</strong>, the order will be cancelled.</p>` : '<p>We will ship your order as soon as we have it.</p>'}
       <p>Thank you,<br>Ink &amp; Chai</p>
     </div>`,
   };
@@ -217,7 +228,7 @@ async function run(deps, opts = {}) {
 
   const since = new Date(now - LOOKBACK_MS - 10 * 86400e3).toISOString();
   const { data, error } = await db.from('orders')
-    .select('id,razorpay_order_id,status,created_at,customer_name,customer_phone,customer_email,customer_address,tracking_id,shipped_at,razorpay_payment_id,source,cart_items,address_updated_by_customer_at,amount_paise')
+    .select(ASK_COLS)
     .in('status', COD_OPEN).gte('created_at', since).order('created_at', { ascending: true }).limit(3000);
   if (error) throw new Error(`orders: ${error.message}`);
 
@@ -278,16 +289,26 @@ async function run(deps, opts = {}) {
     const r = addressRisk(o.customer_address, model);
     if (!r.risk) continue;
     if (await deliveredHereBefore(db, o).catch(() => false)) { out.skipped.push({ order: id, reason: 'delivered to this phone at this address before' }); continue; }
+    if (!dryRun && out.asked.length + out.failed.length >= MAX_PER_RUN) { out.skipped.push({ order: id, reason: 'per-run cap; next run' }); continue; }
+    await askOne(deps, o, r, { now, hours, template, dryRun }, out);
+  }
+  return out;
+}
+
+/** Send one ask (WhatsApp + email) and remember it. Paid orders: no deadline, no template (it says "will be cancelled"). */
+async function askOne(deps, o, r, { now, hours, template, dryRun }, out) {
+    const { db } = deps;
+    const id = idOf(o);
+    const paid = !isPlainCod(o);
     const optedOut = deps.isOptedOut ? await deps.isOptedOut(db, o.customer_phone).catch(() => false) : false;
     let wa = '';
     if (!optedOut && last10(o.customer_phone).length === 10) {
-      if (template) wa = 'template';
+      if (template && !paid) wa = 'template';
       else if (now - await lastInboundAt(db, o.customer_phone) < WINDOW_MS) wa = 'text';
     }
     const email = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(o.customer_email || '').trim()) ? String(o.customer_email).trim() : '';
-    const deadline = new Date(now + hours * 3600e3).toISOString();
-    if (dryRun) { out.would_ask.push({ order: id, risk: r.risk, why: r.why, address: addressShown(o), whatsapp: wa || null, email: !!email }); continue; }
-    if (out.asked.length + out.failed.length >= MAX_PER_RUN) { out.skipped.push({ order: id, reason: 'per-run cap; next run' }); continue; }
+    const deadline = paid ? null : new Date(now + hours * 3600e3).toISOString();
+    if (dryRun) { out.would_ask.push({ order: id, risk: r.risk, why: r.why, address: addressShown(o), whatsapp: wa || null, email: !!email, ...(paid ? { paid: true } : {}) }); return; }
 
     const via = { whatsapp: null, email: false };
     if (wa === 'template') {
@@ -295,7 +316,7 @@ async function run(deps, opts = {}) {
       if (res && res.ok) via.whatsapp = 'template';
     } else if (wa === 'text') {
       const res = await (deps.sendButtons
-        ? deps.sendButtons(o.customer_phone, askText(o, deadline), [BUTTON_ADDRESS, BUTTON_CANCEL])
+        ? deps.sendButtons(o.customer_phone, askText(o, deadline), paid ? [BUTTON_ADDRESS] : [BUTTON_ADDRESS, BUTTON_CANCEL])
         : deps.sendText(o.customer_phone, askText(o, deadline))).catch((e) => ({ ok: false, error: e.message }));
       if (res && res.ok) via.whatsapp = 'text';
     }
@@ -307,10 +328,37 @@ async function run(deps, opts = {}) {
     const reached = !!(via.whatsapp || via.email);
     await putEntry({
       order: id, phone: last10(o.customer_phone), risk: r.risk, why: r.why, asked_at: new Date(now).toISOString(), deadline, via,
-      state: reached ? 'asked' : 'unreachable', address_before: addressShown(o),
+      state: reached ? 'asked' : 'unreachable', address_before: addressShown(o), ...(paid ? { paid: true } : {}),
     }, deps);
     if (reached) out.asked.push({ order: id, risk: r.risk, via });
     else out.failed.push({ order: id, error: 'neither WhatsApp nor email reached them; not held, not cancelled' });
+}
+
+/**
+ * The owner asks for named orders (9 Dec: "ask those 10 customers for full
+ * address"), however old, paid ones too. Asked once; only orders whose address
+ * is judged incomplete and that are not booked.
+ */
+async function askNow(deps, ids, opts = {}) {
+  const now = deps.now ? deps.now() : Date.now();
+  const dryRun = opts.dryRun !== false;
+  const out = { dry_run: dryRun, asked: [], would_ask: [], skipped: [], failed: [] };
+  const want = [...new Set((ids || []).map(upper).filter(Boolean))].slice(0, MAX_PER_RUN);
+  if (!want.length) return out;
+  const model = await loadModel(deps, { rebuild: false });
+  const { data, error } = await deps.db.from('orders').select(ASK_COLS).in('razorpay_order_id', want).limit(MAX_PER_RUN);
+  if (error) throw new Error(`orders: ${error.message}`);
+  const found = new Map((data || []).map((o) => [upper(idOf(o)), o]));
+  for (const id of want) {
+    const o = found.get(id);
+    const skip = (reason) => out.skipped.push({ order: id, reason });
+    if (!o) { skip('not found'); continue; }
+    if (!isPlainCod(o) && !isPaidOpen(o)) { skip(`status ${o.status}`); continue; }
+    if (String(o.tracking_id || '').trim() || o.shipped_at) { skip('already booked'); continue; }
+    if (await getEntry(id, deps)) { skip('asked before'); continue; }
+    const r = addressRisk(o.customer_address, model);
+    if (!r.risk) { skip('the address looks complete now'); continue; }
+    await askOne(deps, o, r, { now, hours: opts.hours || askHours(), template: opts.template != null ? opts.template : askTemplate(), dryRun }, out);
   }
   return out;
 }
@@ -363,7 +411,8 @@ async function handleReply(deps, text, entry) {
     .select('id,razorpay_order_id,status,customer_address,tracking_id,shipped_at,customer_name,razorpay_payment_id,customer_phone')
     .eq('razorpay_order_id', entry.order).maybeSingle();
   if (error || !o) return { handled: false };
-  const open = isPlainCod(o) && !String(o.tracking_id || '').trim() && !o.shipped_at;
+  const unbooked = !String(o.tracking_id || '').trim() && !o.shipped_at;
+  const open = isPlainCod(o) && unbooked;
   const now = deps.now ? deps.now() : Date.now();
   if (tappedCancel) {
     // Their own choice, on a COD order nothing was paid for: cancelled in code.
@@ -379,7 +428,7 @@ async function handleReply(deps, text, entry) {
     await kvStore(deps).delete(`p:${entry.phone}`).catch(() => {});
     return { handled: true, reply: `Your order ${idOf(o)} has been cancelled. Nothing was charged. You're welcome to order again any time with your full address.` };
   }
-  if (!open) return { handled: false };
+  if (!open && !(entry.paid && isPaidOpen(o) && unbooked)) return { handled: false };
   const address = addressFromReply(raw, o.customer_address);
   // Usable: nothing missing now, or it adds a house number / words the old one did not have.
   const before = new Set(words(thinAddress(o.customer_address).left));
@@ -397,7 +446,7 @@ async function handleReply(deps, text, entry) {
 
 function contextFor(entry) {
   if (!entry) return '';
-  return `WAITING FOR ADDRESS: we asked this customer for their full delivery address for order ${entry.order} (the one on the order is incomplete; it is on hold until they send it, and cancelled if it does not come by ${deadlineText(entry.deadline)} IST). `
+  return `WAITING FOR ADDRESS: we asked this customer for their full delivery address for order ${entry.order} (the one on the order is incomplete; it ${entry.deadline ? `is on hold until they send it, and cancelled if it does not come by ${deadlineText(entry.deadline)} IST` : 'is paid, and ships once they send it'}). `
     + 'If they send an address, ask for it in one message with house/flat number, street, area and landmark. Do not promise to cancel or refund.';
 }
 
@@ -418,5 +467,5 @@ function holdReason(order, held = new Set(), now = Date.now()) {
 
 module.exports = {
   STORE, BUTTON_ADDRESS, BUTTON_CANCEL, isOwnButton, enabled, askHours, askable, askParams, askText, askEmail, run, findOpen, handleReply,
-  addressFromReply, contextFor, holdReason, heldOrders, loadModel, isPlainCod, getEntry, putEntry,
+  addressFromReply, contextFor, holdReason, heldOrders, loadModel, askNow, isPlainCod, getEntry, putEntry,
 };
