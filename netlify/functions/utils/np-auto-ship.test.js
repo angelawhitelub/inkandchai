@@ -211,3 +211,20 @@ test('Amazon channel orders: listed from 8 Dec IST without our order/guard, pric
   assert.equal(saves, 0);
   assert.deepEqual(b.booked.map((x) => [x.awb, x.key, x.amazon]), [['S1', 'sfx', true]]);
 });
+
+test('saving an AWB marks the shipped message as sent, and unmarks it when nothing went out', async () => {
+  const run = async (sent, row = {}) => {
+    const writes = [];
+    const order = { id: 'u1', razorpay_order_id: 'IC-1', status: 'paid', customer_phone: '9000000000', ...row };
+    const q = (u) => { const r = { data: u && u.tracking_id ? [{ id: 'u1' }] : u ? null : [order], error: null };
+      const c = { eq: () => c, in: () => c, is: () => c, limit: () => c, select: () => c, then: (f) => Promise.resolve(r).then(f) }; return c; };
+    const supabase = { from: () => ({ select: () => q(null), update: (u) => { writes.push(u); return q(u); } }) };
+    let sends = 0;
+    const out = await np.saveAwb(supabase, { order_id: 'IC-1', awb: 'A1', courier: 'DTDC Surface', tracking_url: 'https://t/A1' }, { sendShippedNotification: async () => { sends += 1; return sent; } });
+    return { out, sends, marks: writes.filter((w) => 'shipped_notified_at' in w).map((w) => !!w.shipped_notified_at) };
+  };
+  assert.deepEqual(await run({ whatsapp: { ok: true }, email: { ok: false } }), { out: { ok: true, notified: true }, sends: 1, marks: [true] });
+  assert.deepEqual(await run({ whatsapp: { ok: false }, email: { ok: false } }), { out: { ok: true, notified: false }, sends: 1, marks: [true, false] });
+  // Re-booked after a courier cancellation: the old mark does not stop the new tracking number.
+  assert.equal((await run({ whatsapp: { ok: true } }, { shipped_notified_at: '2026-12-01T00:00:00Z' })).sends, 1);
+});

@@ -82,6 +82,9 @@ async function reshipOrder(sb, o, { awb, now = new Date() } = {}) {
     tracking_id: null, courier_name: null, tracking_url: null, awb_assigned_at: null,
     last_courier_status: null, last_courier_status_at: null, last_nimbuspost_status: null,
     courier_cancelled_at: null, courier_cancelled_awb: null,
+    // The mark belongs to the dead parcel: left on, the XpressBees re-booking
+    // read it as "already told" and the customer never got the new number.
+    shipped_notified_at: null,
     previous_tracking_ids: prevAwbsText([...prev, awb]),
     ...(next !== String(o.status || '').toLowerCase() ? { status: next } : {}),
   };

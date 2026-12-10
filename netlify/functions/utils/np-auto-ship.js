@@ -292,9 +292,18 @@ async function saveAwb(supabase, { order_id: orderId, awb, courier, tracking_url
   const { data, error } = await supabase.from('orders').update(update).eq('id', o.id).in('status', UNSHIPPED).is('tracking_id', null).select('id');
   if (error) return { ok: false, error: error.message };
   if (!data || !data.length) return { ok: false, error: 'order changed meanwhile; AWB not saved (check it)' };
+  // Fire-once mark, as in xpressbees-ship: without it nobody could tell these
+  // customers had been told, and a resend would have messaged them twice.
+  // The order row was won above (only one caller can fill an empty AWB), so this
+  // always sends: a re-booked order still carries the mark of its first parcel,
+  // and the customer needs the new tracking number.
+  const claim = await supabase.from('orders').update({ shipped_notified_at: now }).eq('id', o.id);
   const send = deps.sendShippedNotification || require('./shipped-notification').sendShippedNotification;
   const n = await send({ ...o, ...update }, { awb, courier, trackingUrl: update.tracking_url }).catch((e) => ({ error: e.message }));
-  return { ok: true, notified: !!n && !n.error };
+  const reached = !!(n && ((n.whatsapp && n.whatsapp.ok) || (n.email && n.email.ok)));
+  // Nothing went out: take the mark off so admin-resend-shipped can retry.
+  if (!claim.error && !reached) await supabase.from('orders').update({ shipped_notified_at: null }).eq('id', o.id);
+  return { ok: true, notified: reached };
 }
 
 module.exports = { AMAZON_FROM, isAmazonRow, PREFERRED, GST, BUFFER, rankCouriers, grams, slimNp, pickupPincode, listShippable, quoteChunk, freightOf, walletBalance, remittanceAvailable, fundNp, bookChunk, saveAwb };
