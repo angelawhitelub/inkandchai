@@ -1245,7 +1245,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
   <!-- Search stays visible independently of the horizontally scrollable filters. -->
   <div class="order-search">
     <label for="searchBox">Search orders</label>
-    <input class="search-box" id="searchBox" type="search" placeholder="Search orders…" aria-describedby="orderSearchHint" oninput="applyFilters()"/>
+    <input class="search-box" id="searchBox" type="search" placeholder="Search orders…" aria-describedby="orderSearchHint" oninput="onOrderSearchInput()" onkeydown="if(event.key==='Enter')applyFilters()"/>
     <div id="bookSearchSummary" class="hint" style="display:none;margin:.35rem 0 0;font-size:.8rem;line-height:1.6;"></div>
     <p id="orderSearchHint">Order or payment ID, AWB, customer, phone, email or book title. Spaces and dashes don't matter; paste several IDs separated by commas to see them together.</p>
   </div>
@@ -8163,8 +8163,15 @@ function allReturns() {
   return typeof allReturnRequests !== 'undefined' && Array.isArray(allReturnRequests) ? allReturnRequests : [];
 }
 
+let _linkedKeyNow = null;
 function linkedRecordsFor(order) {
-  const key = `${allOrders.length}|${allReturns().map(r => r.refund_status || '').join(',')}`;
+  // The key reads every return, so it is worked out once per pass, not once per
+  // order: 36,000 orders x every return froze the page on each letter typed.
+  if (_linkedKeyNow === null) {
+    _linkedKeyNow = `${allOrders.length}|${allReturns().map(r => r.refund_status || '').join(',')}`;
+    queueMicrotask(() => { _linkedKeyNow = null; });
+  }
+  const key = _linkedKeyNow;
   if (_linkedIndex.key !== key) {
     const byOriginal = new Map();
     const add = (originalId, entry) => {
@@ -9134,6 +9141,32 @@ function orderSearchHaystack(o) {
 //   - it holds 10+ digits and the last 10 are a phone number on the order.
 // Several ids pasted at once (comma / semicolon / new line between them, each
 // with a digit in it) show every one of those orders.
+//
+// Each order's search text is kept while somebody types, so the second letter
+// costs almost nothing. Any other redraw (a refresh, an edit, a status change)
+// starts it afresh, and it is never older than a minute.
+let _searchTexts = new WeakMap();
+let _searchTextsAt = 0;
+let _typingSearch = false;
+function freshSearchTexts() {
+  if (_typingSearch && Date.now() - _searchTextsAt < 60000) return;
+  _searchTexts = new WeakMap();
+  _searchTextsAt = Date.now();
+}
+function orderSearchText(o) {
+  let t = _searchTexts.get(o);
+  if (!t) { t = { hay: orderSearchHaystack(o), tight: null }; _searchTexts.set(o, t); }
+  return t;
+}
+// Search once the typing pauses, not on every letter. Enter searches at once.
+let _searchTimer = null;
+function onOrderSearchInput() {
+  clearTimeout(_searchTimer);
+  _searchTimer = setTimeout(() => {
+    _typingSearch = true;
+    try { applyFilters(); } finally { _typingSearch = false; }
+  }, 220);
+}
 const searchCompact = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 function compileOrderQuery(raw) {
   const q = String(raw || '').toLowerCase().trim();
@@ -9151,13 +9184,12 @@ function compileOrderQuery(raw) {
     return { words, compact: compact.length >= 4 ? compact : '', phone: digits.length >= 10 ? digits.slice(-10) : '' };
   });
   return (o) => {
-    const hay = orderSearchHaystack(o);
-    let tight = null;
+    const text = orderSearchText(o);
     return groups.some(g => {
-      if (g.words.every(w => hay.includes(w))) return true;
+      if (g.words.every(w => text.hay.includes(w))) return true;
       if (!g.compact && !g.phone) return false;
-      if (tight === null) tight = searchCompact(hay);
-      return (g.compact && tight.includes(g.compact)) || (g.phone && tight.includes(g.phone));
+      if (text.tight === null) text.tight = searchCompact(text.hay);
+      return (g.compact && text.tight.includes(g.compact)) || (g.phone && text.tight.includes(g.phone));
     });
   };
 }
@@ -9188,7 +9220,17 @@ function renderBookSummary(q, dateFrom, dateTo) {
   if (!words.length || looksLikeId || words.join('').length < 3) { box.style.display = 'none'; box.textContent = ''; return; }
   const norm = (t) => t.toLowerCase().replace(/[^a-z0-9\u0900-\u097f\u0600-\u06ff]+/g, ' ');
   const wanted = words.map(norm).map((w) => w.trim()).filter(Boolean);
-  const hits = (t) => { const n = norm(t); const tight = n.replace(/ /g, ''); return wanted.every((w) => n.includes(w) || tight.includes(w.replace(/ /g, ''))); };
+  // The same few thousand titles fill every order: check each title once.
+  const seen = new Map();
+  const hits = (t) => {
+    let hit = seen.get(t);
+    if (hit === undefined) {
+      const n = norm(t); const tight = n.replace(/ /g, '');
+      hit = wanted.every((w) => n.includes(w) || tight.includes(w.replace(/ /g, '')));
+      seen.set(t, hit);
+    }
+    return hit;
+  };
   const stages = {}; const titles = new Map(); let orders = 0, copies = 0;
   for (const o of allOrders) {
     if (dateFrom && new Date(o.created_at) < new Date(dateFrom)) continue;
@@ -9212,6 +9254,8 @@ function renderBookSummary(q, dateFrom, dateTo) {
 }
 
 function applyFilters() {
+  clearTimeout(_searchTimer);
+  freshSearchTexts();
   tablePage = 1;
   const q       = (document.getElementById('searchBox')?.value || '').toLowerCase().trim();
   const dateFrom = document.getElementById('dateFrom')?.value;
@@ -9308,11 +9352,9 @@ function applyFilters() {
   renderTable();
 }
 
-// Keep search + date reactive
 document.addEventListener('DOMContentLoaded', () => {
-  document.getElementById('searchBox')?.addEventListener('input', applyFilters);
-  document.getElementById('dateFrom')?.addEventListener('change', applyFilters);
-  document.getElementById('dateTo')?.addEventListener('change', applyFilters);
+  // Search and date inputs call their handlers inline. They used to be bound
+  // here as well, so every letter typed ran the whole search twice.
   // The Create Listing form is in the DOM from the start; the product editor's
   // field is bound when a product is opened.
   bindAuthorField('newProdAuthor', 'newProdAuthorHint');
