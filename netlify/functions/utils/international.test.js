@@ -88,3 +88,13 @@ test('WhatsApp keeps a +-prefixed Singapore number as it is', () => {
   assert.strictEqual(normalizePhone('+6581234567'), '6581234567');
   assert.strictEqual(normalizePhone('9876543210'), '919876543210');
 });
+
+test('verify-payment keeps the country code on a foreign phone', () => {
+  // +44 7561228009 without its +44 is a valid-looking Indian mobile, so the tidy must be skipped abroad.
+  const { indianMobile } = require('./indian-mobile');
+  const { countryFromAddress } = require('./international');
+  assert.equal(indianMobile('+447561228009'), '7561228009');
+  assert.equal(countryFromAddress('1 Road, Oldham, OL1 2JS, United Kingdom').code, 'GB');
+  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'verify-payment.js'), 'utf8');
+  assert.match(src, /customer\.phone && !require\('\.\/utils\/international'\)\.countryFromAddress\(customer\.address\)\) \{\s+const tidy/);
+});

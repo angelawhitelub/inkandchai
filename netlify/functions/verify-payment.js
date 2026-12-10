@@ -122,7 +122,10 @@ exports.handler = async (event, context) => {
   } = body;
   // Money is already taken here, so a bad number is never refused -- only a
   // +91 / 0 prefix is tidied (utils/indian-mobile). create-order refuses the rest.
-  if (customer && customer.phone) {
+  // Never for an order going abroad: a UK number (+44 75…) with its code taken
+  // off reads as an Indian one, and the confirmation, address and all, went to
+  // a stranger in India (IC-CW-20261210-9MD85).
+  if (customer && customer.phone && !require('./utils/international').countryFromAddress(customer.address)) {
     const tidy = require('./utils/indian-mobile').indianMobile(customer.phone);
     if (tidy) customer.phone = tidy;
   }
@@ -177,6 +180,7 @@ exports.handler = async (event, context) => {
       // International order: the country create-order put in the Razorpay notes
       // (trusted, unlike the browser's cart). utils/international.
       if (rpNotes.ship_country) resolved.cart[0]._ship_country = String(rpNotes.ship_country).toUpperCase();
+      if (Number(rpNotes.ship_grams) > 0) resolved.cart[0]._ship_grams = Number(rpNotes.ship_grams);
       cart = resolved.cart;
     }
   } catch (err) {

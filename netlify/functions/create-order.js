@@ -260,7 +260,7 @@ exports.handler = async (event) => {
         server_full_total_paise: Math.round(fullTotal * 100),
         server_payment_mode:     isPartial ? 'partial_cod' : 'full',
         server_coupon_code:      finalCouponCode,
-        ...(abroad ? { ship_country: abroad.code } : {}),
+        ...(abroad ? { ship_country: abroad.code, ship_grams: String(cart[0]?._ship_grams || '') } : {}),
       },
     });
 
