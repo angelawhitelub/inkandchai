@@ -805,14 +805,6 @@ select,input,textarea{font-size:1rem;}
   .toolbar, .filters, .export-bar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .toolbar::-webkit-scrollbar, .filters::-webkit-scrollbar, .export-bar::-webkit-scrollbar { display: none; }
   .filter-btn { flex: 0 0 auto; }
-  .region-bar { display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap; margin:0 0 0.7rem; padding-bottom:0.7rem; border-bottom:1px solid var(--border); }
-  .region-label { font-size:0.78rem; color:var(--cream-dim); margin-right:0.2rem; }
-  .region-btn { background:transparent; border:1px solid var(--border); color:var(--cream-dim); padding:0.42rem 0.9rem; border-radius:999px; font-family:'Manrope',sans-serif; font-size:0.8rem; cursor:pointer; }
-  .region-btn:hover { border-color:var(--gold); color:var(--cream); }
-  .region-btn.active { background:var(--gold); border-color:var(--gold); color:#1a1408; font-weight:700; }
-  .region-count { display:inline-block; min-width:1.2em; padding:0 6px; margin-left:3px; border-radius:8px; background:rgba(255,255,255,0.1); font-size:0.85em; }
-  .region-btn.active .region-count { background:rgba(0,0,0,0.15); }
-  .region-count:empty { display:none; }
   .search-box { min-width: 100%; }
 
   /* Any remaining desktop table keeps its own scroller instead of widening
@@ -822,6 +814,24 @@ select,input,textarea{font-size:1rem;}
   main { padding: 1rem 0.7rem 3rem; }
   h1 { font-size: 1.9rem; }
   .admin-tabs { margin-bottom: 1.2rem; }
+}
+
+/* ── Domestic / International switch: one segmented control ───────────────── */
+.region-bar{display:inline-flex;gap:6px;max-width:100%;margin:0 0 1.1rem;padding:6px;border:1px solid var(--border);border-radius:16px;background:var(--bg3);}
+.region-btn{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:48px;padding:0 1.5rem;border:0;border-radius:11px;background:transparent;color:var(--cream-dim);
+  font:700 17px/1.2 'Manrope',sans-serif;white-space:nowrap;cursor:pointer;transition:background .18s,color .18s;}
+.region-btn:hover{color:var(--cream);background:color-mix(in srgb,var(--gold) 14%,transparent);}
+.region-btn:focus-visible{outline:2px solid var(--gold);outline-offset:2px;}
+.region-btn.active{background:var(--gold);color:#fff;}
+html[data-theme="dark"] .region-btn.active{color:#1a150b;}
+.region-count{min-width:30px;padding:4px 9px;border-radius:999px;background:color-mix(in srgb,var(--cream) 12%,transparent);font-size:15px;line-height:1.2;text-align:center;font-variant-numeric:tabular-nums;}
+.region-btn.active .region-count{background:rgba(255,255,255,.24);}
+html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.16);}
+.region-count:empty{display:none;}
+@media (max-width:760px){
+  .region-bar{display:flex;gap:4px;padding:5px;}
+  .region-btn{flex:1 1 0;flex-direction:column;gap:4px;min-height:60px;padding:6px 4px;font-size:15px;}
+  .region-count{padding:2px 9px;font-size:13px;}
 }
 
 /* Modals are fixed-width boxes centred on a desktop viewport; on a phone they
@@ -1242,10 +1252,9 @@ select,input,textarea{font-size:1rem;}
 
   <!-- ── Domestic / International (combines with every status tab) ── -->
   <div class="region-bar" role="group" aria-label="Domestic or international orders">
-    <span class="region-label">Orders:</span>
-    <button class="region-btn active" data-region="" onclick="setRegion(this,'')">🌐 All</button>
-    <button class="region-btn" data-region="domestic" onclick="setRegion(this,'domestic')" title="Orders delivered in India">🇮🇳 Domestic <span class="region-count" id="regionCountDomestic"></span></button>
-    <button class="region-btn" data-region="intl" onclick="setRegion(this,'intl')" title="Orders delivered outside India (booked by hand: India Post / Delhivery / DHL)">✈️ International <span class="region-count" id="regionCountIntl"></span></button>
+    <button class="region-btn active" data-region="" aria-pressed="true" onclick="setRegion(this,'')">All orders</button>
+    <button class="region-btn" data-region="domestic" aria-pressed="false" onclick="setRegion(this,'domestic')" title="Orders delivered in India">Domestic <span class="region-count" id="regionCountDomestic"></span></button>
+    <button class="region-btn" data-region="intl" aria-pressed="false" onclick="setRegion(this,'intl')" title="Orders delivered outside India (booked by hand: India Post / Delhivery / DHL)">International <span class="region-count" id="regionCountIntl"></span></button>
   </div>
   <!-- ── Status filters + search ────────────────────────────── -->
   <div class="toolbar">
@@ -8970,7 +8979,7 @@ function updateStats(opts = {}) {
 let currentRegion = '';
 function setRegion(el, region) {
   currentRegion = region;
-  document.querySelectorAll('.region-btn').forEach(b => b.classList.toggle('active', b.dataset.region === region));
+  document.querySelectorAll('.region-btn').forEach(b => { const on = b.dataset.region === region; b.classList.toggle('active', on); b.setAttribute('aria-pressed', on); });
   applyFilters();
 }
 // Counts follow the status tab in use (e.g. Unshipped → unshipped domestic / international).
