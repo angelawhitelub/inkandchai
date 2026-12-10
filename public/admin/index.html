@@ -578,6 +578,14 @@ th{padding:1rem;background:#faf5e9;}
 td{padding:1rem;font-size:.94rem;}
 .cust-name{font-size:1.18rem;font-weight:700;color:var(--white);}
 .cust-sub{font-size:0.98rem;color:var(--cream);font-weight:600;line-height:1.55;}
+/* WhatsApp delivery, under the customer's phone and email */
+.wa-line{display:inline-flex;align-items:center;gap:.3rem;margin-top:.5rem;padding:.35rem .65rem;border:1px solid currentColor;border-radius:999px;background:transparent;font:600 .8rem/1.3 'Manrope',sans-serif;cursor:pointer;text-align:left;}
+.wa-line:hover{background:rgba(0,0,0,.04);}
+.wa-read{color:#1f62a8;}.wa-ok{color:#237a3b;}.wa-wait{color:#8a5a00;}.wa-bad{color:#b3261e;}
+.wa-why{margin-top:.25rem;font-size:.8rem;font-weight:600;color:#b3261e;line-height:1.4;}
+.wa-list{margin-top:.45rem;padding-left:.6rem;border-left:2px solid var(--border);}
+.wa-item{font-size:.82rem;line-height:1.45;color:var(--cream);margin-bottom:.4rem;}
+.wa-when{font-size:.76rem;color:var(--cream-dim);}
 .items-cell{font-size:.9rem;}
 .addr-cell{font-size:0.9rem!important;color:var(--cream)!important;font-weight:600!important;}
 .order-id{font-size:.82rem;}
@@ -896,7 +904,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
 <script src="/js/claim-evidence.js?v=20261002" defer></script>
 <!-- Dark mode (owner, 3 Dec 2026): dark.css is loaded last; the theme is set
      here in <head> so a dark page never flashes white first. Saved per browser. -->
-<link rel="stylesheet" href="/admin/dark.css?v=20261203"/>
+<link rel="stylesheet" href="/admin/dark.css?v=20261210"/>
 <script>
 (function () {
   var KEY = 'iac_admin_theme';
@@ -9365,6 +9373,70 @@ document.addEventListener('DOMContentLoaded', () => {
 // To break recursion: renderTable just draws; only stat-changing actions call applyFilters.
 function renderTable() {
   _drawTable();
+  loadWaStatus();
+}
+
+// What WhatsApp reported for each order's messages (admin-wa-status). Fetched
+// for the rows on screen only, kept a minute. Recorded since 10 Dec 2026, so an
+// older order shows nothing until its next message.
+const waStatus = new Map();   // order row id -> { at, list }
+const waOpen = new Set();
+const WA_STATE = {
+  read:      ['✓✓', 'read', 'wa-read'],
+  delivered: ['✓✓', 'delivered', 'wa-ok'],
+  sent:      ['✓', 'sent, not delivered yet', 'wa-wait'],
+  failed:    ['✕', 'not delivered', 'wa-bad'],
+};
+function waTime(ms) {
+  return new Date(ms).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+}
+function waStatusHtml(id) {
+  const hit = waStatus.get(String(id));
+  const list = hit && hit.list;
+  if (!list || !list.length) return '';
+  const last = list[list.length - 1];
+  const [tick, word, cls] = WA_STATE[last.state] || WA_STATE.sent;
+  const open = waOpen.has(String(id));
+  const rows = open ? list.slice().reverse().map((m) => {
+    const [t, w, c] = WA_STATE[m.state] || WA_STATE.sent;
+    return `<div class="wa-item"><b>${esc(m.label)}</b> <span class="${c}">${w} ${t}</span><div class="wa-when">${esc(waTime(m.done_at || m.at))}</div></div>`;
+  }).join('') : '';
+  return `<button type="button" class="wa-line ${cls}" aria-expanded="${open}" onclick="waToggle('${esc(id)}')" title="Click for every WhatsApp message on this order">WhatsApp ${word} ${tick}</button><div class="wa-when">${esc(last.label)}</div>${last.reason ? `<div class="wa-why">${esc(last.reason.charAt(0).toUpperCase() + last.reason.slice(1))}</div>` : ''}${rows ? `<div class="wa-list">${rows}</div>` : ''}`;
+}
+function waPaint(id) {
+  document.querySelectorAll('#ordersBody [data-wa]').forEach((el) => { if (el.dataset.wa === String(id)) el.innerHTML = waStatusHtml(id); });
+}
+function waToggle(id) {
+  id = String(id);
+  if (waOpen.has(id)) waOpen.delete(id); else waOpen.add(id);
+  waPaint(id);
+}
+let _waTimer = null;
+function loadWaStatus() {
+  clearTimeout(_waTimer);
+  _waTimer = setTimeout(async () => {
+    if (!filtered.length) return;
+    const now = Date.now();
+    const need = visiblePageOrders().filter((o) => o.customer_phone && now - ((waStatus.get(String(o.id)) || {}).at || 0) > 60000);
+    for (let i = 0; i < need.length; i += 200) {
+      const part = need.slice(i, i + 200);
+      part.forEach((o) => waStatus.set(String(o.id), { at: now, list: (waStatus.get(String(o.id)) || {}).list }));
+      try {
+        const res = await adminFetch('/.netlify/functions/admin-wa-status', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ orders: part.map((o) => ({ id: o.razorpay_order_id || o.id, phone: o.customer_phone, awb: o.tracking_id, at: o.created_at })) }),
+        });
+        if (!res.ok) continue;
+        const got = (await res.json()).orders || {};
+        for (const o of part) {
+          const list = got[o.razorpay_order_id || o.id];
+          if (!list) continue;
+          waStatus.set(String(o.id), { at: now, list });
+          waPaint(o.id);
+        }
+      } catch (e) { console.warn('WhatsApp status:', e.message); }
+    }
+  }, 150);
 }
 
 function _drawTable() {
@@ -9466,6 +9538,7 @@ function _drawTable() {
         <div class="cust-name">${customerNameHtml(o)}</div>
         <div class="cust-sub">${esc(o.customer_phone || '')}</div>
         <div class="cust-sub">${esc(o.customer_email || '')}</div>
+        <div data-wa="${esc(o.id)}">${waStatusHtml(o.id)}</div>
       </td>
       <td class="items-cell" data-label="Items">
         ${items.slice(0,4).map(itemLineHtml).join('')}

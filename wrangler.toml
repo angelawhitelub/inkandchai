@@ -226,3 +226,13 @@ class_name = "DocStore"
 [[migrations]]
 tag = "v5-doc-store"
 new_sqlite_classes = ["DocStore"]
+
+# WhatsApp's answer for every template message: delivered, read or failed
+# (worker/wa-log.js, utils/wa-log.js). One instance.
+[[durable_objects.bindings]]
+name = "WA_LOG"
+class_name = "WaLog"
+
+[[migrations]]
+tag = "v6-wa-log"
+new_sqlite_classes = ["WaLog"]

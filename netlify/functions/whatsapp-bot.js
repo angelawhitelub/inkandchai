@@ -2407,6 +2407,7 @@ exports.handler = async (event) => {
   // Statuses ride along in the same POST as inbound messages; log them before
   // the inbound loop so a throw below cannot swallow them.
   try { logStatusUpdates(body); } catch (e) { console.error('logStatusUpdates:', e.message); }
+  await require('./utils/wa-log').recordReceipts(body);
   // Write delivered / read / failed back onto marketing ledger rows (new-title
   // alerts), so the admin sees what Meta actually delivered.
   if (body?.entry?.some((e) => e?.changes?.some((c) => c?.value?.statuses?.length))) {

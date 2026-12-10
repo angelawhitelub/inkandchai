@@ -22,6 +22,7 @@ export { RateLimiter } from './rate-limiter.js';
 export { ClaimGuard } from './claim-guard.js';
 export { SpendGuard } from './spend-guard.js';
 export { DocStore } from './doc-store.js';
+export { WaLog } from './wa-log.js';
 export { XbBookingJob } from './xb-booking-job.js';
 import { EDGE_HEADER, CLIENT_CC_HEADER, edgePolicy, effectiveTtl, edgeCacheKey, isStorable, staleProductKey, renderWithLastGood } from './cache-policy.mjs';
 import catalogRender from '../netlify/functions/utils/catalog-content-render.js';
@@ -36,6 +37,7 @@ import newArrivals from '../netlify/functions/utils/new-arrivals.js';
 import lifetimeSales from '../netlify/functions/utils/lifetime-sales.js';
 import searchHidden from '../netlify/functions/utils/search-hidden.js';
 import waBlocklist from '../netlify/functions/utils/wa-blocklist.js';
+import waLog from '../netlify/functions/utils/wa-log.js';
 import bestsellerRank from '../netlify/functions/utils/bestseller-rank.js';
 import codRules from '../netlify/functions/utils/cod-rules.js';
 import qtyLimits from '../netlify/functions/utils/qty-limits.js';
@@ -219,6 +221,13 @@ globalThis.fetch = async function patchedFetch(input, init) {
   if (url.host === 'graph.facebook.com') {
     const refused = await waBlocklist.refuse(input, init);
     if (refused) return refused;
+    // Keep what WhatsApp answers, per message (utils/wa-log.js).
+    const sent = waLog.describeSend(input, init);
+    if (sent) {
+      const res = await upstreamFetch(input, init);
+      await waLog.recordSend(sent, res.clone());
+      return res;
+    }
   }
 
   if (!currentEnv) return upstreamFetch(input, init);

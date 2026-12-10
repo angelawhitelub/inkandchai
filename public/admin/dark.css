@@ -121,3 +121,8 @@ html[data-theme="dark"] #tab-tickets{--cream-dim:#b3ab9e;}
 html[data-theme="dark"] [style*="color:#3a2a18"],html[data-theme="dark"] [style*="color:#4a3a1a"],
 html[data-theme="dark"] [style*="color:#4b4034"],html[data-theme="dark"] [style*="color:#46505a"]{color:var(--cream-dim)!important;}
 html[data-theme="dark"] [style*="color:#c93636"]{color:#ef7070!important;}
+html[data-theme="dark"] .wa-read{color:#8cbcf5;}
+html[data-theme="dark"] .wa-ok{color:#8fdc9b;}
+html[data-theme="dark"] .wa-wait{color:#f0c060;}
+html[data-theme="dark"] .wa-bad,html[data-theme="dark"] .wa-why{color:#ef7070;}
+html[data-theme="dark"] .wa-line:hover{background:#262c34;}

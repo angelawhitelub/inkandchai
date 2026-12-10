@@ -491,6 +491,7 @@
         ${row.customer_address ? `<div style="margin-top:10px;font-size:0.9rem;line-height:1.5;white-space:pre-line">${esc(row.customer_address)}</div>
           <button class="btn ghost block" style="margin-top:12px;height:42px;font-size:0.86rem" data-copy="${esc(row.customer_address)}">${ICON.copy.replace('<svg', '<svg width="16" height="16"')}Copy address</button>` : ''}
       </div>
+      <div data-wa></div>
 
       ${row.tracking_id ? `<div class="section-title">Shipment</div>
       <div class="card"><dl class="kv">
@@ -508,7 +509,19 @@
       </dl></div>
       <a class="desk-link" href="/admin/?desktop=1#orders">Refunds, courier booking &amp; more on desktop</a>`;
   }
+  // What WhatsApp reported for this order's messages (recorded since 10 Dec 2026).
+  async function showWhatsApp(box, row) {
+    if (!box || !row.customer_phone) return;
+    const key = row.razorpay_order_id || row.id;
+    const data = await api('admin-wa-status', { method: 'POST', body: { orders: [{ id: key, phone: row.customer_phone, awb: row.tracking_id, at: row.created_at }] } }).catch(() => null);
+    const list = data && data.orders && data.orders[key];
+    if (!list || !list.length) return;
+    const word = { read: '✓✓ Read', delivered: '✓✓ Delivered', sent: '✓ Sent, not delivered yet', failed: '✕ Not delivered' };
+    box.innerHTML = `<div class="section-title">WhatsApp messages</div><div class="card"><dl class="kv">${list.slice().reverse().map((m) =>
+      `<dt>${esc(m.label)}</dt><dd${m.state === 'failed' ? ' style="color:var(--red)"' : ''}>${word[m.state] || esc(m.state)}${m.reason ? ': ' + esc(m.reason) : ''}<div class="small muted">${esc(fmtDateTime(new Date(m.done_at || m.at).toISOString()))}</div></dd>`).join('')}</dl></div>`;
+  }
   function wireOrder(body, row) {
+    showWhatsApp(body.querySelector('[data-wa]'), row);
     const copy = body.querySelector('[data-copy]');
     if (copy) copy.onclick = async () => {
       try { await navigator.clipboard.writeText(copy.dataset.copy); toast('Address copied'); } catch { toast('Could not copy', true); }
