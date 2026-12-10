@@ -6,8 +6,8 @@
  *   - Shipping (owner, 7 Dec 2026): India Post International Tracked Packet
  *     (ITPS) rate for the country at the CART'S WEIGHT + ₹500 (HANDLING_FEE),
  *     once per order. Weight = each book's weight_grams from admin (custom
- *     listing or catalogue book details) or DEFAULT_BOOK_GRAMS a copy ("Set of
- *     4" counts 4), + PACKING_GRAMS. Past the country's ITPS limit (2 or 5 kg)
+ *     listing or catalogue book details), else an estimate from its pages, else
+ *     DEFAULT_BOOK_GRAMS a copy ("Set of 4" counts 4), + PACKING_GRAMS. Past the country's ITPS limit (2 or 5 kg)
  *     it goes as several full packets plus the rest. The customer sees one
  *     shipping figure only, never the rate, the weight or the ₹500.
  *     Checkout asks intl-shipping-quote; create-order charges the same.
@@ -24,12 +24,15 @@
  * The checkout page keeps its own copy of COUNTRIES; keep the two in step.
  */
 
-const SLAB_GRAMS = 500;          // one book's worth: the bots' "about" figure
+const SLAB_GRAMS = 660;          // one book's worth, packed: the bots' "about" figure
 const HANDLING_FEE = 500;        // owner's amount on top of India Post, never shown on its own
 const ITPS_STEP_GRAMS = 50;
-// 41 of 27,666 listings had a weight on 7 Dec 2026, median 422 g (p75 507);
-// couriers record every parcel at the declared 500 g, so no measured weights.
-const DEFAULT_BOOK_GRAMS = 420;
+// A book with no weight in admin. By its pages when those are known: 100 g + 1 g
+// a page (owner, 11 Dec 2026: over 400 pages is over 500 g; his 700-page novels
+// weigh 790 and 800 g). With neither, 600 g; it was 420 g, and an order of
+// four thick novels was undercharged (IC-CW-20261210-9MD85).
+const DEFAULT_BOOK_GRAMS = 600;
+const COVER_GRAMS = 100;
 const PACKING_GRAMS = 60;
 
 /**
@@ -129,34 +132,51 @@ function copiesInTitle(title) {
 
 const slugOf = (line) => String((line && line.slug) || '').trim().toLowerCase();
 
-/** Grams of a priced cart: weights { slug: grams } from admin, else the default per copy. */
-function cartGrams(cart, weights = {}) {
+/** Grams of one listing with no weight in admin: from its pages, else the default per copy. */
+function estimateGrams(title, pages) {
+  const copies = copiesInTitle(title);
+  const p = Number(pages);
+  // A set's pages are trusted only when they can be the whole set's (100+ a book).
+  if (p >= 40 && p <= 10000 && p >= (copies > 1 ? copies * 100 : 0)) return Math.round(COVER_GRAMS * copies + p);
+  return DEFAULT_BOOK_GRAMS * copies;
+}
+
+/** Grams of a priced cart: facts { slug: { weight, pages } } from admin (a plain number is a weight). */
+function cartGrams(cart, facts = {}) {
   let g = 0;
   for (const line of Array.isArray(cart) ? cart : []) {
     if (!line || line._payment || line.__payment) continue;
     const qty = Math.max(1, parseInt(line.qty ?? line.quantity ?? 1, 10) || 1);
-    const known = Number(weights[slugOf(line)]);
-    const each = Number.isFinite(known) && known > 0 ? known : DEFAULT_BOOK_GRAMS * copiesInTitle(line.title || line.name);
+    const f = facts[slugOf(line)];
+    const known = Number(f && typeof f === 'object' ? f.weight : f);
+    const each = Number.isFinite(known) && known > 0 ? known : estimateGrams(line.title || line.name, f && f.pages);
     g += each * qty;
   }
   return g > 0 ? Math.round(g + PACKING_GRAMS) : 0;
 }
 
-/** { slug: weight_grams } for these slugs, from custom listings and catalogue book details. */
+/** { slug: { weight, pages } } for these slugs: custom listings first, then catalogue book details. */
 async function loadWeights(supabase, slugs) {
   const want = [...new Set((slugs || []).map((x) => String(x || '').trim().toLowerCase()).filter(Boolean))].slice(0, 200);
   const out = {};
   if (!supabase || !want.length) return out;
-  const take = (rows) => { for (const r of rows || []) { const w = Number(r.weight_grams); if (w > 0 && w <= 50000) out[String(r.slug).toLowerCase()] = w; } };
+  const take = (rows) => {
+    for (const r of rows || []) {
+      const cur = out[String(r.slug).toLowerCase()] || (out[String(r.slug).toLowerCase()] = {});
+      const w = Number(r.weight_grams), p = Number(r.pages);
+      if (!cur.weight && w > 0 && w <= 50000) cur.weight = w;
+      if (!cur.pages && p > 0) cur.pages = p;
+    }
+  };
   try {
-    const { data } = await supabase.from('custom_products').select('slug,weight_grams')
-      .or(want.map((x) => `slug.ilike.${x}`).join(',')).gt('weight_grams', 0);
+    const { data } = await supabase.from('custom_products').select('slug,weight_grams,pages')
+      .or(want.map((x) => `slug.ilike.${x}`).join(','));
     take(data);
-  } catch { /* no weights: defaults */ }
+  } catch { /* no details: defaults */ }
   try {
-    const { data } = await supabase.from('catalog_content').select('slug,weight_grams').in('slug', want).gt('weight_grams', 0);
-    for (const r of data || []) if (!out[String(r.slug).toLowerCase()]) take([r]);
-  } catch { /* no weights: defaults */ }
+    const { data } = await supabase.from('catalog_content').select('slug,weight_grams,pages').in('slug', want);
+    take(data);
+  } catch { /* no details: defaults */ }
   return out;
 }
 
@@ -194,5 +214,5 @@ module.exports = {
   COUNTRIES, SLAB_GRAMS, HANDLING_FEE, ITPS, DEFAULT_BOOK_GRAMS, PACKING_GRAMS,
   countryByCode, countryFromAddress, shipCountry, isInternational,
   internationalShipping, feeForWeight, itpsCost, itpsCostSplit, checkoutShippingTable, intlPhone,
-  copiesInTitle, cartGrams, loadWeights, quoteShipping,
+  copiesInTitle, estimateGrams, cartGrams, loadWeights, quoteShipping,
 };
