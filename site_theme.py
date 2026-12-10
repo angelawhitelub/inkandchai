@@ -110,6 +110,8 @@ def theme_tag(href: str) -> str:
         + '<script src="/js/site-feedback.js" defer></script><script src="/js/ad-click.js" defer></script>'
         # Dussehra & Diwali Sale bar, hero and timers; inert outside 20 Oct–10 Nov 2026.
         + '<script src="/js/festive-sale.js" defer></script>'
+        # ₹ amounts in the visitor's own currency outside India (by IP address).
+        + '<script src="/js/currency.js?v=1" defer></script>'
         + _CLOSE
     )
 

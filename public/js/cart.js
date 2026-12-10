@@ -267,6 +267,9 @@ function iacPreorderLine(item, cart) {
   return `<div class="cart-item-preorder" style="font-size:0.66rem;color:#e8a030;font-weight:700;margin:2px 0;">📅 Pre-order · ships on release, ${when}</div>`;
 }
 window.calcShipping = function(subtotal, mode) {
+  // A visitor outside India (by IP, js/currency.js): shipping abroad goes by
+  // weight and is added at checkout, so no Indian delivery fee or free delivery.
+  if (window.IACCurrency && window.IACCurrency.abroad) return 0;
   const free = mode === 'cod' ? subtotal >= FREE_SHIPPING_THRESHOLD : subtotal > PREPAID_FREE_ABOVE;
   return free || iacHasFreeDelivery() ? 0 : SHIPPING_FEE;
 };
@@ -323,7 +326,9 @@ function updateCartUI() {
     footerEl.appendChild(bug);
   }
   if (totalEl) {
-    if (shipping === 0) {
+    if (window.IACCurrency && window.IACCurrency.abroad) {
+      totalEl.innerHTML = `₹ ${grand.toLocaleString('en-IN', { minimumFractionDigits: 2 })}<div style="font-size:0.6rem;color:var(--muted,#a09080);font-family:'Montserrat',sans-serif;margin-top:4px;letter-spacing:0.05em;">Shipping is worked out at checkout</div>`;
+    } else if (shipping === 0) {
       const codShip = window.calcShipping(sum, 'cod');
       totalEl.innerHTML = `₹ ${grand.toLocaleString('en-IN', { minimumFractionDigits: 2 })}<div style="font-size:0.55rem;color:var(--ship-free,#2f6e37);letter-spacing:0.15em;text-transform:uppercase;font-family:'Montserrat',sans-serif;font-weight:500;margin-top:4px;">✓ Free Shipping${codShip ? ' on prepaid' : ''}</div>`
         + (codShip ? `<div style="font-size:0.58rem;color:var(--muted,#a09080);font-family:'Montserrat',sans-serif;margin-top:2px;letter-spacing:0.03em;">Cash on Delivery adds ₹${codShip} below ₹${FREE_SHIPPING_THRESHOLD}</div>` : '');
@@ -419,6 +424,7 @@ function cartRecHost() {
 // The free-delivery gap, drawn. Shown even at zero remaining, because "you have
 // free delivery" is the reward that makes the next nudge credible.
 function shipNudgeHtml(subtotal) {
+  if (window.IACCurrency && window.IACCurrency.abroad) return '';
   if (subtotal < FREE_SHIPPING_THRESHOLD && iacHasFreeDelivery()) {
     return `<div class="iac-ship-nudge is-free">
       <div class="iac-ship-text">&#10003; Free delivery &mdash; a book in your cart ships free</div>
@@ -1135,7 +1141,7 @@ function currentPdpBook() {
   let price = Number(offer && offer.price) || 0;
   if (!price) {
     const el = document.querySelector('[data-product-price]') || document.querySelector('.price');
-    price = Number(String((el && (el.getAttribute('data-product-price') || el.textContent)) || '').replace(/[^\d.]/g, '')) || 0;
+    price = Number(String((el && (el.getAttribute('data-product-price') || (window.IACCurrency ? window.IACCurrency.rupeeText(el) : el.textContent))) || '').replace(/[^\d.]/g, '')) || 0;
   }
   const author = ld && ld.author ? String((Array.isArray(ld.author) ? ld.author[0] : ld.author).name || '') : '';
   if (!title || !img) return null;

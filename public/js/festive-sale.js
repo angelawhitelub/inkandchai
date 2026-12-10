@@ -178,7 +178,7 @@
     // The text is the live price (admin overrides rewrite it after load); the
     // attribute and the page's currentItem are what was baked.
     var el = document.querySelector('[data-sale-anchor] [data-product-price], .price-row [data-product-price], [data-product-price]');
-    var fromText = el ? parseFloat(String(el.textContent || '').replace(/[^\d.]/g, '')) : 0;
+    var fromText = el ? parseFloat(String((window.IACCurrency ? window.IACCurrency.rupeeText(el) : el.textContent) || '').replace(/[^\d.]/g, '')) : 0;
     if (fromText > 0) return fromText;
     if (el && Number(el.getAttribute('data-product-price')) > 0) return Number(el.getAttribute('data-product-price'));
     /* global currentItem */

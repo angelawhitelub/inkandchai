@@ -22,7 +22,7 @@
     // Fallback: parse from [data-product-price] span
     if (!price) {
       var priceEl = document.querySelector('[data-product-price]');
-      if (priceEl) price = parseFloat(priceEl.textContent.replace(/[^\d.]/g, '')) || 0;
+      if (priceEl) price = parseFloat((window.IACCurrency ? window.IACCurrency.rupeeText(priceEl) : priceEl.textContent).replace(/[^\d.]/g, '')) || 0;
     }
 
     // Inject CSS (only once)

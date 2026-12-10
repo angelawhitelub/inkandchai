@@ -42,6 +42,7 @@ import qtyLimits from '../netlify/functions/utils/qty-limits.js';
 import noReturns from '../netlify/functions/utils/no-returns.js';
 import productIdUtil from '../netlify/functions/utils/product-id.js';
 import weeklyPriceUtil from '../netlify/functions/utils/weekly-price.js';
+import currencyUtil from '../netlify/functions/utils/currency.js';
 import readingLists from '../netlify/functions/utils/reading-lists.js';
 import staffSessions from '../netlify/functions/utils/staff-sessions.js';
 import { ENABLED_JOBS, scheduledJobNames, refuseAnonymousJobRun } from './scheduled-jobs.mjs';
@@ -1353,6 +1354,23 @@ export default {
           'Cache-Control': 'public, max-age=300, stale-while-revalidate=3600',
           'Access-Control-Allow-Origin': '*',
         },
+      });
+    }
+
+    // Which currency to show this visitor, by IP address (utils/currency.js).
+    // Per visitor, so never cached anywhere.
+    if (url.pathname === '/currency.json') {
+      const cf = request.cf || {};
+      const body = await currencyUtil.answer({
+        country: cf.country || request.headers.get('cf-ipcountry'),
+        ua: request.headers.get('user-agent'),
+        asn: cf.asn,
+        kv: env.ORDER_FALLBACK,
+        fetchFn: (u, o) => fetch(u, o),
+        later: (p) => ctx.waitUntil(p),
+      }).catch((e) => { console.error('[currency]', e.message); return { currency: 'INR', rate: 1, country: 'IN' }; });
+      return new Response(JSON.stringify(body), {
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' },
       });
     }
 
