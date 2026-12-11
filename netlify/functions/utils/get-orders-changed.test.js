@@ -14,7 +14,7 @@ require.cache[file] = {
         const q = {
           select: () => q,
           or: (f) => { calls.push(['or', f]); return q; },
-          in: () => q, eq: () => q,
+          in: () => q, eq: (c, v) => { calls.push(['eq', c, v]); return q; },
           order: () => q,
           range: () => q,
           then: (ok, bad) => Promise.resolve({ data: [], error: null, count: 0 }).then(ok, bad),
@@ -49,4 +49,11 @@ test('without changed_since the query is unchanged; a bad date is refused', asyn
   assert.deepEqual(calls, [['or', 'source.is.null,source.neq.paperbound']]);
   const bad = await get({ changed_since: 'yesterday-ish' });
   assert.equal(bad.statusCode, 400);
+});
+
+test('order= reads one order by its exact number, still without paperbound', async () => {
+  calls.length = 0;
+  const r = await get({ order: ' ic-r-cw-20261122-vkgwk ' });
+  assert.equal(r.statusCode, 200);
+  assert.deepEqual(calls, [['or', 'source.is.null,source.neq.paperbound'], ['eq', 'razorpay_order_id', 'IC-R-CW-20261122-VKGWK']]);
 });

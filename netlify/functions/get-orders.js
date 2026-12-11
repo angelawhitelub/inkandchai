@@ -78,6 +78,9 @@ exports.handler = async (event) => {
     // PostgREST `or` (commas, parentheses, quotes, *, %) are dropped, not
     // escaped; dots are safe there, since only the first two split the term.
     const search = searchFilter(event.queryStringParameters?.q);
+    // `order`: one order by its exact number (the admin's order side panel).
+    const one = event.queryStringParameters?.order
+      ? String(event.queryStringParameters.order).trim().toUpperCase() : '';
     const narrow = changed || search;
 
     let query = supabase
@@ -93,6 +96,7 @@ exports.handler = async (event) => {
       .order('created_at', { ascending: false })
       .range(from, from + limit - 1);
 
+    if (one) query = query.eq('razorpay_order_id', one);
     if (statuses && statuses.length) query = query.in('status', statuses);
     else if (status) query = query.eq('status', status);
 

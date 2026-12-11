@@ -1,0 +1,54 @@
+/* Order side panel + clickable order numbers (order-panel.js). Colours are the
+   admin's variables, so light and dark both follow dark.css. */
+.oid{color:inherit;text-decoration:underline dotted;text-underline-offset:3px;cursor:pointer;}
+.oid:hover{color:var(--gold);text-decoration-style:solid;}
+
+#orderPanel{--op-w:27rem;display:none;position:fixed;top:0;right:0;bottom:0;width:var(--op-w);max-width:100vw;z-index:9000;
+  flex-direction:column;background:var(--bg2);color:var(--cream);border-left:1px solid var(--border);box-shadow:-10px 0 34px rgba(0,0,0,.22);
+  font-family:'Manrope',sans-serif;font-size:16px;line-height:1.5;font-weight:500;zoom:1.2;}
+#orderPanel.open{display:flex;}
+#orderPanel.collapsed{width:auto;bottom:auto;top:38%;border:0;box-shadow:none;background:transparent;}
+#orderPanel.collapsed .op-head,#orderPanel.collapsed .op-body{display:none;}
+.op-tab{display:none;}
+#orderPanel.collapsed .op-tab{display:block;writing-mode:vertical-rl;padding:1rem .55rem;border:1px solid var(--border);border-right:0;border-radius:10px 0 0 10px;
+  background:var(--gold);color:var(--bg);font:700 15px/1.2 'Manrope',sans-serif;cursor:pointer;box-shadow:-4px 4px 16px rgba(0,0,0,.25);}
+
+.op-head{display:flex;align-items:center;gap:.4rem;padding:.8rem 1rem;border-bottom:1px solid var(--border);}
+.op-title{flex:1;min-width:0;text-align:left;background:none;border:0;color:var(--gold);font:700 17px/1.3 'Manrope',sans-serif;cursor:copy;overflow-wrap:anywhere;}
+.op-ic{flex:none;width:38px;height:38px;border:1px solid var(--border);border-radius:8px;background:transparent;color:var(--cream);font-size:17px;cursor:pointer;}
+.op-ic:hover{background:var(--bg3);}
+
+.op-body{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:1rem 1rem 2rem;outline:none;}
+.op-body section{border-top:1px solid var(--border);margin-top:.9rem;padding-top:.9rem;}
+.op-body h4{margin:0 0 .35rem;font:700 14px/1.3 'Manrope',sans-serif;color:var(--gold);}
+.op-body a{color:var(--gold);}
+.op-body .op-addr{margin-top:.3rem;overflow-wrap:anywhere;}
+.op-state{display:flex;align-items:center;flex-wrap:wrap;gap:.6rem;}
+.op-state strong{margin-left:auto;font-size:20px;color:var(--gold);}
+.op-dim,.op-why{font-size:14px;color:var(--cream-dim);margin-top:.3rem;}
+.op-err{margin:.5rem 0;padding:.55rem .75rem;border:1px solid var(--red);border-radius:8px;color:var(--red);font-size:15px;}
+.op-wait{color:var(--cream-dim);}
+.op-grid{display:grid;grid-template-columns:1fr 1fr;gap:.5rem;margin-top:.5rem;}
+.op-body section>.op-grid:first-child{margin-top:0;}
+.op-btn{min-height:44px;padding:.45rem .6rem;border:1px solid var(--border);border-radius:9px;background:var(--bg3);color:var(--cream);
+  font:600 15px/1.25 'Manrope',sans-serif;cursor:pointer;}
+.op-btn:hover:not(:disabled){border-color:var(--gold);color:var(--gold);}
+.op-btn.op-red{color:var(--red);border-color:var(--red);}
+.op-btn.op-red:hover:not(:disabled){background:var(--red);border-color:var(--red);color:var(--bg);}
+.op-btn:disabled{opacity:.45;cursor:not-allowed;}
+#opMore{border-top:1px solid var(--border);margin-top:.9rem;padding-top:.9rem;}
+#opMore summary{cursor:pointer;font-weight:700;color:var(--gold);}
+#opMore .status-sel{width:100%;min-height:44px;font-size:15px;}
+.op-body .items-cell{max-width:none;font-size:15px;}
+.op-body .items-cell .item-line .it-price{font-size:15px;}
+.op-body .amount-sub{font-size:14px;}
+
+/* Table badges reused here are tiny in the table; readable in the panel. */
+.op-big *{font-size:14px!important;letter-spacing:0!important;text-transform:none!important;max-width:none!important;}
+
+/* Room beside the panel, so the ticket stays readable. Wide tables are left as
+   they are (the panel covers their right edge): squeezing one breaks book titles
+   into single letters. */
+@media (min-width:1200px){body.op-open:has(#tab-tickets.active,#tab-botinbox.active) main{padding-right:calc(27rem * 1.2 + 1.4rem);}}
+@media (max-width:760px){#orderPanel:not(.collapsed){width:100vw;zoom:1;}}
+@media print{#orderPanel{display:none!important;}}

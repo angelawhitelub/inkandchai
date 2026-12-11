@@ -904,6 +904,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
 <script src="/js/claim-evidence.js?v=20261002" defer></script>
 <!-- Dark mode (owner, 3 Dec 2026): dark.css is loaded last; the theme is set
      here in <head> so a dark page never flashes white first. Saved per browser. -->
+<link rel="stylesheet" href="/admin/order-panel.css?v=1"/>
 <link rel="stylesheet" href="/admin/dark.css?v=20261210"/>
 <script>
 (function () {
@@ -5716,12 +5717,8 @@ async function loadSiteFeedback() {
   }
 }
 
-/** Jump to the Orders tab with this order searched. */
-function openOrderFromFeedback(orderId) {
-  switchTab('orders');
-  const box = document.getElementById('searchBox');
-  if (box) { box.value = orderId; if (typeof applyFilters === 'function') applyFilters(); box.focus(); }
-}
+/** Open the order a rating belongs to. */
+function openOrderFromFeedback(orderId) { searchOrders(orderId); }
 
 /**
  * Append one Q/A to bot_settings.extra_instructions. Reads the live text
@@ -7763,11 +7760,17 @@ const CHANGED_POLL_OVERLAP_MS = 2 * 60 * 1000;   // clock skew + slow webhooks
  */
 let ordersFullLoadsInFlight = 0;
 
+// Orders the side window put in the list itself, not a load (order-panel.js).
+function dropPanelOnlyOrders() {
+  if (allOrders.some(o => o._opTemp)) allOrders = allOrders.filter(o => !o._opTemp);
+}
+
 async function fetchOrders(reset = false) {
   const fetchGeneration = ++ordersFetchGeneration;
   const loadStartedAt = Date.now();
   ordersFullLoadsInFlight++;
   if (reset) { page = 1; tablePage = 1; }
+  dropPanelOnlyOrders();
   const btn     = document.getElementById('refreshBtn');
   const tblWrap = document.querySelector('.tbl-wrap');
   if (btn) btn.innerHTML = '<span class="spinner"></span>Refreshing…';
@@ -8013,6 +8016,7 @@ async function fetchChangedOrders(sinceIso) {
 // swaps those in place. A change that no courier timestamp records -- an admin
 // edit in another browser -- still needs the ↻ Refresh button.
 async function refreshRecentOrders() {
+  dropPanelOnlyOrders();
   if (!allOrders.length) return fetchOrders(true);   // nothing to merge into
   // A full load already fetches page 1, and more besides. Polling underneath it
   // adds nothing and used to strand it -- see ordersFullLoadsInFlight.
@@ -8266,7 +8270,12 @@ function replacementReasonHtml(meta) {
 
 // Put a value in the orders search box and run the filter. Used by every
 // "jump to the linked order" affordance.
+// An order number opens the side window (order-panel.js); anything else searches.
 function searchOrders(value) {
+  if (window.isOrderId && isOrderId(value)) { openOrderPanel(value, !!document.activeElement?.closest('#orderPanel')); return; }
+  searchOrdersTable(value);
+}
+function searchOrdersTable(value) {
   switchTab('orders');
   const box = document.getElementById('searchBox');
   if (box) box.value = value || '';
@@ -9374,6 +9383,7 @@ document.addEventListener('DOMContentLoaded', () => {
 function renderTable() {
   _drawTable();
   loadWaStatus();
+  if (window.orderPanelSync) orderPanelSync();
 }
 
 // What WhatsApp reported for each order's messages (admin-wa-status). Fetched
@@ -9404,7 +9414,7 @@ function waStatusHtml(id) {
   return `<button type="button" class="wa-line ${cls}" aria-expanded="${open}" onclick="waToggle('${esc(id)}')" title="Click for every WhatsApp message on this order">WhatsApp ${word} ${tick}</button><div class="wa-when">${esc(last.label)}</div>${last.reason ? `<div class="wa-why">${esc(last.reason.charAt(0).toUpperCase() + last.reason.slice(1))}</div>` : ''}${rows ? `<div class="wa-list">${rows}</div>` : ''}`;
 }
 function waPaint(id) {
-  document.querySelectorAll('#ordersBody [data-wa]').forEach((el) => { if (el.dataset.wa === String(id)) el.innerHTML = waStatusHtml(id); });
+  document.querySelectorAll('#ordersBody [data-wa], #orderPanel [data-wa]').forEach((el) => { if (el.dataset.wa === String(id)) el.innerHTML = waStatusHtml(id); });
 }
 function waToggle(id) {
   id = String(id);
@@ -9414,29 +9424,64 @@ function waToggle(id) {
 let _waTimer = null;
 function loadWaStatus() {
   clearTimeout(_waTimer);
-  _waTimer = setTimeout(async () => {
-    if (!filtered.length) return;
-    const now = Date.now();
-    const need = visiblePageOrders().filter((o) => o.customer_phone && now - ((waStatus.get(String(o.id)) || {}).at || 0) > 60000);
-    for (let i = 0; i < need.length; i += 200) {
-      const part = need.slice(i, i + 200);
-      part.forEach((o) => waStatus.set(String(o.id), { at: now, list: (waStatus.get(String(o.id)) || {}).list }));
-      try {
-        const res = await adminFetch('/.netlify/functions/admin-wa-status', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ orders: part.map((o) => ({ id: o.razorpay_order_id || o.id, phone: o.customer_phone, awb: o.tracking_id, at: o.created_at })) }),
-        });
-        if (!res.ok) continue;
-        const got = (await res.json()).orders || {};
-        for (const o of part) {
-          const list = got[o.razorpay_order_id || o.id];
-          if (!list) continue;
-          waStatus.set(String(o.id), { at: now, list });
-          waPaint(o.id);
-        }
-      } catch (e) { console.warn('WhatsApp status:', e.message); }
-    }
-  }, 150);
+  _waTimer = setTimeout(() => { if (filtered.length) fetchWaStatus(visiblePageOrders()); }, 150);
+}
+async function fetchWaStatus(orders) {
+  const now = Date.now();
+  const need = orders.filter((o) => o.customer_phone && now - ((waStatus.get(String(o.id)) || {}).at || 0) > 60000);
+  for (let i = 0; i < need.length; i += 200) {
+    const part = need.slice(i, i + 200);
+    part.forEach((o) => waStatus.set(String(o.id), { at: now, list: (waStatus.get(String(o.id)) || {}).list }));
+    try {
+      const res = await adminFetch('/.netlify/functions/admin-wa-status', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orders: part.map((o) => ({ id: o.razorpay_order_id || o.id, phone: o.customer_phone, awb: o.tracking_id, at: o.created_at })) }),
+      });
+      if (!res.ok) continue;
+      const got = (await res.json()).orders || {};
+      for (const o of part) {
+        const list = got[o.razorpay_order_id || o.id];
+        if (!list) continue;
+        waStatus.set(String(o.id), { at: now, list });
+        waPaint(o.id);
+      }
+    } catch (e) { console.warn('WhatsApp status:', e.message); }
+  }
+}
+
+// Razorpay / PhonePe when this order can be refunded through the gateway, else ''.
+function refundGateway(o) {
+  const pid = String(o.razorpay_payment_id || '');
+  const REFUNDABLE = ['paid','confirmed','shipped','out_for_delivery','delivered','refund_pending','refund_failed','partially_refunded','cancelled','rto','undelivered','lost'];
+  if (!pid || !REFUNDABLE.includes(o.status) || !o.amount_paise) return '';
+  return pid.startsWith('pay_') ? 'Razorpay' : 'PhonePe';   // PhonePe ids start with OM/T
+}
+
+function refundStateHtml(o) {
+  // Refund history is shown whenever the row HAS any, not only while
+  // status still says refunded. A courier RTO scan used to rewrite that
+  // status, and this box — gated on it — disappeared with it: an order
+  // whose money was already back looked like an ordinary RTO, with the
+  // Refund button offered again. The status is now protected upstream,
+  // but the box no longer depends on it either.
+  const st = String(o.refund_state || '').toUpperCase();
+  if (!o.refund_utr && !o.phonepe_refund_id && !st && !o.refund_id) return '';
+  if (['refund_failed','refund_pending'].includes(String(o.status||'').toLowerCase()) && st !== 'COMPLETED') return '';
+  const done = st === 'COMPLETED' || ['refunded','partially_refunded'].includes(String(o.status||'').toLowerCase());
+  const tone = done ? '109,191,109' : '232,160,48';
+  const colour = done ? '#6dbf6d' : 'var(--orange)';
+  const mismatch = done && !['refunded','partially_refunded'].includes(String(o.status||'').toLowerCase())
+    ? ` · order status says ${esc(String(o.status||'').replace(/_/g,' '))}` : '';
+  // UTR first — it is the only reference the customer's bank can trace.
+  const ref = o.refund_utr
+    ? { label: 'UTR', value: String(o.refund_utr), hint: 'Bank rail reference. This is what the customer quotes to their bank.' }
+    : o.phonepe_refund_id
+      ? { label: 'Gateway ref', value: String(o.phonepe_refund_id), hint: 'Gateway refund id — traceable by PhonePe/Razorpay support, not by the bank.' }
+      : { label: 'Our ref', value: String(o.refund_id || ''), hint: 'Our own merchant refund id. Not traceable by the bank — no UTR recorded yet.' };
+  return `<div style="margin-top:0.5rem;padding:0.4rem 0.55rem;background:rgba(${tone},0.06);border:1px solid rgba(${tone},0.3);font-size:0.56rem;line-height:1.5;color:var(--cream-dim);">
+  <div style="color:${colour};font-weight:700;letter-spacing:0.06em;text-transform:uppercase;font-size:0.5rem;margin-bottom:2px;">Refund ${esc(st.toLowerCase() || 'confirmed')} at gateway${mismatch}</div>
+  ${ref.value ? `<div title="${esc(ref.hint)}" style="font-family:Menlo,Consolas,monospace;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><span style="opacity:0.65;">${ref.label}</span> ${esc(ref.value)}</div>` : '<div style="opacity:0.7;">No gateway reference recorded</div>'}
+</div>`;
 }
 
 function _drawTable() {
@@ -9593,46 +9638,16 @@ function _drawTable() {
         ${['pending_phonepe','pending_partial_phonepe'].includes(o.status) ? `<button onclick="reconcilePhonePe('${esc(o.razorpay_order_id||o.id)}', this)" title="Re-check PhonePe and mark paid if completed"
           style="display:block;margin-top:0.5rem;background:rgba(95,37,159,0.12);border:1px solid rgba(95,37,159,0.5);color:#a275d6;padding:0.32rem 0.7rem;font-size:0.55rem;letter-spacing:0.18em;text-transform:uppercase;cursor:pointer;font-family:'Manrope',sans-serif;">🔄 Re-check PhonePe</button>` : ''}
         ${(() => {
-          const pid = String(o.razorpay_payment_id || '');
-          // PhonePe ids start with OM/T; Razorpay starts with pay_. Both are now refundable in-app.
-          const isRazorpay = pid.startsWith('pay_');
-          const isPhonePe  = pid && !isRazorpay;
-          const REFUNDABLE = ['paid','confirmed','shipped','out_for_delivery','delivered','refund_pending','refund_failed','partially_refunded','cancelled','rto','undelivered','lost'];
-          if ((!isPhonePe && !isRazorpay) || !REFUNDABLE.includes(o.status) || !o.amount_paise) return '';
+          const via = refundGateway(o);
+          if (!via) return '';
           const amtRupees = o.amount_paise / 100;
-          const via = isRazorpay ? 'Razorpay' : 'PhonePe';
           // Customer name + payment provider are looked up inside openRefundModal
           // from allOrders so we don't escape them through the onclick string
           // (apostrophes in names like O'Brien would otherwise break the JS).
           return `<button onclick="openRefundModal('${esc(o.razorpay_order_id||o.id)}',${amtRupees})" title="Refund — full or partial — via ${via}"
             style="display:block;margin-top:0.5rem;background:rgba(224,80,80,0.1);border:1px solid rgba(224,80,80,0.5);color:#e06060;padding:0.32rem 0.7rem;font-size:0.55rem;letter-spacing:0.18em;text-transform:uppercase;cursor:pointer;font-family:'Manrope',sans-serif;">💸 Refund</button>`;
         })()}
-        ${(() => {
-          // Refund history is shown whenever the row HAS any, not only while
-          // status still says refunded. A courier RTO scan used to rewrite that
-          // status, and this box — gated on it — disappeared with it: an order
-          // whose money was already back looked like an ordinary RTO, with the
-          // Refund button offered again. The status is now protected upstream,
-          // but the box no longer depends on it either.
-          const st = String(o.refund_state || '').toUpperCase();
-          if (!o.refund_utr && !o.phonepe_refund_id && !st && !o.refund_id) return '';
-          if (['refund_failed','refund_pending'].includes(String(o.status||'').toLowerCase()) && st !== 'COMPLETED') return '';
-          const done = st === 'COMPLETED' || ['refunded','partially_refunded'].includes(String(o.status||'').toLowerCase());
-          const tone = done ? '109,191,109' : '232,160,48';
-          const colour = done ? '#6dbf6d' : 'var(--orange)';
-          const mismatch = done && !['refunded','partially_refunded'].includes(String(o.status||'').toLowerCase())
-            ? ` · order status says ${esc(String(o.status||'').replace(/_/g,' '))}` : '';
-          // UTR first — it is the only reference the customer's bank can trace.
-          const ref = o.refund_utr
-            ? { label: 'UTR', value: String(o.refund_utr), hint: 'Bank rail reference. This is what the customer quotes to their bank.' }
-            : o.phonepe_refund_id
-              ? { label: 'Gateway ref', value: String(o.phonepe_refund_id), hint: 'Gateway refund id — traceable by PhonePe/Razorpay support, not by the bank.' }
-              : { label: 'Our ref', value: String(o.refund_id || ''), hint: 'Our own merchant refund id. Not traceable by the bank — no UTR recorded yet.' };
-          return `<div style="margin-top:0.5rem;padding:0.4rem 0.55rem;background:rgba(${tone},0.06);border:1px solid rgba(${tone},0.3);font-size:0.56rem;line-height:1.5;color:var(--cream-dim);">
-          <div style="color:${colour};font-weight:700;letter-spacing:0.06em;text-transform:uppercase;font-size:0.5rem;margin-bottom:2px;">Refund ${esc(st.toLowerCase() || 'confirmed')} at gateway${mismatch}</div>
-          ${ref.value ? `<div title="${esc(ref.hint)}" style="font-family:Menlo,Consolas,monospace;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><span style="opacity:0.65;">${ref.label}</span> ${esc(ref.value)}</div>` : '<div style="opacity:0.7;">No gateway reference recorded</div>'}
-        </div>`;
-        })()}
+        ${refundStateHtml(o)}
         ${(['refund_failed','refund_pending'].includes(String(o.status||'').toLowerCase()) && !String(o.razorpay_payment_id||'').startsWith('pay_')) ? (() => {
           const attempts = Number(o.refund_attempts) || 0;
           const capped = attempts >= 10;
@@ -23424,7 +23439,7 @@ function initTabFromHash() {
 function openOrderFromLink(q, tries = 0) {
   const box = document.getElementById('searchBox');
   if (box) box.value = q;
-  if (typeof allOrders !== 'undefined' && allOrders.length) { searchOrders(q); return; }
+  if (typeof allOrders !== 'undefined' && allOrders.length) { searchOrdersTable(q); return; }
   if (tries < 60) setTimeout(() => openOrderFromLink(q, tries + 1), 500);
 }
 
@@ -25274,5 +25289,6 @@ function invOpenEditor(slug) {
   }, 250);
 }
 </script>
+<script src="/admin/order-panel.js?v=1"></script>
 </body>
 </html>
