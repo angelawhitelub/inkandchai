@@ -37,6 +37,7 @@ import newArrivals from '../netlify/functions/utils/new-arrivals.js';
 import lifetimeSales from '../netlify/functions/utils/lifetime-sales.js';
 import searchHidden from '../netlify/functions/utils/search-hidden.js';
 import waBlocklist from '../netlify/functions/utils/wa-blocklist.js';
+import storeScope from '../netlify/functions/utils/store-scope.js';
 import waLog from '../netlify/functions/utils/wa-log.js';
 import bestsellerRank from '../netlify/functions/utils/bestseller-rank.js';
 import codRules from '../netlify/functions/utils/cod-rules.js';
@@ -228,6 +229,12 @@ globalThis.fetch = async function patchedFetch(input, init) {
       await waLog.recordSend(sent, res.clone());
       return res;
     }
+  }
+
+  // paperbound.in shares this database: never read or change its orders and
+  // returns (utils/store-scope.js).
+  if (typeof input === 'string' && url.pathname.startsWith('/rest/v1/')) {
+    return upstreamFetch(storeScope.scope(input, (init && init.method) || 'GET'), init);
   }
 
   if (!currentEnv) return upstreamFetch(input, init);
