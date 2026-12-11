@@ -121,12 +121,47 @@
     var body = to
       ? '<div ' + line + '>\uD83C\uDF0D Delivering to <strong style="color:inherit;font-weight:700">' + esc(to) + '</strong></div>'
         + '<div ' + soft + '>Usually arrives in <strong style="color:inherit">' + INTL_DAYS + '</strong> after it ships. Shipping is added at checkout.</div>'
-        + '<div ' + soft + '>30-day refund policy \u00B7 Pay online (no cash on delivery abroad)</div>'
+        + '<div ' + soft + '>Pay online by card or UPI (no cash on delivery abroad).</div>'
+        + '<div class="eta-head" style="margin-top:10px">30-day refund</div>'
+        + '<div ' + soft + '>Not delivered within <strong style="color:inherit">30 days of dispatch</strong>? We refund everything you paid, books and shipping. '
+        +   '<a href="/refund-policy/#international" style="color:inherit;text-decoration:underline">How it works</a></div>'
       : '<div ' + line + '>\uD83C\uDF0D We do not deliver to <strong style="color:inherit;font-weight:700">' + esc(countryName(cc)) + '</strong> yet.</div>'
         + '<div ' + soft + '>We deliver across India and to ' + Object.keys(SHIP_TO).map(function (k) { return SHIP_TO[k].replace(/^the /, ''); }).join(', ') + '.</div>';
     return '<div class="eta-head">Estimated delivery</div>'
       + '<div class="eta-intl" role="status" style="margin-top:6px">' + body + '</div>'
       + '<button type="button" class="eta-india" style="all:unset;cursor:pointer;margin-top:4px;font-size:12.5px;text-decoration:underline;color:inherit;opacity:.85">Delivering in India? Check a pincode</button>';
+  }
+
+  // The trust tiles under the box ("Delivery in 2-5 days", "Cash on delivery";
+  // the Worker may have reworded them to FREE delivery / Pay 10% now) are about
+  // India. Abroad they say what is true there. Matched by words, not position.
+  function tileText(tile, b, i, href) {
+    var tb = tile.querySelector('.tt b'), ti = tile.querySelector('.tt i');
+    if (tb) tb.textContent = b;
+    if (ti) {
+      ti.textContent = '';
+      if (href) { var a = document.createElement('a'); a.href = href; a.textContent = i + ' \u2192'; a.style.cursor = 'pointer'; ti.appendChild(a); }
+      else ti.textContent = i;
+    }
+  }
+  function fixTiles(cc) {
+    var to = SHIP_TO[cc];
+    var rows = document.querySelectorAll('.trust');
+    for (var r = 0; r < rows.length; r++) {
+      if (rows[r].dataset.etaAbroad === '1') continue;
+      rows[r].dataset.etaAbroad = '1';
+      var tiles = rows[r].children;
+      for (var k = 0; k < tiles.length; k++) {
+        var b = ((tiles[k].querySelector('.tt b') || {}).textContent || '').toLowerCase();
+        if (/cash on delivery|\bcod\b/.test(b)) {
+          if (to) tileText(tiles[k], '30-day refund', 'If it has not arrived', '/refund-policy/#international');
+          else tiles[k].style.display = 'none';
+        } else if (/deliver/.test(b)) {
+          if (to) tileText(tiles[k], 'Delivery in 10\u201320 days', 'Tracked post from India');
+          else tileText(tiles[k], 'India + 12 countries', 'Not to ' + countryName(cc) + ' yet');
+        }
+      }
+    }
   }
 
   function attach(box) {
@@ -139,6 +174,7 @@
         if (!cc || cc === 'IN' || box.dataset.etaIndia === '1' || readPin()) { box.dataset.etaReady = ''; attach(box); return; }
         box.innerHTML = abroadHtml(cc);
         box.dataset.etaAnswered = '1';
+        try { fixTiles(cc); } catch (e) {}
         var b = box.querySelector('.eta-india');
         if (b) b.addEventListener('click', function () {
           box.dataset.etaIndia = '1'; box.dataset.etaReady = ''; box.dataset.etaAnswered = '';

@@ -101,6 +101,11 @@
       '<div class="pol-note">Paid cash and a missing book can\'t be replaced? Only then do we refund that book to a <strong>UPI ID</strong>, ' +
       'because a cash payment cannot be reversed online. Returns on cash orders are always store credit.</div>' +
 
+      '<h3 id="pol-intl">International orders: 30-day refund</h3>' +
+      '<p>Not delivered within <strong>30 days of dispatch</strong>? We refund <strong>everything you paid, books and shipping</strong>, to your original payment method. ' +
+      'Write to refunds@inkandchai.in with your Order ID. Not covered: a parcel held at customs for duty or collection, or returned because the address or phone was incomplete. ' +
+      'A damaged or wrong book abroad is replaced free or refunded if reported within 7 days of delivery.</p>' +
+
       '<h3 id="pol-cancel">Cancelling an order</h3>' +
       '<div class="pol-row"><b>Cash on Delivery</b><span>Any time before dispatch. Nothing was paid, so nothing to refund.</span></div>' +
       '<div class="pol-row"><b>Paid online</b><span>Within <strong>30 minutes</strong> of placing — full refund to the original method.</span></div>' +
