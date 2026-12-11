@@ -87,9 +87,67 @@
     out.innerHTML = lines.join('');
   }
 
+  // ── Visitors abroad (owner, 12 Dec 2026) ─────────────────────────────────
+  // The pincode box asks Indian couriers, so a UK postcode could not even be
+  // typed. Visitors whose IP is abroad (the same /currency.json the prices
+  // use; owner rule: country by IP only) see their country instead. Shipping
+  // itself is quoted at checkout, as a total only: never the India Post rate,
+  // the weight or the Rs 500 here. Keep the list in step with
+  // netlify/functions/utils/international.js.
+  var SHIP_TO = { AE: 'the United Arab Emirates', SA: 'Saudi Arabia', QA: 'Qatar', KW: 'Kuwait', OM: 'Oman', BH: 'Bahrain', US: 'the United States', GB: 'the United Kingdom', CA: 'Canada', AU: 'Australia', SG: 'Singapore', NP: 'Nepal' };
+  var INTL_DAYS = '10\u201320 days';
+  var countryAsk = null;
+  function visitorCountry() {
+    if (countryAsk) return countryAsk;
+    try {
+      var c = JSON.parse(sessionStorage.getItem('iac_currency') || 'null');
+      if (c && c.d && c.d.country && Date.now() - c.t < 3600e3) return (countryAsk = Promise.resolve(String(c.d.country).toUpperCase()));
+    } catch (e) {}
+    countryAsk = fetch('/currency.json', { credentials: 'same-origin' })
+      .then(function (r) { return r.json(); })
+      .then(function (d) { return String((d && d.country) || 'IN').toUpperCase(); })
+      .catch(function () { return 'IN'; });
+    return countryAsk;
+  }
+  function countryName(cc) {
+    try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(cc) || cc; } catch (e) { return cc; }
+  }
+  function abroadHtml(cc) {
+    var to = SHIP_TO[cc];
+    // Own inline styles: .eta-pin-date strong is an old dark-theme cream that
+    // vanishes on the light page. Colours follow the box's own text colour.
+    var line = 'style="margin:0 0 4px;font-size:13px;line-height:1.45;color:inherit"';
+    var soft = 'style="margin:0 0 4px;font-size:12.5px;line-height:1.45;color:inherit;opacity:.8"';
+    var body = to
+      ? '<div ' + line + '>\uD83C\uDF0D Delivering to <strong style="color:inherit;font-weight:700">' + esc(to) + '</strong></div>'
+        + '<div ' + soft + '>Usually arrives in <strong style="color:inherit">' + INTL_DAYS + '</strong> after it ships. Shipping is added at checkout.</div>'
+        + '<div ' + soft + '>30-day refund policy \u00B7 Pay online (no cash on delivery abroad)</div>'
+      : '<div ' + line + '>\uD83C\uDF0D We do not deliver to <strong style="color:inherit;font-weight:700">' + esc(countryName(cc)) + '</strong> yet.</div>'
+        + '<div ' + soft + '>We deliver across India and to ' + Object.keys(SHIP_TO).map(function (k) { return SHIP_TO[k].replace(/^the /, ''); }).join(', ') + '.</div>';
+    return '<div class="eta-head">Estimated delivery</div>'
+      + '<div class="eta-intl" role="status" style="margin-top:6px">' + body + '</div>'
+      + '<button type="button" class="eta-india" style="all:unset;cursor:pointer;margin-top:4px;font-size:12.5px;text-decoration:underline;color:inherit;opacity:.85">Delivering in India? Check a pincode</button>';
+  }
+
   function attach(box) {
     if (box.dataset.etaReady === '1') return;
     box.dataset.etaReady = '1';
+    if (!box.__etaChecked && box.dataset.etaIndia !== '1') {
+      box.__etaChecked = true;
+      var plain = box.innerHTML;
+      visitorCountry().then(function (cc) {
+        if (!cc || cc === 'IN' || box.dataset.etaIndia === '1' || readPin()) { box.dataset.etaReady = ''; attach(box); return; }
+        box.innerHTML = abroadHtml(cc);
+        box.dataset.etaAnswered = '1';
+        var b = box.querySelector('.eta-india');
+        if (b) b.addEventListener('click', function () {
+          box.dataset.etaIndia = '1'; box.dataset.etaReady = ''; box.dataset.etaAnswered = '';
+          box.innerHTML = plain; attach(box);
+          var i = box.querySelector('.eta-pin-input'); if (i) i.focus();
+        });
+      });
+      return;
+    }
 
     var fallback = box.innerHTML;         // the zone table, kept for failure
     var saved = readPin();
