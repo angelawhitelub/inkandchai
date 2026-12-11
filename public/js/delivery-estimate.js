@@ -45,8 +45,8 @@
     return ''
       + '<div class="eta-head">Estimated delivery</div>'
       + '<div class="eta-pin-row">'
-      +   '<input class="eta-pin-input" type="text" inputmode="numeric" maxlength="6" '
-      +     'placeholder="Enter pincode" aria-label="Delivery pincode" value="' + esc(pin) + '" />'
+      +   '<input class="eta-pin-input" type="text" inputmode="numeric" maxlength="10" autocomplete="postal-code" '
+      +     'placeholder="Pincode or postcode" aria-label="Delivery pincode or postcode" value="' + esc(pin) + '" />'
       +   '<button type="button" class="eta-pin-btn">CHECK</button>'
       + '</div>'
       // Shown only where the browser actually has geolocation. Typing six
@@ -60,9 +60,26 @@
   function render(box, state) {
     var out = box.querySelector('.eta-pin-result');
     if (!out) return;
+    out.style.color = '';
     if (state.loading) {
       out.className = 'eta-pin-result eta-pin-loading';
       out.textContent = state.message || 'Checking couriers…';
+      return;
+    }
+    if (state.abroad) {
+      // A postcode from outside India (owner, 12 Dec 2026: "10001" only said
+      // "Enter a 6-digit pincode"). Couriers here cannot date it; say what
+      // we can: where we ship, how long, the 30-day refund.
+      var soft = 'style="margin:0 0 4px;font-size:12.5px;line-height:1.45;color:inherit;opacity:.8"';
+      out.className = 'eta-pin-result eta-intl';
+      // .eta-pin-result is a muted grey; this is the answer, so the box's ink.
+      try { out.style.color = getComputedStyle(box).color; } catch (e) {}
+      out.innerHTML = '<div style="margin:0 0 4px;font-size:13px;line-height:1.45;color:inherit">\uD83C\uDF0D <strong style="color:inherit;font-weight:700">That looks like a postcode outside India.</strong></div>'
+        + '<div ' + soft + '>We deliver to ' + Object.keys(SHIP_TO).map(function (k) { return SHIP_TO[k].replace(/^the /, ''); }).join(', ')
+        + ' in about <strong style="color:inherit">' + INTL_DAYS + '</strong> after it ships. Choose your country at checkout to see the shipping charge.</div>'
+        + '<div ' + soft + '><strong style="color:inherit">30-day refund:</strong> not delivered within 30 days of dispatch? We refund everything you paid. '
+        + '<a href="/refund-policy/#international" style="color:inherit;text-decoration:underline">How it works</a></div>'
+        + '<div ' + soft + '>In India? Enter your 6-digit pincode.</div>';
       return;
     }
     if (state.error) {
@@ -203,8 +220,12 @@
       attach(box);
     }
 
-    function check(pin) {
-      if (!/^\d{6}$/.test(pin)) {
+    function check(raw) {
+      var pin = String(raw || '').replace(/\D/g, '');
+      if (!/^\d{6}$/.test(pin) || /[a-z]/i.test(String(raw || ''))) {
+        // 5-digit ZIPs, 4-digit codes, "CA17 4QT", "M5V 2T6": not an Indian pincode.
+        var t = String(raw || '').trim();
+        if (t.length >= 3 && (/[a-z]/i.test(t) || /^\d{3,5}$|^\d{7,10}$/.test(pin))) { render(box, { abroad: true }); return; }
         render(box, { error: 'Enter a 6-digit pincode.' });
         return;
       }
@@ -282,15 +303,16 @@
       }, { enableHighAccuracy: false, timeout: 8000, maximumAge: 300000 });
     });
 
-    if (btn) btn.addEventListener('click', function () { check((input.value || '').replace(/\D/g, '')); });
+    if (btn) btn.addEventListener('click', function () { check(input.value || ''); });
     if (input) {
       input.addEventListener('keydown', function (e) {
-        if (e.key === 'Enter') { e.preventDefault(); check((input.value || '').replace(/\D/g, '')); }
+        if (e.key === 'Enter') { e.preventDefault(); check(input.value || ''); }
       });
       input.addEventListener('input', function () {
-        var v = (input.value || '').replace(/\D/g, '').slice(0, 6);
+        // Letters and spaces stay: postcodes abroad have them.
+        var v = (input.value || '').replace(/[^0-9a-z ]/gi, '').slice(0, 10);
         if (v !== input.value) input.value = v;
-        if (v.length === 6) check(v);          // no reason to make them press a button
+        if (/^\d{6}$/.test(v)) check(v);      // no reason to make them press a button
       });
     }
 
