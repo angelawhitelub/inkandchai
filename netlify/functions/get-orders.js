@@ -14,6 +14,16 @@ const CORS = {
 };
 
 const CHANGE_COLUMNS = ['last_courier_status_at', 'last_nimbuspost_event_at', 'delivered_at', 'shipment_moved_at'];
+// The admin now opens from the copy saved in the browser and fetches only what
+// changed (owner, 12 Dec: a full load is ~75 requests at 37k orders). Once the
+// orders table has `updated_at` (a trigger stamps every change: see
+// sql/orders_updated_at.sql) that one column is exact. Until then these
+// stamps catch most changes: courier, booking, cancel, refund, RTO, address.
+const STAMP_COLUMNS = CHANGE_COLUMNS.concat(['awb_assigned_at', 'shipped_at', 'cancelled_at', 'auto_cancelled_at',
+  'courier_cancelled_at', 'refund_updated_at', 'refund_notified_at', 'cancellation_requested_at', 'rto_back_at',
+  'rto_offer_updated_at', 'address_updated_by_customer_at', 'nimbus_pushed_at', 'late_cancel_at',
+  'delivery_failed_answered_at', 'paid_notified_at']);
+let noUpdatedAtUntil = 0;   // column missing: ask again after 10 minutes (the SQL may have been run since)
 const SEARCH_COLUMNS = ['razorpay_order_id', 'razorpay_payment_id', 'tracking_id', 'customer_name', 'customer_email'];
 
 /** PostgREST `or` terms for a search box value, or null for an empty one. */
@@ -67,9 +77,7 @@ exports.handler = async (event) => {
       }
       changedSince = t.toISOString();
     }
-    const changed = changedSince
-      ? CHANGE_COLUMNS.map((c) => `${c}.gte.${changedSince}`).join(',')
-      : null;
+    const changedFor = (cols) => (changedSince ? cols.map((c) => `${c}.gte.${changedSince}`).join(',') : null);
 
     // `q`: find orders by order id, payment id, AWB, customer name, phone or
     // email on the server. The desktop admin loads every order and searches in
@@ -81,6 +89,7 @@ exports.handler = async (event) => {
     // `order`: one order by its exact number (the admin's order side panel).
     const one = event.queryStringParameters?.order
       ? String(event.queryStringParameters.order).trim().toUpperCase() : '';
+    const build = (changed) => {
     const narrow = changed || search;
 
     let query = supabase
@@ -99,8 +108,16 @@ exports.handler = async (event) => {
     if (one) query = query.eq('razorpay_order_id', one);
     if (statuses && statuses.length) query = query.in('status', statuses);
     else if (status) query = query.eq('status', status);
+    return query;
+    };
 
-    const { data, error, count } = await query;
+    let res;
+    if (changedSince && Date.now() >= noUpdatedAtUntil) {
+      res = await build(changedFor(['updated_at']));
+      if (res.error && /updated_at/.test(res.error.message || '')) { noUpdatedAtUntil = Date.now() + 10 * 60e3; res = null; }
+    }
+    if (!res) res = await build(changedFor(STAMP_COLUMNS));
+    const { data, error, count } = res;
     if (error) throw error;
 
     return {

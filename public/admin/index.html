@@ -948,7 +948,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
     <button class="btn-green" id="exportFilteredBtn" style="display:none;" onclick="exportExcel('filtered')" title="Download filtered/visible orders">
       ⬇ Export Filtered (.xlsx)
     </button>
-    <button class="btn-outline" id="refreshBtn" style="display:none;" onclick="fetchOrders(true)">↻ Refresh</button>
+    <button class="btn-outline" id="refreshBtn" style="display:none;" onclick="fetchOrders(true, { full: true })" title="Downloads every order again">↻ Refresh</button>
     <button class="btn-outline" id="passkeyRegBtn" style="display:none;" onclick="passkeyRegister()" title="Register Face ID / Touch ID for this device">🔐 Set up Passkey</button>
     <button class="btn-outline" id="changePwBtn" style="display:none;" onclick="openChangePassword()" title="Replace the temporary password you were given">🔑 Change password</button>
     <button class="btn-outline" id="logoutBtn" style="display:none;" onclick="logout()">Sign Out</button>
@@ -7696,17 +7696,19 @@ async function clearOrdersCache() {
   try { await idbRun('readwrite', st => st.delete(ORDERS_CACHE_KEY)); } catch {}
 }
 
-async function loadOrdersFromCache() {
+async function loadOrdersFromCache(maxAgeMs = ORDERS_CACHE_TTL_MS) {
   try {
     const j = await idbRun('readonly', st => st.get(ORDERS_CACHE_KEY));
-    if (!j?.orders || (Date.now() - (j.ts || 0)) > ORDERS_CACHE_TTL_MS) return null;
+    if (!j?.orders || (Date.now() - (j.ts || 0)) > maxAgeMs) return null;
     return j;
   } catch { return null; }
 }
 
 async function saveOrdersToCache(orders, total) {
   try {
-    await idbRun('readwrite', st => st.put({ orders, total, ts: Date.now() }, ORDERS_CACHE_KEY));
+    // `since` and `complete` let the next open fetch only what changed
+    // (quickRefreshOrders) instead of every order again.
+    await idbRun('readwrite', st => st.put({ orders, total, ts: Date.now(), since: changedPollSince, complete: !!ordersLoadedFully }, ORDERS_CACHE_KEY));
   } catch (e) {
     // Loud on purpose. A cache that cannot write is the difference between a
     // one-second refresh and a 35MB one, and the silent version of this line
@@ -7765,7 +7767,62 @@ function dropPanelOnlyOrders() {
   if (allOrders.some(o => o._opTemp)) allOrders = allOrders.filter(o => !o._opTemp);
 }
 
-async function fetchOrders(reset = false) {
+// ── Opening without the full download (owner, 12 Dec: "admin panel is too slow")
+// A complete load is ~75 requests of 1.5 MB at 37k orders: about a minute,
+// and it started on every open and after most actions. Now the copy saved in
+// this browser is shown at once and only what changed since it is fetched
+// (the newest page + get-orders?changed_since). That is exact once orders has
+// updated_at (sql/orders_updated_at.sql: the database stamps every change).
+// Until then changed_since sees only the courier/booking/cancel/refund stamps,
+// so it is used just to open from a copy under an hour old, and actions keep
+// the full load (an older copy is still shown at once while it runs).
+// ↻ Refresh is always the full load.
+const QUICK_EXACT_MAX_MS = 3 * 24 * 3600e3;
+const QUICK_STAMPS_MAX_MS = 3600e3;
+function ordersHaveUpdatedAt(rows) {
+  return !!(rows && rows.length && Object.prototype.hasOwnProperty.call(rows[0], 'updated_at'));
+}
+async function quickRefreshOrders() {
+  if (ordersFullLoadsInFlight > 0) return false;
+  if (allOrders.length) {
+    if (!ordersLoadedFully || !changedPollSince || !ordersHaveUpdatedAt(allOrders)) return false;
+    return refreshRecentOrders({ strict: true });
+  }
+  const cached = await loadOrdersFromCache(QUICK_EXACT_MAX_MS);
+  if (!cached?.orders?.length || !cached.since || !cached.complete) return false;
+  if (!ordersHaveUpdatedAt(cached.orders) && Date.now() - (cached.ts || 0) > QUICK_STAMPS_MAX_MS) return false;
+  if (allOrders.length || ordersFullLoadsInFlight > 0) return false;   // something else loaded meanwhile
+  allOrders = cached.orders;
+  serverTotal = cached.total ?? cached.orders.length;
+  ordersLoadedFully = true;
+  hasMore = false;
+  changedPollSince = cached.since;
+  document.getElementById('loginPanel').style.display = 'none';
+  hideBootCheck();
+  document.getElementById('dashboard').style.display = '';
+  ['adminChip','logoutBtn','refreshBtn','exportAllBtn','exportFilteredBtn','exportBar','passkeyRegBtn']
+    .forEach(id => { const el = document.getElementById(id); if (el) el.style.display = ''; });
+  document.getElementById('loginErr').style.display = 'none';
+  document.getElementById('adminTabBar').style.display = 'flex';
+  applyRoleVisibility();
+  ensureAdminTabInitialized();
+  updateStats();
+  applyFilters();
+  renderOrderDerivedPanels();
+  if (!allReturns().length) {
+    Promise.resolve().then(() => fetchReturnRequests()).then(() => renderTable()).catch(() => {});
+  }
+  const ok = await refreshRecentOrders({ strict: true, force: true });
+  if (ok === 'unauthorized') { showLoginGate(); return true; }
+  if (!ok) { fetchOrders(true, { full: true }); return true; }   // the saved copy stays on screen meanwhile
+  setTimeout(() => { autoRecheckPhonePe(); updateAutoRecheckBadge(); }, 8000);
+  return true;
+}
+
+async function fetchOrders(reset = false, opts = {}) {
+  if (reset && !opts.full) {
+    try { if (await quickRefreshOrders()) return; } catch (e) { console.warn('[orders] quick refresh failed, full load:', e?.message || e); }
+  }
   const fetchGeneration = ++ordersFetchGeneration;
   const loadStartedAt = Date.now();
   ordersFullLoadsInFlight++;
@@ -7779,7 +7836,7 @@ async function fetchOrders(reset = false) {
   // in-memory data yet, use the cache; only a true cold start gets skeletons.
   let usedCache = allOrders.length > 0;
   if (reset && !usedCache) {
-    const cached = await loadOrdersFromCache();
+    const cached = await loadOrdersFromCache(12 * 3600e3);   // shown while the full load runs
     if (cached?.orders?.length) {
       allOrders   = cached.orders;
       serverTotal = cached.total ?? cached.orders.length;
@@ -7994,8 +8051,9 @@ async function fetchChangedOrders(sinceIso) {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const rows = (await res.json()).orders || [];
     out.push(...rows);
-    if (rows.length < PAGE) break;
+    if (rows.length < PAGE) return out;
   }
+  out.truncated = true;   // more than the cap changed: only a full load is complete
   return out;
 }
 
@@ -8015,12 +8073,15 @@ async function fetchChangedOrders(sinceIso) {
 // orders a courier update touched since the last poll (fetchChangedOrders) and
 // swaps those in place. A change that no courier timestamp records -- an admin
 // edit in another browser -- still needs the ↻ Refresh button.
-async function refreshRecentOrders() {
+// opts.strict (quickRefreshOrders): resolves true only when the merge is
+// complete, false when a full load is needed, 'unauthorized' on a dead session.
+// opts.force: render even when nothing moved (the first paint after opening).
+async function refreshRecentOrders(opts = {}) {
   dropPanelOnlyOrders();
-  if (!allOrders.length) return fetchOrders(true);   // nothing to merge into
+  if (!allOrders.length) { if (opts.strict) return false; return fetchOrders(true); }   // nothing to merge into
   // A full load already fetches page 1, and more besides. Polling underneath it
   // adds nothing and used to strand it -- see ordersFullLoadsInFlight.
-  if (ordersFullLoadsInFlight > 0) return;
+  if (ordersFullLoadsInFlight > 0) return opts.strict ? true : undefined;
 
   // OBSERVE the generation, do not claim one. Incrementing here made this
   // one-page poll invalidate an in-flight full load, which then threw away all
@@ -8037,13 +8098,21 @@ async function refreshRecentOrders() {
     let moved = null;
     if (changedPollSince) {
       try { moved = await fetchChangedOrders(changedPollSince); }
-      catch (e) { if (String(e.message) === 'UNAUTHORIZED') return; console.warn('[orders] changed-orders poll failed:', e.message); }
+      catch (e) {
+        if (String(e.message) === 'UNAUTHORIZED') return opts.strict ? 'unauthorized' : undefined;
+        console.warn('[orders] changed-orders poll failed:', e.message);
+        if (opts.strict) return false;
+      }
     }
-    if (fetchGeneration !== ordersFetchGeneration) return;
+    if (opts.strict && (!moved || moved.truncated)) return false;
+    if (fetchGeneration !== ordersFetchGeneration) return opts.strict ? true : undefined;
 
     const fresh = data.orders || [];
-    if (!fresh.length) return;
+    if (!fresh.length) return opts.strict ? false : undefined;
     serverTotal = data.total ?? serverTotal;
+    // With updated_at every change is in `moved`, so any differing field
+    // counts, and an order missing from the list (made elsewhere) is added.
+    const exact = ordersHaveUpdatedAt(fresh);
 
     const freshIds = new Set(fresh.map(o => String(o.id)));
     const movedById = new Map((moved || []).filter(o => !freshIds.has(String(o.id))).map(o => [String(o.id), o]));
@@ -8051,30 +8120,37 @@ async function refreshRecentOrders() {
     const rest = allOrders.filter(o => !freshIds.has(String(o.id))).map(o => {
       const m = movedById.get(String(o.id));
       if (!m) return o;
-      if (m.status !== o.status || m.tracking_id !== o.tracking_id || m.last_courier_status !== o.last_courier_status) olderMoved = true;
+      movedById.delete(String(o.id));
+      if (exact ? m.updated_at !== o.updated_at : (m.status !== o.status || m.tracking_id !== o.tracking_id || m.last_courier_status !== o.last_courier_status)) olderMoved = true;
       return m;
     });
-    const merged = fresh.concat(rest);
+    const added = exact ? [...movedById.values()] : [];
+    if (added.length) olderMoved = true;
+    const merged = fresh.concat(rest, added);
     if (moved) changedPollSince = new Date(pollStartedAt - CHANGED_POLL_OVERLAP_MS).toISOString();
 
     // Skip the re-render when nothing actually moved — the common case on a
     // quiet night, and re-rendering steals focus from whatever is open.
-    const changed = olderMoved || merged.length !== allOrders.length
+    const prevById = exact ? new Map(allOrders.map(o => [String(o.id), o])) : null;
+    const changed = opts.force || olderMoved || merged.length !== allOrders.length
       || fresh.some((o, i) => {
+        if (exact) { const p = prevById.get(String(o.id)); return !p || p.updated_at !== o.updated_at; }
         const prev = allOrders[i];
         return !prev || String(prev.id) !== String(o.id) || prev.status !== o.status
           || prev.tracking_id !== o.tracking_id;
       });
     allOrders = merged;
-    if (!changed) return;
+    if (!changed) { if (opts.strict) saveOrdersToCache(allOrders, serverTotal); return opts.strict ? true : undefined; }
 
     updateStats();
     applyFilters();
     renderOrderDerivedPanels();
     saveOrdersToCache(allOrders, serverTotal);
+    return opts.strict ? true : undefined;
   } catch (e) {
-    if (String(e.message) === 'UNAUTHORIZED') return;
+    if (String(e.message) === 'UNAUTHORIZED') return opts.strict ? 'unauthorized' : undefined;
     console.error('[orders] incremental refresh failed:', e.message);
+    return opts.strict ? false : undefined;
   }
 }
 
