@@ -7812,7 +7812,9 @@ async function quickRefreshOrders() {
   if (!allReturns().length) {
     Promise.resolve().then(() => fetchReturnRequests()).then(() => renderTable()).catch(() => {});
   }
-  const ok = await refreshRecentOrders({ strict: true, force: true });
+  // Courier jobs stamp a few hundred orders an hour: allow up to 10,000 changes
+  // (20 requests) before a full load is the cheaper way.
+  const ok = await refreshRecentOrders({ strict: true, force: true, maxPages: 20 });
   if (ok === 'unauthorized') { showLoginGate(); return true; }
   if (!ok) { fetchOrders(true, { full: true }); return true; }   // the saved copy stays on screen meanwhile
   setTimeout(() => { autoRecheckPhonePe(); updateAutoRecheckBadge(); }, 8000);
@@ -8040,9 +8042,9 @@ async function fetchOrders(reset = false, opts = {}) {
  * in a 25-hour window on 9 Oct). Past the cap, the ↻ Refresh button.
  */
 const CHANGED_POLL_MAX_PAGES = 4;
-async function fetchChangedOrders(sinceIso) {
+async function fetchChangedOrders(sinceIso, maxPages = CHANGED_POLL_MAX_PAGES) {
   const out = [];
-  for (let p = 1; p <= CHANGED_POLL_MAX_PAGES; p++) {
+  for (let p = 1; p <= maxPages; p++) {
     const params = new URLSearchParams({ page: p, limit: PAGE, changed_since: sinceIso });
     const res = await fetch(`/.netlify/functions/get-orders?${params}`, {
       headers: { 'X-Admin-Key': adminKey },
@@ -8097,7 +8099,7 @@ async function refreshRecentOrders(opts = {}) {
     // poll asks again for the same span.
     let moved = null;
     if (changedPollSince) {
-      try { moved = await fetchChangedOrders(changedPollSince); }
+      try { moved = await fetchChangedOrders(changedPollSince, opts.maxPages); }
       catch (e) {
         if (String(e.message) === 'UNAUTHORIZED') return opts.strict ? 'unauthorized' : undefined;
         console.warn('[orders] changed-orders poll failed:', e.message);
