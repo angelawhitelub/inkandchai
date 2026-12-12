@@ -64,15 +64,59 @@
       }, 30);
     }).observe(document.body, { childList: true, subtree: true });
     // Capture phase: many order numbers sit inside a card that has its own click.
+    // A click opens the order. Only a real drag (the mouse moved while held)
+    // is someone selecting the number to copy it. Text that happens to be
+    // selected is not: in Not Picked Up the number selected itself on the
+    // first click, and that click then did nothing (owner, 12 Dec).
+    var down = null;
+    document.addEventListener('pointerdown', function (e) {
+      var a = e.target.closest && e.target.closest('.oid');
+      down = a ? { x: e.clientX, y: e.clientY } : null;
+      if (a && e.button === 0) prefetch(a.textContent);
+    }, true);
     document.addEventListener('click', function (e) {
       var a = e.target.closest && e.target.closest('.oid');
       if (!a) return;
       e.stopPropagation();
       if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;   // new tab, as any link
       e.preventDefault();
-      if (String(window.getSelection() || '').length) return;         // copying the number
+      var dragged = down && Math.abs(e.clientX - down.x) + Math.abs(e.clientY - down.y) > 6;
+      down = null;
+      if (dragged && String(window.getSelection() || '').trim()) return;   // copying the number
+      var sel = window.getSelection();
+      if (sel && sel.rangeCount && a.contains(sel.anchorNode)) sel.removeAllRanges();
       openOrderPanel(a.textContent, !!a.closest('#orderPanel'));
     }, true);
+    // Start reading the order while the mouse rests on its number, so the
+    // window is usually filled by the time it opens.
+    var hover = null;
+    document.addEventListener('mouseover', function (e) {
+      var a = e.target.closest && e.target.closest('.oid');
+      clearTimeout(hover);
+      if (a) hover = setTimeout(function () { prefetch(a.textContent); }, 120);
+    });
+  }
+
+  // ── Reading one order (shared by the hover start and the window) ────────
+  var early = {};
+  function fetchOrder(id) {
+    return adminFetch('/.netlify/functions/get-orders?order=' + encodeURIComponent(id)).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (data) { return { res: res, data: data }; });
+    });
+  }
+  function prefetch(id) {
+    id = String(id || '').trim().toUpperCase();
+    if (!isOrderId(id) || same(id, op.id)) return;
+    var c = early[id];
+    if (c && Date.now() - c.at < 20000) return;
+    Object.keys(early).forEach(function (k) { if (Date.now() - early[k].at > 20000) delete early[k]; });
+    c = early[id] = { at: Date.now(), p: fetchOrder(id) };
+    c.p.catch(function () { delete early[id]; });
+  }
+  function takeEarly(id) {
+    var c = early[id];
+    delete early[id];
+    return c && Date.now() - c.at < 20000 ? c.p : null;
   }
 
   // ── The panel ───────────────────────────────────────────────────────────
@@ -113,7 +157,7 @@
     collapse(false);
     paint();
     document.getElementById('opBody').scrollTop = 0;
-    refresh();
+    refresh(true);
   }
   function closePanel() {
     clearTimeout(op.timer);
@@ -130,13 +174,13 @@
   }
 
   /** The saved order, straight from the database: the list can be minutes old. */
-  async function refresh() {
+  async function refresh(useEarly) {
     var seq = ++op.seq, id = op.id;
     clearTimeout(op.timer);
     op.fetching = true; head();
     try {
-      var res = await adminFetch('/.netlify/functions/get-orders?order=' + encodeURIComponent(id));
-      var data = await res.json().catch(function () { return {}; });
+      var got = await ((useEarly === true && takeEarly(id)) || fetchOrder(id));
+      var res = got.res, data = got.data;
       if (seq !== op.seq) return;
       if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
       var row = (data.orders || []).find(function (o) { return same(keyOf(o), id); });

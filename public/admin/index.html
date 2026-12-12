@@ -4925,7 +4925,7 @@ function renderNotPicked() {
         : '';
       return '<tr style="' + (moved ? 'opacity:.55;' : '') + '">'
         + td('<input type="checkbox" ' + (npuSel.has(r.id) ? 'checked' : '') + ' onchange="npuToggle(\'' + esc(r.id) + '\', this.checked)"/>')
-        + td('<span style="font-family:ui-monospace,Menlo,monospace;user-select:all;">' + esc(r.order_id) + '</span><div class="hint">' + new Date(r.created_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) + '</div>' + repl)
+        + td('<span style="font-family:ui-monospace,Menlo,monospace;">' + esc(r.order_id) + '</span><div class="hint">' + new Date(r.created_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) + '</div>' + repl)
         + td('<strong>' + npuAge(r.age_hours) + '</strong>', 'white-space:nowrap;')
         + td(npuBooksHtml(r), 'min-width:200px;max-width:300px;')
         + td(stage)
@@ -25289,6 +25289,6 @@ function invOpenEditor(slug) {
   }, 250);
 }
 </script>
-<script src="/admin/order-panel.js?v=1"></script>
+<script src="/admin/order-panel.js?v=2"></script>
 </body>
 </html>
