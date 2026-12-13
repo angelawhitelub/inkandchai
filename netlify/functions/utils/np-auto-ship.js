@@ -306,4 +306,46 @@ async function saveAwb(supabase, { order_id: orderId, awb, courier, tracking_url
   return { ok: true, notified: reached };
 }
 
-module.exports = { AMAZON_FROM, isAmazonRow, PREFERRED, GST, BUFFER, rankCouriers, grams, slimNp, pickupPincode, listShippable, quoteChunk, freightOf, walletBalance, remittanceAvailable, fundNp, bookChunk, saveAwb };
+/**
+ * Book NAMED orders now (admin "Ship via NimbusPost", 13 Dec 2026): the v1
+ * create-shipment call nimbuspost-ship used refuses every order ("Consignee
+ * name is required..."), so the button now does what Auto-ship does for one
+ * list of orders. The orders must already be in NimbusPost's New tab (the
+ * caller pushes them first). Same courier order, same AWB save + shipped
+ * message. Never recharges: a short wallet stops the run and says so.
+ */
+async function shipNamed({ call, supabase }, ids, deps = {}) {
+  const now = deps.now || Date.now();
+  const want = [...new Set((ids || []).map((s) => String(s).trim().toUpperCase()).filter(Boolean))];
+  const rows = [];
+  for (let i = 0; i < want.length; i += 20) {
+    const numbers = want.slice(i, i + 20).flatMap((id) => ['', '-C', '-C1', '-C2', '-C3'].map((x) => id + x));
+    rows.push(...((await (deps.listOrders || v2.listOrders)(call, {
+      order_number: numbers.join(','), date_from: new Date(now - 89 * 86400e3).toISOString(), date_to: new Date(now).toISOString(),
+    }, { max: 500, pageSize: 200 })) || []));
+  }
+  const wanted = new Set(want);
+  const byNumber = new Map();
+  const booked_already = [];
+  for (const r of rows) {
+    if (!r || !r.order_id) continue;
+    const s = slimNp(r);
+    if (!wanted.has(s.order_id)) continue;
+    if (r.shipment && r.shipment.awb) { booked_already.push({ order_id: s.order_id, awb: String(r.shipment.awb) }); continue; }
+    if (String(r.status_tab || '').toLowerCase() !== 'new' || byNumber.has(s.order_id)) continue;
+    byNumber.set(s.order_id, s);
+  }
+  const missing = want.filter((id) => !byNumber.has(id) && !booked_already.some((b) => b.order_id === id));
+  const list = [...byNumber.values()];
+  if (!list.length) return { booked: [], failed: [], missing, booked_already, stop: '' };
+  const pickup = await (deps.pickupPincode || pickupPincode)(call);
+  const quoted = await quoteChunk(call, list, { pickup }, deps);
+  const failed = quoted.filter((r) => !r.couriers).map((r) => ({
+    order_id: r.order_id, np_id: r.np_id, kind: r.none ? 'no_service' : 'quote',
+    error: r.none ? `none of ${PREFERRED.map((c) => c.name).join(', ')} serves pincode ${r.pin}` : r.error,
+  }));
+  const res = await bookChunk({ call, supabase }, quoted.filter((r) => r.couriers), deps);
+  return { booked: res.booked, failed: [...failed, ...res.failed], missing, booked_already, stop: res.stop };
+}
+
+module.exports = { shipNamed, AMAZON_FROM, isAmazonRow, PREFERRED, GST, BUFFER, rankCouriers, grams, slimNp, pickupPincode, listShippable, quoteChunk, freightOf, walletBalance, remittanceAvailable, fundNp, bookChunk, saveAwb };

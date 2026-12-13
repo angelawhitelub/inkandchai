@@ -30,7 +30,10 @@ const { createClient } = require('@supabase/supabase-js');
 const { sanitizeForCourier } = require('./utils/nimbuspost-import');
 const { requireAdmin } = require('./utils/admin-auth');
 const { preorderChecker } = require('./utils/preorder-hold');
-const { assertBookable } = require('./utils/booking-guard');
+const { assertBookable, bookingGuard } = require('./utils/booking-guard');
+const v2 = require('./utils/nimbuspost-v2');
+const npAuto = require('./utils/np-auto-ship');
+const { buildTrackingUrl } = require('./utils/tracking-url');
 const { ensureOrderAddress } = require('./utils/address-fixer');
 const { isReplacementOrder } = require('./utils/replacement-order');
 const { sendShippedNotification } = require('./utils/shipped-notification');
@@ -439,6 +442,56 @@ async function notifyShipped(supabase, order) {
   }
 }
 
+// ── v2 booking (see the handler) ──────────────────────────────────────────
+async function shipViaV2(event, supabase, orders, deps = {}) {
+  const skipped = [];
+  const holdFor = await preorderChecker(supabase);
+  const guard = await (deps.bookingGuard || bookingGuard)({ courier: 'nimbuspost' });
+  const go = [];
+  for (const order of orders) {
+    const id = order.razorpay_order_id || order.id;
+    const hold = holdFor(order);
+    if (hold) { skipped.push({ order_id: id, skipped: true, reason: hold.reason }); continue; }
+    if (order.tracking_id) { skipped.push({ order_id: id, skipped: true, reason: 'Already has tracking: ' + order.tracking_id }); continue; }
+    const block = guard(order);
+    if (block) { skipped.push({ order_id: id, skipped: true, reason: block.reason || block.kind }); continue; }
+    go.push(id);
+  }
+  const failures = [];
+  if (!go.length) return { shipped: [], skipped, failures };
+
+  // Into NimbusPost's New tab first (skips any already there).
+  const push = await (deps.push || require('./nimbuspost-order-push').handler)({
+    httpMethod: 'POST', headers: event.headers || {}, body: JSON.stringify({ order_ids: go }),
+  });
+  let pushed = {};
+  try { pushed = JSON.parse(push.body || '{}'); } catch { /* reported below */ }
+  if (push.statusCode !== 200) {
+    return { shipped: [], skipped, failures: go.map((order_id) => ({ order_id, error: `Push to NimbusPost failed: ${pushed.error || 'HTTP ' + push.statusCode}` })) };
+  }
+  const sum = pushed.summary || {};
+  const refused = new Map();
+  for (const line of [...(sum.errors || []), ...(sum.booked_elsewhere || [])]) {
+    const m = String(line).match(/^([^:]+):\s*(.*)$/);
+    if (m) refused.set(m[1].trim().toUpperCase(), m[2]);
+  }
+  for (const id of go) if (refused.has(String(id).toUpperCase())) failures.push({ order_id: id, error: `Not pushed to NimbusPost: ${refused.get(String(id).toUpperCase())}` });
+  const ids = go.filter((id) => !refused.has(String(id).toUpperCase()));
+  if (!ids.length) return { shipped: [], skipped, failures };
+  if (sum.pushed) await new Promise((r) => setTimeout(r, deps.settleMs ?? 3000));
+
+  const out = await (deps.shipNamed || npAuto.shipNamed)({ call: deps.call || v2.makeV2Caller(), supabase }, ids, deps);
+  const shipped = out.booked.map((b) => ({
+    order_id: b.order_id, awb: b.awb, courier_name: b.courier,
+    tracking_url: buildTrackingUrl({ courier: b.courier, awb: b.awb, orderNumber: b.order_id }),
+    saved: b.saved, notified: b.notified, ...(b.save_error ? { save_error: b.save_error } : {}),
+  }));
+  for (const f of out.failed) failures.push({ order_id: f.order_id, error: f.kind === 'wallet' ? `NimbusPost wallet is too low: ${f.error}` : f.error });
+  for (const id of out.missing) failures.push({ order_id: id, error: 'Pushed, but not found in NimbusPost\'s New tab yet. Try again in a minute.' });
+  for (const b of out.booked_already) skipped.push({ order_id: b.order_id, skipped: true, reason: `NimbusPost already has AWB ${b.awb} for it (not saved here; check it)` });
+  return { shipped, skipped, failures, ...(out.stop ? { stopped: out.stop } : {}) };
+}
+
 // ── CORS / auth helpers ───────────────────────────────────────────────────
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin':  '*',
@@ -480,6 +533,15 @@ exports.handler = async (event) => {
 
     if (fetchErr) throw fetchErr;
     if (!orders?.length) return json(404, { error: 'No orders found for given IDs' });
+
+    // ── Book (v2) ───────────────────────────────────────────────────────
+    // The v1 create-shipment call below refuses every order since NimbusPost
+    // changed it ("Consignee name is required", 13 Dec 2026). Booking now goes
+    // the way Auto-ship does: push into NimbusPost's New tab, then
+    // /v2/shipments/book on Delhivery Surface DT > DTDC > Ekart > Shadowfax.
+    if (action !== 'serviceability' && !forceCourierId && v2.configured()) {
+      return json(200, await shipViaV2(event, supabase, orders));
+    }
 
     // ── Authenticate with NimbusPost ────────────────────────────────────
     const token = await npAuthenticate();
@@ -561,5 +623,6 @@ exports.handler = async (event) => {
 // Internals shared with nimbuspost-ship-bulk-background (which runs the same
 // per-order pipeline without the 10s synchronous-function limit).
 module.exports.shipOrder          = shipOrder;
+module.exports.shipViaV2          = shipViaV2;
 module.exports.npAuthenticate     = npAuthenticate;
 module.exports.resolveWarehouseId = resolveWarehouseId;

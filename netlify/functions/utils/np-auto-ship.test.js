@@ -228,3 +228,32 @@ test('saving an AWB marks the shipped message as sent, and unmarks it when nothi
   // Re-booked after a courier cancellation: the old mark does not stop the new tracking number.
   assert.equal((await run({ whatsapp: { ok: true } }, { shipped_notified_at: '2026-12-01T00:00:00Z' })).sends, 1);
 });
+
+test('shipNamed: books only the named New rows (DT first, DTDC on refusal), reports booked/missing, never recharges', async () => {
+  const row = (num, pin, extra = {}) => ({ order_id: 'np-' + num, order_number: num, status_tab: 'new', payment_mode: 'COD', total_amount: 579, shipping_address: { pincode: pin }, package: { weight: 0.5 }, ...extra });
+  const listed = [];
+  const f = fakeCall({
+    'GET /v2/warehouses': ok({ items: [{ is_primary: true, address: { pincode: '110002' } }] }),
+    'POST /v2/serviceability': (o) => ok({ available: o.body.deliveryPincode === '999999' ? [] : avail(DT, DTDC) }),
+    'POST /v2/shipments/book': (o) => o.body.order_id === 'np-IC-20261208-BBBBB' && o.body.courier_id === DT.id
+      ? { httpStatus: 400, data: { success: false, error: { message: 'pincode not serviceable' } } }
+      : ok({ awb: 'AWB-' + o.body.order_id, courier_name: o.body.courier_id === DT.id ? 'Delhivery Surface DT' : 'DTDC Surface' }),
+    'POST /finance/api/v1/remittance/recharge': () => { throw new Error('must never recharge'); },
+  });
+  const saved = [];
+  const out = await np.shipNamed({ call: f.call, supabase: null }, ['ic-20261208-aaaaa', 'IC-20261208-BBBBB', 'IC-20261208-CCCCC', 'IC-20261208-DDDDD', 'IC-20261208-EEEEE'], {
+    sleep: async () => {},
+    listOrders: async (call, params) => { listed.push(params.order_number); return [
+      row('IC-20261208-AAAAA', '400008'), row('IC-20261208-BBBBB', '700046'), row('IC-20261208-CCCCC', '999999'),
+      row('IC-20261208-EEEEE', '110001', { shipment: { awb: 'OLD1' } }), row('IC-20261208-ZZZZZ', '110001'),
+    ]; },
+    saveAwb: async (sb, a) => { saved.push(a); return { ok: true, notified: true }; },
+  });
+  assert.ok(listed[0].split(',').includes('IC-20261208-AAAAA-C'));                  // pushed suffixes looked up too
+  assert.deepEqual(out.booked.map((b) => [b.order_id, b.awb, b.key]), [['IC-20261208-AAAAA', 'AWB-np-IC-20261208-AAAAA', 'dt'], ['IC-20261208-BBBBB', 'AWB-np-IC-20261208-BBBBB', 'dtdc']]);
+  assert.deepEqual(saved.map((s) => s.order_id), ['IC-20261208-AAAAA', 'IC-20261208-BBBBB']);
+  assert.deepEqual(out.failed.map((x) => [x.order_id, x.kind]), [['IC-20261208-CCCCC', 'no_service']]);
+  assert.deepEqual(out.missing, ['IC-20261208-DDDDD']);                              // not in New: never booked blind
+  assert.deepEqual(out.booked_already, [{ order_id: 'IC-20261208-EEEEE', awb: 'OLD1' }]);
+  assert.equal(f.calls.filter((c) => c.path.includes('recharge')).length, 0);
+});
