@@ -41,7 +41,8 @@ const MIME_EXTENSIONS = {
   'image/jpeg': 'jpg',
 };
 
-const PARTIAL_KEYS = ['price_inr', 'original_price_inr', 'stock_qty', 'scarcity'];
+// handling_days: '' (or 0) clears the book's handling time (owner, 13 Dec 2026).
+const PARTIAL_KEYS = ['price_inr', 'original_price_inr', 'stock_qty', 'scarcity', 'handling_days'];
 
 /**
  * A partial body filled out to the full row the handler expects: the stored
