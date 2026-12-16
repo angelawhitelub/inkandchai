@@ -1215,6 +1215,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
       <button class="btn-green" onclick="exportUnshippedCsv()">Download Unshipped CSV</button>
       <button class="btn-green" onclick="orderReportPdf(this,'unshipped')" title="PDF of every unshipped order: all books with their total quantity, most copies first (a pick list), then the orders, most copies first.">📄 Unshipped Report (PDF)</button>
       <button class="btn-outline" onclick="orderReportPdf(this,'selected')" title="The same PDF for only the orders you have ticked in the list below.">📄 Selected Orders Report (PDF)</button>
+      <button class="btn-outline" onclick="productLifetimeOrders()" title="Type a book name: lifetime orders with it, cancelled ones removed (all dates, any status).">🧮 Product Lifetime Orders</button>
       <button class="btn-green" onclick="pickupPendingReportPdf(this)" title="One PDF of every shipment waiting for courier pickup in BOTH panels, last 30 days: XpressBees Ready to Pickup + NimbusPost Pickups. Same layout as the packing program's order summary: product totals (most copies first), order mix, then the orders with late and prepaid ones marked. Read-only at both couriers.">📄 Pickup Pending Report (XB + NP)</button>
       <button class="btn-outline" onclick="amazonForOrders(getSelectedOrders(), 'Orders', this)" title="Every book in the ticked orders, copies added up, searched on amazon.in and added to your Amazon cart by the helper on your Mac. You check out yourself.">🛒 Amazon cart (ticked)</button>
       <button class="btn-green" onclick="pushAllToNimbusPanel(this)" title="Checks which unshipped orders XpressBees can deliver first, then lets you push only the XpressBees-unserviceable ones to the NimbusPost Orders panel, or all of them. No couriers chosen, no AWBs generated.">Push to NimbusPost Panel (No AWB)</button>
@@ -9307,17 +9308,17 @@ const BOOK_STAGES = [
   ['unshipped', 'Unshipped (no AWB)'], ['pickup', 'Booked, not picked up'], ['transit', 'In transit / out for delivery'],
   ['delivered', 'Delivered'], ['rto', 'RTO / returned'], ['cancelled', 'Cancelled / refunded'],
 ];
-function renderBookSummary(q, dateFrom, dateTo) {
-  const box = document.getElementById('bookSearchSummary');
-  if (!box) return;
+// Title matcher shared by the search summary and the lifetime count: every
+// typed word must appear in the line title. Null when q is empty or an id.
+function bookTitleMatcher(q) {
   const words = String(q || '').toLowerCase().replace(/[,;\n]+/g, ' ').split(/\s+/).filter(Boolean);
   const looksLikeId = words.length === 1 && /\d{4,}/.test(words[0]);
-  if (!words.length || looksLikeId || words.join('').length < 3) { box.style.display = 'none'; box.textContent = ''; return; }
+  if (!words.length || looksLikeId || words.join('').length < 3) return null;
   const norm = (t) => t.toLowerCase().replace(/[^a-z0-9\u0900-\u097f\u0600-\u06ff]+/g, ' ');
   const wanted = words.map(norm).map((w) => w.trim()).filter(Boolean);
   // The same few thousand titles fill every order: check each title once.
   const seen = new Map();
-  const hits = (t) => {
+  return (t) => {
     let hit = seen.get(t);
     if (hit === undefined) {
       const n = norm(t); const tight = n.replace(/ /g, '');
@@ -9326,6 +9327,59 @@ function renderBookSummary(q, dateFrom, dateTo) {
     }
     return hit;
   };
+}
+
+// ── Lifetime net orders of a product (owner, 16 Dec 2026: "find net total
+// orders (cancelled removed) of any product lifetime"). Every loaded order,
+// no date range, no status tab. Net = all orders minus cancelled / refunded
+// before shipping / unpaid (bookStage 'cancelled'); RTO stays in net.
+function bookLifetimeTotals(q) {
+  const hits = bookTitleMatcher(q);
+  if (!hits) return null;
+  const t = { orders: 0, copies: 0, cancelledOrders: 0, cancelledCopies: 0, rtoOrders: 0, deliveredOrders: 0, first: null, titles: new Map() };
+  for (const o of allOrders) {
+    const lines = (Array.isArray(o?.cart_items) ? o.cart_items : []).filter((i) => hits(bookLineTitle(i)));
+    if (!lines.length) continue;
+    const qty = lines.reduce((n, i) => n + (Number(i?.qty || i?.quantity) || 1), 0);
+    const k = bookStage(o);
+    t.orders += 1; t.copies += qty;
+    if (k === 'cancelled') { t.cancelledOrders += 1; t.cancelledCopies += qty; }
+    if (k === 'rto') t.rtoOrders += 1;
+    if (k === 'delivered') t.deliveredOrders += 1;
+    if (o.created_at && (!t.first || o.created_at < t.first)) t.first = o.created_at;
+    for (const i of lines) t.titles.set(bookLineTitle(i), (t.titles.get(bookLineTitle(i)) || 0) + 1);
+  }
+  t.netOrders = t.orders - t.cancelledOrders;
+  t.netCopies = t.copies - t.cancelledCopies;
+  t.complete = !!ordersLoadedFully;
+  return t;
+}
+
+function productLifetimeOrders() {
+  const q = prompt('Book / product name (a few words are enough, e.g. "peer e kamil roman"):', (document.getElementById('searchBox')?.value || '').trim());
+  if (q === null) return;
+  const t = bookLifetimeTotals(q);
+  if (!t) { alert('Type at least 3 letters of the book name.'); return; }
+  if (!t.orders) { alert(`No orders found with "${q}" in the book title.`); return; }
+  const titles = [...t.titles.entries()].sort((a, b) => b[1] - a[1]);
+  const shown = titles.slice(0, 8).map(([n, c]) => `  • ${n.slice(0, 90)} — ${c}`).join('\n');
+  alert(
+    `"${q}" — lifetime (all dates)\n\n`
+    + `NET ORDERS: ${t.netOrders}  (${t.netCopies} copies)\n`
+    + `  = ${t.orders} orders (${t.copies} copies) minus ${t.cancelledOrders} cancelled / refunded / unpaid (${t.cancelledCopies} copies)\n`
+    + `  of the net: ${t.deliveredOrders} delivered, ${t.rtoOrders} RTO / returned\n`
+    + (t.first ? `  first order: ${new Date(t.first).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}\n` : '')
+    + `\nTitles matched (${titles.length}):\n${shown}${titles.length > 8 ? `\n  … +${titles.length - 8} more` : ''}\n\n`
+    + 'Website orders only (Amazon orders are not in this list). Add words like "roman", "hindi" or "urdu" to pick one edition.'
+    + (t.complete ? '' : '\n\n⚠️ Orders are still loading, so this may be short. Try again in a minute.')
+  );
+}
+
+function renderBookSummary(q, dateFrom, dateTo) {
+  const box = document.getElementById('bookSearchSummary');
+  if (!box) return;
+  const hits = bookTitleMatcher(q);
+  if (!hits) { box.style.display = 'none'; box.textContent = ''; return; }
   const stages = {}; const titles = new Map(); let orders = 0, copies = 0;
   for (const o of allOrders) {
     if (dateFrom && new Date(o.created_at) < new Date(dateFrom)) continue;
@@ -9343,7 +9397,9 @@ function renderBookSummary(q, dateFrom, dateTo) {
   const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const parts = BOOK_STAGES.filter(([k]) => stages[k]).map(([k, label]) => `${label}: <strong>${stages[k].orders}</strong>${stages[k].copies !== stages[k].orders ? ` (${stages[k].copies} copies)` : ''}`);
   const names = [...titles.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([t, n]) => `${esc(t)} ×${n}`).join(' · ');
-  box.innerHTML = `📚 <strong>${orders}</strong> orders with this book (${copies} copies), <strong>${live}</strong> not cancelled — ${parts.join(' · ')}`
+  const life = (dateFrom || dateTo) ? bookLifetimeTotals(q) : null;
+  const lifeLine = life ? `🧮 Lifetime (all dates): <strong>${life.netOrders}</strong> net orders (${life.netCopies} copies) after removing ${life.cancelledOrders} cancelled.<br>` : '';
+  box.innerHTML = lifeLine + `📚 <strong>${orders}</strong> orders with this book (${copies} copies), <strong>${live}</strong> not cancelled — ${parts.join(' · ')}`
     + `<br><span style="opacity:.75">Titles matched: ${names}${titles.size > 4 ? ` · +${titles.size - 4} more` : ''}. Counts every loaded order${dateFrom || dateTo ? ' in the date range' : ''}, whatever status tab is open.</span>`;
   box.style.display = '';
 }
