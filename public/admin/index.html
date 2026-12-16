@@ -1215,6 +1215,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
       <button class="btn-green" onclick="exportUnshippedCsv()">Download Unshipped CSV</button>
       <button class="btn-green" onclick="orderReportPdf(this,'unshipped')" title="PDF of every unshipped order: all books with their total quantity, most copies first (a pick list), then the orders, most copies first.">📄 Unshipped Report (PDF)</button>
       <button class="btn-outline" onclick="orderReportPdf(this,'selected')" title="The same PDF for only the orders you have ticked in the list below.">📄 Selected Orders Report (PDF)</button>
+      <button class="btn-outline" onclick="issueStoreCreditUi()" title="Give a customer a store-credit code for one order: you choose the amount and confirm.">🎟️ Issue Store Credit</button>
       <button class="btn-outline" onclick="productLifetimeOrders()" title="Type a book name: lifetime orders with it, cancelled ones removed (all dates, any status).">🧮 Product Lifetime Orders</button>
       <button class="btn-green" onclick="pickupPendingReportPdf(this)" title="One PDF of every shipment waiting for courier pickup in BOTH panels, last 30 days: XpressBees Ready to Pickup + NimbusPost Pickups. Same layout as the packing program's order summary: product totals (most copies first), order mix, then the orders with late and prepaid ones marked. Read-only at both couriers.">📄 Pickup Pending Report (XB + NP)</button>
       <button class="btn-outline" onclick="amazonForOrders(getSelectedOrders(), 'Orders', this)" title="Every book in the ticked orders, copies added up, searched on amazon.in and added to your Amazon cart by the helper on your Mac. You check out yourself.">🛒 Amazon cart (ticked)</button>
@@ -9373,6 +9374,54 @@ function productLifetimeOrders() {
     + 'Website orders only (Amazon orders are not in this list). Add words like "roman", "hindi" or "urdu" to pick one edition.'
     + (t.complete ? '' : '\n\n⚠️ Orders are still loading, so this may be short. Try again in a minute.')
   );
+}
+
+// ── Issue store credit for one order (owner, 16 Dec 2026). Dry run first:
+// shows what the customer paid and any credit already on the order, then asks
+// the amount, a reason and whether to email the code. Nothing is minted until
+// the last confirm. admin-issue-store-credit refuses a second credit for the
+// same order unless "issue another" is confirmed.
+async function issueStoreCreditUi(orderId) {
+  const id = String(orderId || prompt('Order number (full, or its last 5 letters):', '') || '').trim();
+  if (!id) return;
+  const call = async (body) => {
+    const res = await adminFetch('/.netlify/functions/admin-issue-store-credit', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    const d = await res.json().catch(() => ({}));
+    return { ok: res.ok, status: res.status, d };
+  };
+  try {
+    const first = await call({ order_id: id, dry_run: true });
+    if (!first.ok) { alert('Store credit: ' + (first.d.error || ('HTTP ' + first.status))); return; }
+    const info = first.d;
+    const had = (info.existing_credits || []);
+    const hadText = had.length
+      ? '\n\nAlready on this order:\n' + had.map(c => `  • ${c.code} ₹${c.value} — ${c.used_on ? 'used on ' + c.used_on : c.status}`).join('\n')
+      : '';
+    const amountText = prompt(
+      `${info.order_id} · ${info.customer || 'customer'} · ${String(info.order_status || '').replace(/_/g, ' ')}\n`
+      + `Customer paid ₹${info.paid}.${hadText}\n\nStore credit amount in ₹:`, String(info.suggested_amount || info.paid || ''));
+    if (amountText === null) return;
+    const amount = Math.round(Number(String(amountText).replace(/[^\d.]/g, '')));
+    if (!amount || amount < 1) { alert('Enter an amount of at least ₹1.'); return; }
+    let allowAnother = false;
+    if (had.length) {
+      allowAnother = confirm(`This order already has store credit (${had.map(c => c.code + ' ₹' + c.value).join(', ')}).\n\nIssue ANOTHER ₹${amount}?`);
+      if (!allowAnother) return;
+    }
+    const reason = prompt('Reason (optional, goes in the email):', '');
+    if (reason === null) return;
+    const email = info.has_email ? confirm(`Email the code to the customer?\n\nOK = email it · Cancel = don't email (you'll get a message to paste on WhatsApp)`) : false;
+    if (!confirm(`Issue ₹${amount} store credit to ${info.customer || 'the customer'} for ${info.order_id}?\n\nValid 6 months, usable on an order of ₹${amount} or more.${email ? '\nThe code will be emailed.' : '\nNothing is sent to the customer.'}`)) return;
+    const done = await call({ order_id: info.order_id, amount, reason: reason || '', email, allow_another: allowAnother, dry_run: false });
+    if (!done.ok || !done.d.issued) { alert('Store credit not issued: ' + (done.d.error || ('HTTP ' + done.status))); return; }
+    const r = done.d;
+    try { await navigator.clipboard.writeText(r.message); } catch (_) {}
+    alert(`✅ Issued ${r.code} for ₹${r.value} (${r.order_id}).\n${r.emailed ? 'Emailed to the customer.' : 'Not sent to the customer.'}\n\nMessage for WhatsApp (copied):\n${r.message}`);
+  } catch (e) {
+    alert('Store credit: ' + e.message);
+  }
 }
 
 function renderBookSummary(q, dateFrom, dateTo) {
@@ -25423,6 +25472,6 @@ function invOpenEditor(slug) {
   }, 250);
 }
 </script>
-<script src="/admin/order-panel.js?v=2"></script>
+<script src="/admin/order-panel.js?v=3"></script>
 </body>
 </html>

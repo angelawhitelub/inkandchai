@@ -306,6 +306,7 @@
       + '<section><div class="op-grid">'
       + btn('✕ Cancel order', "updateStatus('" + row + "','cancelled')", { cls: 'op-red', why: noCancel, title: 'Asks for the reason, then tells the customer' })
       + btn('💸 Refund', "openRefundModal('" + num + "'," + (Number(o.amount_paise) || 0) / 100 + ')', { cls: 'op-red', why: noRefund, title: 'Full or part refund: you choose the amount and confirm' })
+      + (owner ? btn('🎟️ Store credit', "issueStoreCreditUi('" + num + "')", { title: 'Give this customer a store-credit code: you choose the amount and confirm' }) : '')
       + btn('📦 Replace book', "openReplacementModal('" + row + "')", { why: noReplace })
       + btn('↩ Create return', "createReturnOrder('" + num + "', this)", { why: noReturn })
       + btn('✏️ Edit details', "openEditOrderModal('" + row + "')", { title: 'Name, phone, email, address or books' })
