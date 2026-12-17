@@ -87,3 +87,20 @@ test('check-cod-eligibility passes cart, address and mode; answers partial_ok an
   const o = JSON.parse((await elig._handle(ev({ phone: '9999999999', cart: [PK] }), { db: {}, codGate, overLimit: async () => true })).body);
   assert.equal(o.cod_blocked, false);
 });
+
+test('checkout is two steps: payment hidden until "Deliver to this address" asks the server (owner, 17 Dec 2026)', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const html = fs.readFileSync(path.join(__dirname, '../../../public/checkout/index.html'), 'utf8');
+  assert.ok(html.includes('<div id="paymentBlock" style="display:none;">'), 'payment block starts hidden');
+  assert.ok(html.includes('onclick="deliverHere()"'));
+  assert.ok(html.includes("if (_pb) _pb.style.display = _checkoutStep === 2 ? '' : 'none';"), 'renderSummary never shows it in step 1');
+  const rs = html.slice(html.indexOf('function renderSummary'), html.indexOf('function esc(s)'));
+  assert.ok(rs.includes('applyCountryUi();\n  applyCodGateUi();'), 'gate applied after the country rules');
+  const dh = html.slice(html.indexOf('async function deliverHere()'), html.indexOf('function changeAddress()'));
+  assert.ok(dh.includes('collectAddr()') && dh.includes("fetchCodGate(addr, 'cod', 5000)") && dh.includes('setCheckoutStep(2)'));
+  assert.ok(dh.indexOf('collectAddr()') < dh.indexOf('fetchCodGate') && dh.indexOf('fetchCodGate') < dh.indexOf('setCheckoutStep(2)'));
+  const ui = html.slice(html.indexOf('function applyCodGateUi()'), html.indexOf('// "Online payment only" popup:'));
+  assert.ok(ui.includes("hide('btnCOD')") && ui.includes("if (!g.partial_ok) { hide('btnPartial')"));
+  assert.ok(/var _checkoutStep = 1;/.test(html) && /var _codGate = null;/.test(html), 'var, so an early renderSummary cannot throw');
+});

@@ -117,6 +117,23 @@ input:disabled{background:var(--bg2);color:var(--gold-dim);cursor:not-allowed;}
 .btn-pay{width:100%;font-family:'Inter',sans-serif;font-size:0.65rem;letter-spacing:0.25em;text-transform:uppercase;padding:1.1rem;background:var(--gold);color:var(--bg);border:none;cursor:pointer;font-weight:500;transition:all 0.25s;margin-bottom:0.8rem;line-height:1.4;white-space:normal;overflow-wrap:anywhere;}
 .btn-pay:hover{opacity:0.88;transform:translateY(-1px);}
 .btn-pay:disabled{opacity:0.72;cursor:not-allowed;transform:none;}
+/* Two-step checkout (owner, 17 Dec 2026) */
+.co-steps{display:flex;gap:.5rem;list-style:none;margin:-.4rem 0 1.4rem;padding:0;counter-reset:none}
+.co-steps li{display:flex;align-items:center;gap:.45rem;font-size:.78rem;color:var(--cream-dim);padding:.35rem .85rem .35rem .4rem;border:1px solid var(--border);border-radius:999px}
+.co-steps li span{display:inline-flex;align-items:center;justify-content:center;width:1.35rem;height:1.35rem;border-radius:50%;border:1px solid var(--border);font-size:.7rem;font-weight:700}
+.co-steps li.on{color:var(--cream);border-color:var(--gold)}
+.co-steps li.on span{background:var(--gold);border-color:var(--gold);color:var(--bg)}
+.co-steps li.done span{border-color:var(--gold);color:var(--gold)}
+.btn-deliver{min-height:56px;margin:1.3rem 0 .45rem!important;font-size:1rem!important;font-weight:700!important;letter-spacing:.01em!important;text-transform:none!important;border-radius:999px}
+.deliver-note{font-size:.74rem;color:var(--cream-dim);text-align:center;margin:0 0 .4rem;line-height:1.5}
+.addr-done{border:1px solid var(--border);border-radius:16px;padding:.9rem 1rem;margin:0 0 .4rem;background:var(--bg2)}
+.addr-done-head{display:flex;justify-content:space-between;align-items:center;gap:.6rem;margin-bottom:.35rem;font-size:.72rem;letter-spacing:.08em;text-transform:uppercase;color:var(--gold-dim)}
+.addr-done-head button{background:transparent;border:1px solid var(--border);border-radius:999px;color:var(--cream);font-size:.74rem;padding:.35rem .9rem;cursor:pointer;font-family:inherit;letter-spacing:0;text-transform:none}
+.addr-done-head button:hover{border-color:var(--gold)}
+#addrDoneText{font-size:.86rem;line-height:1.55;color:var(--cream)}
+#addrDoneText .ad-sub{color:var(--cream-dim);font-size:.8rem}
+.cod-gate-note{margin:1.1rem 0 .2rem;padding:.8rem .95rem;border:1px solid rgba(201,168,76,.45);border-radius:14px;background:rgba(201,168,76,.07);font-size:.8rem;line-height:1.55;color:var(--cream)}
+.cod-gate-note a{color:var(--gold);text-decoration:underline;cursor:pointer}
 .btn-cod{width:100%;font-family:'Inter',sans-serif;font-size:0.65rem;letter-spacing:0.2em;text-transform:uppercase;padding:1rem;background:transparent;color:var(--cream);border:1px solid rgba(201,168,76,0.35);cursor:pointer;font-weight:400;transition:all 0.25s;line-height:1.4;white-space:normal;overflow-wrap:anywhere;}
 .btn-cod:hover{border-color:var(--gold);color:var(--gold);}
 .btn-cod:disabled{opacity:0.72;cursor:not-allowed;}
@@ -537,7 +554,14 @@ gtag('config', 'G-ZPZDFWMDP6');
   <!-- Checkout Screen -->
   <div id="checkoutScreen">
     <div class="page-label">Secure Checkout</div>
-    <h1>Delivery Details</h1>
+    <h1 id="coTitle">Delivery Details</h1>
+    <!-- Two steps (owner, 17 Dec 2026): address first; payment options appear
+         only after "Deliver to this address", checked on the server
+         (check-cod-eligibility) so COD / partial COD show only when allowed. -->
+    <ol class="co-steps" id="coSteps" aria-label="Checkout steps">
+      <li class="on" data-step="1"><span>1</span> Address</li>
+      <li data-step="2"><span>2</span> Payment</li>
+    </ol>
 
     <!-- Autofill banner — shown when logged in with saved address -->
     <div id="autofillBanner" style="display:none;margin-bottom:1.4rem;padding:0.9rem 1.2rem;
@@ -561,6 +585,7 @@ gtag('config', 'G-ZPZDFWMDP6');
 
       <!-- LEFT: Form -->
       <div class="form-section">
+        <div id="addrStep">
         <!-- International delivery (owner, 4 Dec 2026): netlify/functions/utils/international.js -->
         <div class="form-group">
           <label for="ch-country">Deliver to country *</label>
@@ -621,7 +646,20 @@ gtag('config', 'G-ZPZDFWMDP6');
         <div id="pinMismatch" role="alert" style="display:none;margin-top:8px;padding:10px 12px;border:1px solid #c9a84c;border-radius:8px;background:rgba(201,168,76,.08);font-size:.85rem;line-height:1.45"></div>
         <div id="shippingRestrictionMsg" style="display:none;margin:.65rem 0 1rem;padding:.85rem 1rem;border:1px solid rgba(224,80,80,.55);border-radius:14px;background:rgba(224,80,80,.09);color:#f09a8c;font-size:.7rem;line-height:1.6;"></div>
 
-        <div id="paymentBlock">
+        <button type="button" class="btn-pay btn-deliver" id="btnDeliverHere" onclick="deliverHere()">Deliver to this address →</button>
+        <div class="deliver-note">Next you'll see the payment options for this address.</div>
+        </div><!-- /addrStep -->
+
+        <!-- Step 2: the confirmed address, with Change to go back. -->
+        <div id="addrDone" class="addr-done" style="display:none;">
+          <div class="addr-done-head">
+            <span>📍 Delivering to</span>
+            <button type="button" onclick="changeAddress()">Change</button>
+          </div>
+          <div id="addrDoneText"></div>
+        </div>
+
+        <div id="paymentBlock" style="display:none;">
         <div class="divider-label"><span>Choose Payment</span></div>
 
         <!-- Payment method selector — PhonePe default, Razorpay alt, COD always available -->
@@ -651,6 +689,8 @@ gtag('config', 'G-ZPZDFWMDP6');
           <span aria-hidden="true">☁️</span>
           <span>Refunds powered by <strong>Amazon Web Services (AWS)</strong></span>
         </div>
+        <!-- Why COD / partial COD are missing for this address (applyCodGateUi). -->
+        <div id="codGateNote" class="cod-gate-note" role="status" style="display:none;"></div>
         <button class="btn-partial" id="btnPartial" onclick="submitOrder('partial')">
           Pay 10% Now · 90% on Delivery
         </button>
@@ -1548,6 +1588,8 @@ function renderSummary() {
     // Hide the whole payment block so an empty cart never shows a payable amount.
     const _pb = document.getElementById('paymentBlock');
     if (_pb) _pb.style.display = 'none';
+    const _dh = document.getElementById('btnDeliverHere');
+    if (_dh) _dh.disabled = true;
     if (btnPay) btnPay.disabled = true;
     if (btnPartial) btnPartial.disabled = true;
     if (partialNote) partialNote.textContent = 'Available on orders of ₹299 and above. COD fee waived.';
@@ -1556,7 +1598,10 @@ function renderSummary() {
   }
 
   const _pb = document.getElementById('paymentBlock');
-  if (_pb) _pb.style.display = '';
+  // Payment options only after "Deliver to this address" (step 2).
+  if (_pb) _pb.style.display = _checkoutStep === 2 ? '' : 'none';
+  const _dh = document.getElementById('btnDeliverHere');
+  if (_dh && !_dh.classList.contains('is-loading')) _dh.disabled = false;
   const { subtotal, shipping, discount, couponCode, couponMessage, total: grand } = orderTotals(cart, 'online');
   if (couponBox) couponBox.style.display = 'block';
   const displayedCouponCode = couponCode || appliedCouponCode;
@@ -1679,6 +1724,7 @@ function renderSummary() {
   }
   applyShippingRestrictionUi();
   applyCountryUi();
+  applyCodGateUi();
 }
 
 function esc(s) {
@@ -2316,23 +2362,142 @@ async function addressLooksOk(addr) {
 // Fails open: no answer in 3 s, or any error, carries on; the order
 // endpoints enforce every rule anyway.
 let _dupAck = false;   // kept for cod-order's dup_ack field; COD duplicates are now refused
-async function codRulesCheck(addr, mode) {
+// The step-2 answer for the confirmed address, reused by submitOrder while
+// the address, contact and cart are unchanged (15 min).
+var _codGate = null;   // { sig, at, gate } (var: renderSummary may run before this line)
+function codGateCart() {
+  return getCart().map((i) => ({
+    slug: couponItemSlug(i), title: String(i.title || i.name || ''),
+    qty: Number(i.qty || i.quantity || 1), url: String(i.url || ''), id: String(i.id || ''),
+  }));
+}
+function codGateSig(addr) {
+  return [addr.phone, String(addr.email || '').toLowerCase(), addr.address,
+    codGateCart().map((i) => (i.slug || i.title) + 'x' + i.qty).sort().join(',')].join('|');
+}
+/** check-cod-eligibility's answer, or null (no answer in time / any error = all options). */
+async function fetchCodGate(addr, mode, ms = 3000) {
   try {
-    const cart = getCart().map((i) => ({
-      slug: couponItemSlug(i), title: String(i.title || i.name || ''),
-      qty: Number(i.qty || i.quantity || 1), url: String(i.url || ''), id: String(i.id || ''),
-    }));
+    const cart = codGateCart();
     if (!cart.length) return null;
     const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 3000);
+    const t = setTimeout(() => ctrl.abort(), ms);
     const res = await fetch('/.netlify/functions/check-cod-eligibility', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ phone: addr.phone, email: addr.email, address: addr.address, cart, mode }), signal: ctrl.signal,
     });
     clearTimeout(t);
     const d = await res.json();
-    return d && d.cod_blocked ? d : null;
+    return d && typeof d === 'object' ? d : null;
   } catch (e) { return null; }
+}
+async function codRulesCheck(addr, mode) {
+  const c = _codGate;
+  if (c && c.sig === codGateSig(addr) && Date.now() - c.at < 15 * 60e3) {
+    const g = c.gate;
+    if (!g || !g.cod_blocked) return null;
+    return mode === 'partial' && g.partial_ok ? null : g;
+  }
+  const d = await fetchCodGate(addr, mode);
+  return d && d.cod_blocked ? d : null;
+}
+
+// ── Two-step checkout (owner, 17 Dec 2026) ─────────────────────────────────
+// "do not reveal payment methods before entering delivery address. customer
+// shall click deliver to this address after filling in details, which will
+// verify server sided to show which options are enabled". Step 1 = address
+// form + "Deliver to this address"; step 2 = the address card (Change) and
+// the payment block, with COD / partial COD hidden when the server says so.
+var _checkoutStep = 1;   // var: renderSummary may run before this line
+function setCheckoutStep(n) {
+  _checkoutStep = n === 2 ? 2 : 1;
+  const two = _checkoutStep === 2;
+  const show = (id, on) => { const el = document.getElementById(id); if (el) el.style.display = on ? '' : 'none'; };
+  show('addrStep', !two);
+  show('addrDone', two);
+  // The saved-address picker and autofill banner belong to step 1.
+  ['addrBook', 'autofillBanner'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (two) { if (el.style.display !== 'none') { el.dataset.step1Display = el.style.display; el.style.display = 'none'; } }
+    else if (el.dataset.step1Display !== undefined) { el.style.display = el.dataset.step1Display; delete el.dataset.step1Display; }
+  });
+  const title = document.getElementById('coTitle');
+  if (title) title.textContent = two ? 'Payment' : 'Delivery Details';
+  document.querySelectorAll('#coSteps li').forEach((li) => {
+    const k = Number(li.dataset.step);
+    li.classList.toggle('on', k === _checkoutStep);
+    li.classList.toggle('done', k < _checkoutStep);
+  });
+  renderSummary();
+}
+
+async function deliverHere() {
+  const btn = document.getElementById('btnDeliverHere');
+  if (!btn || btn.disabled || !getCart().length) return;
+  const addr = collectAddr();
+  if (!addr) return;
+  if (_shippingRestrictionBlocked) {
+    alert(_shippingRestrictionText || 'A product in your cart cannot be delivered to this pincode.');
+    return;
+  }
+  const intl = addr.country && addr.country !== 'IN';
+  if (!intl && !(await addressLooksOk(addr))) return;
+  btn.disabled = true;
+  btn.classList.add('is-loading');
+  // Abroad is online payment only, nothing to ask.
+  const gate = intl ? null : await fetchCodGate(addr, 'cod', 5000);
+  btn.classList.remove('is-loading');
+  btn.disabled = false;
+  _codGate = { sig: codGateSig(addr), at: Date.now(), gate };
+  saveAddressLocally(addr);
+  const box = document.getElementById('addrDoneText');
+  if (box) {
+    box.innerHTML = `<strong>${esc(addr.name)}</strong> · ${esc(addr.phone)}<br/>${esc(addr.address)}`
+      + (addr.email ? `<br/><span class="ad-sub">${esc(addr.email)}</span>` : '');
+  }
+  setCheckoutStep(2);
+  try { window.dataLayer = window.dataLayer || []; window.dataLayer.push({ event: 'add_shipping_info', cod_gate: (gate && gate.code) || 'open' }); } catch (e) {}
+  // The address card, with the payment options right under it (on phones the
+  // order summary sits above the form, so not the top of the page).
+  const anchor = document.getElementById('addrDone');
+  if (anchor) { try { anchor.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) { anchor.scrollIntoView(); } }
+}
+
+function changeAddress() {
+  setCheckoutStep(1);
+  const el = document.getElementById('ch-addr');
+  if (el) { el.focus(); try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) {} }
+}
+
+// Step 2: hide what the server ruled out for this address and say why.
+// Runs at the end of every renderSummary, after applyCountryUi (which only
+// ever un-hides these for India).
+function applyCodGateUi() {
+  const note = document.getElementById('codGateNote');
+  const c = _codGate;
+  const g = _checkoutStep === 2 && !isIntl() && c && c.gate && c.gate.cod_blocked ? c.gate : null;
+  const hide = (id) => { const el = document.getElementById(id); if (el) el.style.display = 'none'; };
+  if (!g) { if (note) { note.style.display = 'none'; note.innerHTML = ''; } return; }
+  hide('btnCOD'); hide('codNote');
+  if (!g.partial_ok) { hide('btnPartial'); hide('partialNote'); hide('payLaterSlot'); }
+  if (!note) return;
+  const partialOpen = g.partial_ok && partialPaymentTotals(getCart()).eligible;
+  let html;
+  if (g.code === 'cod_duplicate') {
+    const titles = Array.isArray(g.titles) ? g.titles : [];
+    html = `⚠️ You already have an order for <strong>${esc(titles.join(', ') || 'this book')}</strong> from this mobile number or email. `
+      + 'Another order for the same book can only be paid online, so Cash on Delivery isn\'t available. '
+      + 'If you meant to change your earlier order, please message us on WhatsApp instead.';
+  } else if (g.code === 'cod_weak_address') {
+    html = '📍 <strong>Cash on Delivery needs a complete address</strong> with your house / flat number, street and a landmark. '
+      + '<a onclick="changeAddress()">Change address</a> to use it'
+      + (partialOpen ? ', or pay just 10% now below.' : ', or pay online.');
+  } else {
+    html = '💳 ' + esc(g.message || 'Cash on Delivery isn\'t available for this order. Please pay online.');
+  }
+  note.innerHTML = html;
+  note.style.display = '';
 }
 
 // "Online payment only" popup: a duplicate order, or any rule that blocks COD
@@ -3351,7 +3516,8 @@ window.pickSavedAddress = function(id) {
   document.querySelectorAll('#addrBookList .addr-card').forEach(c => {
     c.style.borderColor = c.dataset.id === id ? 'var(--gold)' : 'var(--border)';
   });
-  document.getElementById('btnPayNow')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  if (_checkoutStep !== 1) setCheckoutStep(1);
+  document.getElementById('btnDeliverHere')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
 };
 
 window.removeSavedAddress = async function(id) {
