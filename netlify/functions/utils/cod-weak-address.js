@@ -2,13 +2,25 @@
  * Weak address -> no full Cash on Delivery (partial COD and prepaid stay open).
  *
  * Owner, 17 Dec 2026, after the Peer-e-Kamil RTO study: "partial COD only for
- * short-address orders". Measured on COD orders since 1 Aug 2026 that were
- * delivered or came back (RTO):
+ * short-address orders"; then "utilise the already delivered orders addresses
+ * make it smarter". Measured on COD orders since 1 Aug 2026 that were
+ * delivered or came back (RTO), history = orders placed 7+ days earlier:
  *
- *   address field with NO number and 6 words or fewer
- *     whole site     2,266 of 12,040 COD orders (19%)  RTO 34.5%  others 21.1%
- *     Peer-e-Kamil     293 of  1,526                   RTO 40.6%  others 25.3%
- *   (customers whose phone already had a delivered order are left out)
+ *   short = address field with NO number and 6 words or fewer
+ *     all short                           19% of COD orders  RTO 34.5%
+ *     ...where 20%+ of the addresses delivered in that pincode were
+ *        short too (villages: that is how addresses look there)   RTO 19.7%
+ *     ...where they almost never are (<20%, 3+ deliveries)        RTO 53.8%
+ *     ...pincode with under 3 deliveries                          RTO 34.4%
+ *   Rule: short, unless short is normal for the pincode. Oct-Dec: flags 14%
+ *   of COD orders, RTO 41% vs 21% for the rest (simple rule: 19%, 36%).
+ *   Tried and not used: words seen / unseen in delivered addresses (no
+ *   difference), a regression on address structure (worse than this).
+ *   Customers whose phone already had a delivered order are never stopped.
+ *
+ * Pincode counts come from the delivered-address model (utils/address-risk
+ * buildModel `pins`, KV addr-ask/model, rebuilt daily by address-ask).
+ * Without them (model missing) every short address counts.
  *
  * Partial COD comes back far less (Peer-e-Kamil: 11.6% vs 28.2% full COD).
  *
@@ -27,9 +39,12 @@ const RULE_KEY = 'cod-address-rule';
 const MAX_WORDS = 6;
 const MODES = ['off', 'books', 'all'];
 
+// Owner, 17 Dec 2026: don't tell the customer it is about the address.
 const WEAK_ADDRESS_MESSAGE =
-  'Cash on Delivery needs a complete address: please add your house / flat number, street and a landmark. '
-  + 'Or keep this address and pay just 10% now (Partial COD) or pay online.';
+  'To avoid non-delivery of your order, we require you to pay partially (10% now, the rest on delivery) or in full online.';
+
+const PIN_MIN_DELIVERED = 3;
+const PIN_SHORT_NORMAL = 0.2;   // 20%+ of delivered addresses there were short too
 
 const words = (s) => String(s || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean);
 
@@ -69,6 +84,27 @@ function ruleCovers(rule, cart) {
   return (Array.isArray(cart) ? cart : []).some((i) => i && want.has(extractSlug(i)));
 }
 
+/** { pincode: [delivered, short] } from the delivered-address model; null if unavailable. Cached 10 min. */
+let _pins = null;
+let _pinsAt = 0;
+async function readPins() {
+  if (_pins && Date.now() - _pinsAt < 10 * 60e3) return _pins;
+  try {
+    const m = await require('@netlify/blobs').getStore('addr-ask').get('model', { type: 'json' });
+    if (m && m.pins && typeof m.pins === 'object') { _pins = m.pins; _pinsAt = Date.now(); return _pins; }
+  } catch (e) {
+    console.error('[cod-weak-address] model read failed:', e.message);
+  }
+  return null;
+}
+
+/** Pure: are short addresses normal in this address's pincode? */
+function shortIsNormalHere(address, pins) {
+  const pin = (String(address || '').match(/\b\d{6}\b/g) || []).pop();
+  const c = pin && pins ? pins[pin] : null;
+  return !!(Array.isArray(c) && c[0] >= PIN_MIN_DELIVERED && c[1] / c[0] >= PIN_SHORT_NORMAL);
+}
+
 /** Has this phone had a delivered order before? Errors -> true (fail open: don't block). */
 async function deliveredBefore(db, phone) {
   const p10 = String(phone || '').replace(/\D/g, '').slice(-10);
@@ -92,11 +128,13 @@ async function weakAddressGate(db, { cart, phone, address } = {}, deps = {}) {
   if (!address || !weakAddress(address)) return { blocked: false };
   const rule = deps.rule || await readRule(deps.store);
   if (!ruleCovers(rule, cart)) return { blocked: false };
+  const pins = deps.pins !== undefined ? deps.pins : await readPins();
+  if (shortIsNormalHere(address, pins)) return { blocked: false };
   if (await (deps.deliveredBefore || deliveredBefore)(db, phone)) return { blocked: false };
   return { blocked: true, code: 'cod_weak_address', message: WEAK_ADDRESS_MESSAGE, partial_ok: true };
 }
 
 module.exports = {
-  weakAddress, weakAddressGate, readRule, cleanRule, ruleCovers, deliveredBefore,
-  RULE_KEY, MAX_WORDS, MODES, WEAK_ADDRESS_MESSAGE,
+  weakAddress, weakAddressGate, readRule, cleanRule, ruleCovers, deliveredBefore, shortIsNormalHere, readPins,
+  RULE_KEY, MAX_WORDS, MODES, WEAK_ADDRESS_MESSAGE, PIN_MIN_DELIVERED, PIN_SHORT_NORMAL,
 };

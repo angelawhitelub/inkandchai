@@ -2228,9 +2228,9 @@ function bestPrepaidOffer(cart) {
   return { code: best.code, discount: best.discount, total: Math.max(1, subtotal + shipping - best.discount), shipping };
 }
 
-// opts.weak: the address has no house number and few words (utils/cod-weak-address,
-// owner 17 Dec 2026): full COD is not offered, only "Edit address", partial or
-// pay in full.
+// opts.weak: the server ruled out full COD for this address (utils/cod-weak-address,
+// owner 17 Dec 2026): only partial or pay in full, and the customer is told it is
+// to avoid non-delivery (never that the address is the reason).
 function codConfirmChoice(opts = {}) {
   const weak = !!(opts && opts.weak);
   return new Promise((resolve) => {
@@ -2261,12 +2261,8 @@ function codConfirmChoice(opts = {}) {
     wrap.setAttribute('aria-labelledby', 'codConfirmTitle');
     wrap.innerHTML = `
       <div class="cc-card">
-        <div class="cc-title" id="codConfirmTitle">${weak ? '📍 Add your house number for Cash on Delivery' : 'Confirm Cash on Delivery'}</div>
-        ${weak ? `<p class="cc-lead">Your address has <strong>no house / flat number</strong>. Cash on Delivery needs a complete address: house / flat number, street and a landmark.</p>
-        <ul class="cc-points">
-          <li>✏️ Add the missing details and press Cash on Delivery again, or</li>
-          <li>📦 keep this address and ${partialOpen ? `pay just <strong>${inr(partial.deposit)}</strong> now (the rest on delivery)` : 'pay online now'}.</li>
-        </ul>` : `<p class="cc-lead">${partialOpen
+        <div class="cc-title" id="codConfirmTitle">${weak ? '🚚 Pay a part now' : 'Confirm Cash on Delivery'}</div>
+        ${weak ? `<p class="cc-lead">To avoid non-delivery of your order, we require you to pay ${partialOpen ? `partially (just <strong>${inr(partial.deposit)}</strong> now, the rest on delivery) or in full online` : 'online'}.</p>` : `<p class="cc-lead">${partialOpen
           ? `Pay just <strong>${inr(partial.deposit)}</strong> now and <strong>${inr(partial.balance)}</strong> on delivery for <strong>faster order fulfilment</strong>.`
           : `Pay online now for <strong>faster order fulfilment</strong>${fullSaves > 0 ? ` and save <strong>${inr(fullSaves)}</strong>` : ''}.`}</p>
         <ul class="cc-points">
@@ -2279,8 +2275,7 @@ function codConfirmChoice(opts = {}) {
           ${fullWhy ? `<span class="cc-sub">${fullWhy}</span>` : ''}
         </button>` : ''}
         ${partialOpen ? `<button type="button" class="cc-partial${showFull ? ' cc-second' : ''}" data-choice="partial">Pay ${inr(partial.deposit)} now · ${inr(partial.balance)} on delivery</button>` : ''}
-        ${weak ? `<button type="button" class="cc-cod" data-choice="edit">✏️ Edit address</button>`
-          : `<button type="button" class="cc-cod" data-choice="cod">Continue with Cash on Delivery · ${inr(cod.total)}</button>`}
+        ${weak ? '' : `<button type="button" class="cc-cod" data-choice="cod">Continue with Cash on Delivery · ${inr(cod.total)}</button>`}
         <button type="button" class="cc-close" data-choice="cancel" aria-label="Close">×</button>
       </div>`;
     const done = (choice) => {
@@ -2490,9 +2485,10 @@ function applyCodGateUi() {
       + 'Another order for the same book can only be paid online, so Cash on Delivery isn\'t available. '
       + 'If you meant to change your earlier order, please message us on WhatsApp instead.';
   } else if (g.code === 'cod_weak_address') {
-    html = '📍 <strong>Cash on Delivery needs a complete address</strong> with your house / flat number, street and a landmark. '
-      + '<a onclick="changeAddress()">Change address</a> to use it'
-      + (partialOpen ? ', or pay just 10% now below.' : ', or pay online.');
+    // Owner, 17 Dec 2026: don't tell the customer it is about the address.
+    const dep = partialPaymentTotals(getCart());
+    html = '🚚 To avoid non-delivery of your order, we require you to pay '
+      + (partialOpen ? `partially (just <strong>₹${Math.round(dep.deposit).toLocaleString('en-IN')}</strong> now, the rest on delivery) or in full online.` : 'online.');
   } else {
     html = '💳 ' + esc(g.message || 'Cash on Delivery isn\'t available for this order. Please pay online.');
   }

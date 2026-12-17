@@ -103,7 +103,8 @@ async function loadModel(deps = {}, { rebuild = true } = {}) {
   let model = null;
   try { model = await store.get('model', { type: 'json' }); } catch { model = null; }
   const now = deps.now ? deps.now() : Date.now();
-  if (rebuild && deps.db && (!model || now - Date.parse(model.built_at) > MODEL_MAX_AGE_MS)) {
+  // No `pins` = built before 17 Dec 2026 (utils/cod-weak-address needs them).
+  if (rebuild && deps.db && (!model || !model.pins || now - Date.parse(model.built_at) > MODEL_MAX_AGE_MS)) {
     try {
       const addresses = [];
       for (let from = 0; from < 200000; from += 1000) {

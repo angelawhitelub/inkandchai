@@ -34,11 +34,20 @@ function buildModel(addresses) {
   const tri = {};
   const bi = {};
   const seen = new Map();
+  const pinCount = new Map();   // pincode -> [delivered, of them short] (utils/cod-weak-address)
+  const { weakAddress } = require('./cod-weak-address');
   let n = 0;
   for (const a of addresses) {
     const ws = new Set(words(a));
     if (!ws.size) continue;
     n += 1;
+    const pin = (String(a || '').match(/\b\d{6}\b/g) || []).pop();
+    if (pin) {
+      const c = pinCount.get(pin) || [0, 0];
+      c[0] += 1;
+      if (weakAddress(a)) c[1] += 1;
+      pinCount.set(pin, c);
+    }
     for (const w of ws) {
       seen.set(w, (seen.get(w) || 0) + 1);
       if (!LATIN.test(w)) continue;
@@ -51,7 +60,10 @@ function buildModel(addresses) {
   }
   // Words two or more delivered addresses used: real places and landmarks.
   const vocab = [...seen.entries()].filter(([, c]) => c >= 2).map(([w]) => w);
-  return { v: 1, built_at: new Date().toISOString(), addresses: n, tri, bi, vocab };
+  // Only pincodes with 3+ deliveries are judged; the rest stay out (smaller).
+  const pins = {};
+  for (const [pin, c] of pinCount) if (c[0] >= 3) pins[pin] = c;
+  return { v: 1, built_at: new Date().toISOString(), addresses: n, tri, bi, vocab, pins };
 }
 
 function prepare(model) {

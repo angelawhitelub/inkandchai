@@ -34,7 +34,7 @@ test('rule scope: off by default, books by slug or product link, whole site', ()
 test('weak-address gate: full COD only, partial stays open, past delivery exempts', async () => {
   const rule = { mode: 'all', slugs: [] };
   const addr = 'Kharadi, Pune, Maharashtra, 411014';
-  const base = { store: emptyStore, codBlockedForCustomer: noRto, findDuplicate: async () => ({ duplicate: false }), rule };
+  const base = { store: emptyStore, codBlockedForCustomer: noRto, findDuplicate: async () => ({ duplicate: false }), rule, pins: null };
   const g = await risk.codGate({}, { cart: [PK], phone: '9999999999', address: addr, mode: 'cod' }, { ...base, deliveredBefore: async () => false });
   assert.equal(g.code, 'cod_weak_address');
   assert.equal(g.partial_ok, true);
@@ -103,4 +103,40 @@ test('checkout is two steps: payment hidden until "Deliver to this address" asks
   const ui = html.slice(html.indexOf('function applyCodGateUi()'), html.indexOf('// "Online payment only" popup:'));
   assert.ok(ui.includes("hide('btnCOD')") && ui.includes("if (!g.partial_ok) { hide('btnPartial')"));
   assert.ok(/var _checkoutStep = 1;/.test(html) && /var _codGate = null;/.test(html), 'var, so an early renderSummary cannot throw');
+});
+
+test('short address is fine where short addresses usually get delivered (pincode counts from delivered orders)', async () => {
+  const R = require('./address-risk');
+  const model = R.buildModel([
+    'Ramnagar, Gaya, Bihar, 823001', 'Bhusunda, Gaya, Bihar, 823001', 'House 4 Station Road, Gaya, Bihar, 823001',
+    'Flat 2 Tower B, Pune, Maharashtra, 411014', 'Flat 3 Tower C, Pune, Maharashtra, 411014', 'Plot 9 Lane 4, Pune, Maharashtra, 411014',
+    'Flat 5, Pune, Maharashtra, 411014', 'Flat 6, Pune, Maharashtra, 411014', 'Kharadi, Pune, Maharashtra, 411014',
+    'Ward 2, Leh, Ladakh, 194101', 'Ward 3, Leh, Ladakh, 194101',
+  ]);
+  assert.deepEqual(model.pins['823001'], [3, 2]);
+  assert.deepEqual(model.pins['411014'], [6, 1]);
+  assert.equal(model.pins['194101'], undefined, 'under 3 deliveries: not judged');
+  assert.equal(weak.shortIsNormalHere('Mohanpur, Gaya, Bihar, 823001', model.pins), true);   // 67% short there
+  assert.equal(weak.shortIsNormalHere('Kharadi, Pune, Maharashtra, 411014', model.pins), false); // 17%
+  assert.equal(weak.shortIsNormalHere('Somewhere, Leh, Ladakh, 194101', model.pins), false);
+  assert.equal(weak.shortIsNormalHere('Kharadi, Pune, Maharashtra, 411014', null), false);   // no model: every short address counts
+  const deps = { rule: { mode: 'all', slugs: [] }, pins: model.pins, deliveredBefore: async () => false };
+  assert.equal((await weak.weakAddressGate({}, { cart: [PK], phone: '9999999999', address: 'Mohanpur, Gaya, Bihar, 823001' }, deps)).blocked, false);
+  const g = await weak.weakAddressGate({}, { cart: [PK], phone: '9999999999', address: 'Kharadi, Pune, Maharashtra, 411014' }, deps);
+  assert.equal(g.blocked, true);
+  assert.ok(!/address/i.test(g.message), 'the customer is not told it is the address');
+  assert.ok(/non-delivery/.test(g.message));
+});
+
+test('checkout never tells the customer the address is the reason', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const html = fs.readFileSync(path.join(__dirname, '../../../public/checkout/index.html'), 'utf8');
+  const ui = html.slice(html.indexOf('function applyCodGateUi()'), html.indexOf('// "Online payment only" popup:'));
+  const weakPart = ui.slice(ui.indexOf("g.code === 'cod_weak_address'"), ui.indexOf('} else {', ui.indexOf("g.code === 'cod_weak_address'")));
+  assert.ok(weakPart.includes('To avoid non-delivery of your order'));
+  const shown = weakPart.replace("'cod_weak_address'", '').split('\n').filter((l) => !l.trim().startsWith('//')).join('\n');
+  assert.ok(!/address/i.test(shown), 'customer-facing text does not mention the address');
+  const pop = html.slice(html.indexOf('function codConfirmChoice('), html.indexOf('// ── Google address check'));
+  assert.ok(!pop.includes('house / flat number') && !pop.includes('Edit address'));
 });
