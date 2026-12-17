@@ -1,0 +1,89 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const risk = require('./cod-risk');
+const weak = require('./cod-weak-address');
+const dupCheck = require('./duplicate-check');
+const elig = require('../check-cod-eligibility');
+
+const PK = { slug: 'peer-e-kamil-in-roman-english-by-umera-ahmad', title: 'Peer e Kamil in Roman English (Roman Urdu) by Umera Ahmad', qty: 1 };
+const NOW = Date.parse('2026-12-17T12:00:00Z');
+const ago = (h) => new Date(NOW - h * 3600e3).toISOString();
+const emptyStore = { get: async () => null };
+const noRto = async () => ({ blocked: false });
+
+test('weak address: no number and 6 words or fewer in the typed address field', () => {
+  assert.equal(weak.weakAddress('Kharadi, Pune, Maharashtra, 411014'), true);
+  assert.equal(weak.weakAddress('Near masjid gali, Aligarh, Uttar Pradesh, 202001'), true);
+  assert.equal(weak.weakAddress('one two three four five six seven, Pune, Maharashtra, 411014'), false);
+  assert.equal(weak.weakAddress('Flat 4B Sunrise, Pune, Maharashtra, 411014'), false);
+  assert.equal(weak.weakAddress('H.No 12, Aligarh, Uttar Pradesh, 202001'), false);
+});
+
+test('rule scope: off by default, books by slug or product link, whole site', () => {
+  assert.equal(weak.cleanRule(null).mode, 'off');
+  const r = weak.cleanRule({ mode: 'books', slugs: ['https://inkandchai.in/product/peer-e-kamil-in-roman-english-by-umera-ahmad/', 'BAD SLUG!', ''] });
+  assert.deepEqual(r.slugs, ['peer-e-kamil-in-roman-english-by-umera-ahmad']);
+  assert.equal(weak.ruleCovers(r, [PK]), true);
+  assert.equal(weak.ruleCovers(r, [{ url: '/product/peer-e-kamil-in-roman-english-by-umera-ahmad/' }]), true);
+  assert.equal(weak.ruleCovers(r, [{ slug: 'other-book' }]), false);
+  assert.equal(weak.ruleCovers({ mode: 'all', slugs: [] }, [{ slug: 'x' }]), true);
+  assert.equal(weak.ruleCovers({ mode: 'off', slugs: [] }, [PK]), false);
+});
+
+test('weak-address gate: full COD only, partial stays open, past delivery exempts', async () => {
+  const rule = { mode: 'all', slugs: [] };
+  const addr = 'Kharadi, Pune, Maharashtra, 411014';
+  const base = { store: emptyStore, codBlockedForCustomer: noRto, findDuplicate: async () => ({ duplicate: false }), rule };
+  const g = await risk.codGate({}, { cart: [PK], phone: '9999999999', address: addr, mode: 'cod' }, { ...base, deliveredBefore: async () => false });
+  assert.equal(g.code, 'cod_weak_address');
+  assert.equal(g.partial_ok, true);
+  assert.equal((await risk.codGate({}, { cart: [PK], phone: '9999999999', address: addr, mode: 'partial' }, { ...base, deliveredBefore: async () => false })).blocked, false);
+  assert.equal((await risk.codGate({}, { cart: [PK], phone: '9999999999', address: addr, mode: 'cod' }, { ...base, deliveredBefore: async () => true })).blocked, false);
+  assert.equal((await risk.codGate({}, { cart: [PK], phone: '9999999999', address: 'Flat 4B, Pune, Maharashtra, 411014', mode: 'cod' }, { ...base, deliveredBefore: async () => false })).blocked, false);
+  // Switched off (no KV value): never blocks.
+  assert.equal((await risk.codGate({}, { cart: [PK], phone: '9999999999', address: addr, mode: 'cod' }, { ...base, rule: undefined, deliveredBefore: async () => false })).blocked, false);
+});
+
+test('duplicate order: COD and partial COD both refused, online only', async () => {
+  const findDuplicate = async (_db, q) => {
+    assert.equal(q.windowH, 72);
+    assert.equal(q.skipDelivered, true);
+    return { duplicate: true, titles: [PK.title], hours: 2 };
+  };
+  for (const mode of ['cod', 'partial']) {
+    const g = await risk.codGate({}, { cart: [PK], phone: '9999999999', mode }, { store: emptyStore, codBlockedForCustomer: noRto, findDuplicate });
+    assert.equal(g.code, 'cod_duplicate');
+    assert.ok(!g.partial_ok);
+    assert.deepEqual(g.titles, [PK.title]);
+  }
+  // A broken lookup fails open.
+  const broken = async () => { throw new Error('db down'); };
+  assert.deepEqual(await risk.codGate({}, { cart: [PK], phone: '9999999999' }, { store: emptyStore, codBlockedForCustomer: noRto, findDuplicate: broken }), { blocked: false });
+});
+
+test('duplicate match: 72 h window, a delivered earlier order is a re-buy', () => {
+  const rows = [{ id: 'IC-1', status: 'delivered', created_at: ago(30), cart_items: [PK] }];
+  assert.equal(dupCheck.matchDuplicates([PK], rows, NOW, { windowH: 72, skipDelivered: true }).duplicate, false);
+  assert.equal(dupCheck.matchDuplicates([PK], rows, NOW, { windowH: 72 }).duplicate, true);
+  const live = [{ id: 'IC-2', status: 'shipped', created_at: ago(60), cart_items: [PK] }];
+  assert.equal(dupCheck.matchDuplicates([PK], live, NOW, { windowH: 72, skipDelivered: true }).duplicate, true);
+  assert.equal(dupCheck.matchDuplicates([PK], live, NOW, { windowH: 24 }).duplicate, false);
+});
+
+test('check-cod-eligibility passes cart, address and mode; answers partial_ok and titles', async () => {
+  const seen = [];
+  const codGate = async (_db, q) => { seen.push(q); return q.mode === 'partial' ? { blocked: false } : { blocked: true, code: 'cod_duplicate', message: 'm', titles: ['T'], hours: 1 }; };
+  const ev = (body) => ({ httpMethod: 'POST', headers: {}, body: JSON.stringify(body) });
+  const r = JSON.parse((await elig._handle(ev({ phone: '9999999999', cart: [PK], address: 'A, B, C, 110002' }), { db: {}, codGate, overLimit: async () => false })).body);
+  assert.equal(r.cod_blocked, true);
+  assert.equal(r.partial_ok, false);
+  assert.deepEqual(r.titles, ['T']);
+  assert.equal(seen[0].mode, 'cod');
+  assert.equal(seen[0].address, 'A, B, C, 110002');
+  const p = JSON.parse((await elig._handle(ev({ phone: '9999999999', cart: [PK], mode: 'partial' }), { db: {}, codGate, overLimit: async () => false })).body);
+  assert.equal(p.cod_blocked, false);
+  // Over the rate limit: open.
+  const o = JSON.parse((await elig._handle(ev({ phone: '9999999999', cart: [PK] }), { db: {}, codGate, overLimit: async () => true })).body);
+  assert.equal(o.cod_blocked, false);
+});

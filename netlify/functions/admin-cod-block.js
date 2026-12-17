@@ -13,9 +13,12 @@
  * POST { action:'add', phone?, email?, ip?, name?, reason?, order_id? }
  *      (an order_id adds that order's recorded IP unless with_ip:false)
  * POST { action:'remove', phone?, email?, ip? }
+ * POST { action:'address_rule', mode:'off'|'books'|'all', slugs:[...] }
+ *   weak address -> no full COD (utils/cod-weak-address), KV `cod-address-rule`.
  */
 const { requireAdmin } = require('./utils/admin-auth');
 const { last10, BLOCKLIST_KEY, readBlocklist, IP_BLOCK_DAYS } = require('./utils/cod-risk');
+const weak = require('./utils/cod-weak-address');
 const { IP_RE, readOrderIp, ordersFromIp } = require('./utils/order-ip');
 
 const CORS = {
@@ -65,10 +68,17 @@ exports.handler = async (event = {}) => {
         const ip = isIp ? q.toLowerCase() : (rec && rec.ip) || '';
         return json(200, { lookup: q, ip, ua: rec && rec.ua || '', orders: ip ? await ordersFromIp(ip, { store }) : [] });
       }
-      return json(200, { entries: await readBlocklist(store), ip_block_days: IP_BLOCK_DAYS });
+      return json(200, { entries: await readBlocklist(store), ip_block_days: IP_BLOCK_DAYS, address_rule: await weak.readRule(store) });
     }
     let body = {};
     try { body = JSON.parse(event.body || '{}') || {}; } catch { return json(400, { error: 'Invalid JSON' }); }
+    if (body.action === 'address_rule') {
+      if (!weak.MODES.includes(body.mode)) return json(400, { error: 'mode must be off, books or all' });
+      const rule = weak.cleanRule({ mode: body.mode, slugs: body.slugs, updated_at: new Date().toISOString() });
+      if (rule.mode === 'books' && !rule.slugs.length) return json(400, { error: 'add at least one book link or slug' });
+      await store.setJSON(weak.RULE_KEY, rule);
+      return json(200, { address_rule: rule });
+    }
     if (!['add', 'remove'].includes(body.action)) return json(400, { error: 'action must be add or remove' });
     // Blocking from an order takes that order's recorded IP with it.
     let ipFrom = '';

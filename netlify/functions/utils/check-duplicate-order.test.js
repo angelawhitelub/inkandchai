@@ -62,19 +62,20 @@ test('handler fails open and looks up by phone and email', async () => {
   assert.deepStrictEqual(JSON.parse(r2.body), { duplicate: false });
 });
 
-test('checkout asks only for plain Cash on Delivery, after the COD popup, and sends dup_ack', () => {
+test('checkout: COD / partial COD asks the COD rules first; a duplicate is online only (owner, 17 Dec 2026)', () => {
   const html = fs.readFileSync(path.join(__dirname, '../../../public/checkout/index.html'), 'utf8');
   const i = html.indexOf('async function submitOrder(method)');
   const body = html.slice(i, html.indexOf('async function doPartialPayment', i));
-  const at = body.indexOf("if (method === 'cod' && !(await duplicateOrderOk(addr))) return;");
-  assert.ok(at > -1, 'asked only when method is cod');
-  assert.strictEqual(body.split('duplicateOrderOk(').length, 2, 'called once');
-  assert.ok(at > body.indexOf('codConfirmChoice()'), 'after the COD popup (partial / pay-full choices are not asked)');
-  assert.ok(at < body.indexOf('doCOD(addr)'));
+  const at = body.indexOf("const gate = await codRulesCheck(addr, method === 'partial' ? 'partial' : 'cod');");
+  assert.ok(at > -1, 'checked for COD and partial COD');
+  assert.ok(body.indexOf("if (method === 'cod' || method === 'partial')") < at);
+  assert.ok(at < body.indexOf('codConfirmChoice({ weak: codWeak })'), 'before the COD popup');
   assert.ok(body.indexOf("addr.country !== 'IN'") < at, 'international (prepaid) returns before it');
+  assert.ok(body.includes("if ((await prepaidOnlyAsk(gate)) !== 'online') return;"));
+  assert.ok(!html.includes('Place it anyway'), 'no way to place a duplicate on COD');
+  assert.ok(html.includes("Don't place this order") && html.includes('Pay online instead'));
   const cod = html.slice(html.indexOf('async function doCOD'), html.indexOf('async function autoLogin'));
   assert.ok(cod.includes('dup_ack: _dupAck'));
-  assert.ok(html.includes("Don't place this order") && html.includes('Place it anyway'));
 });
 
 test('"Place it anyway" orders are never held, and hold nothing else', () => {

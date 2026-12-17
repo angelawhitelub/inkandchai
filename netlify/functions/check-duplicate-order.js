@@ -24,7 +24,7 @@
 
 const bindings = require('../../worker/shims/runtime-bindings');
 const { clientIp } = require('./utils/order-ip');
-const dup = require('./utils/duplicate-orders');
+const dupCheck = require('./utils/duplicate-check');
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -37,9 +37,6 @@ const LIMIT = 40;            // checks per IP per hour
 const LIMIT_WINDOW_SEC = 3600;
 
 const reply = (body) => ({ statusCode: 200, headers: { ...CORS, 'Cache-Control': 'no-store' }, body: JSON.stringify(body) });
-const normTitle = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 50);
-const normSlug = (s) => String(s || '').toLowerCase().trim();
-const digits = (s) => String(s || '').replace(/\D/g, '');
 
 async function overLimit(ip) {
   const ns = bindings.get('INK_AI_LIMIT');
@@ -59,58 +56,10 @@ function supabaseClient() {
   return require('@supabase/supabase-js').createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
 }
 
-const SELECT = 'id, razorpay_order_id, status, created_at, cart_items, customer_phone, customer_email';
-
-/** Recent orders by this phone or this email. */
-async function recentOrders(db, { phone, email, now }) {
-  const since = new Date(now - WINDOW_H * 3600e3).toISOString();
-  const rows = [];
-  const p10 = digits(phone).slice(-10);
-  if (p10.length === 10) {
-    const raw = String(phone || '').trim();
-    const variants = [...new Set([p10, `91${p10}`, `+91${p10}`, `0${p10}`, `+91 ${p10}`, raw, `+${digits(phone)}`].filter(Boolean))];
-    const { data, error } = await db.from('orders').select(SELECT)
-      .in('customer_phone', variants).gte('created_at', since).limit(50);
-    if (error) throw new Error(error.message);
-    rows.push(...(data || []));
-  }
-  const em = String(email || '').trim().toLowerCase();
-  if (/^\S+@\S+\.\S+$/.test(em)) {
-    const { data, error } = await db.from('orders').select(SELECT)
-      .ilike('customer_email', em).gte('created_at', since).limit(50);
-    if (error) throw new Error(error.message);
-    rows.push(...(data || []));
-  }
-  return rows;
-}
-
-/** Pure: which books of `cart` are already in a live order placed within the window. */
-function matchDuplicates(cart, orders, now = Date.now()) {
-  const want = (Array.isArray(cart) ? cart : []).filter((i) => i && (i.slug || i.title))
-    .map((i) => ({ title: String(i.title || i.name || i.slug).slice(0, 120), slug: normSlug(i.slug), key: normTitle(i.title || i.name) }));
-  if (!want.length) return { duplicate: false };
-  const seen = new Set();
-  const hit = new Set();
-  let latest = 0;
-  for (const o of orders || []) {
-    const id = String(o.razorpay_order_id || o.id || '');
-    if (!id || seen.has(id)) continue;
-    seen.add(id);
-    const at = Date.parse(o.created_at) || 0;
-    if (!at || now - at > WINDOW_H * 3600e3) continue;
-    if (!dup.isLive(o.status) || !dup.isBaseOrder(o)) continue;
-    const items = Array.isArray(o.cart_items) ? o.cart_items : [];
-    const slugs = new Set(items.map((i) => normSlug(i && i.slug)).filter(Boolean));
-    const keys = new Set(items.map((i) => normTitle(i && (i.title || i.name))).filter(Boolean));
-    let matched = false;
-    for (const w of want) {
-      if ((w.slug && slugs.has(w.slug)) || (w.key && keys.has(w.key))) { hit.add(w.title); matched = true; }
-    }
-    if (matched) latest = Math.max(latest, at);
-  }
-  if (!hit.size) return { duplicate: false };
-  return { duplicate: true, titles: [...hit].slice(0, 10), hours: Math.round(((now - latest) / 3600e3) * 10) / 10 };
-}
+// recentOrders / matchDuplicates live in utils/duplicate-check (also the COD
+// gate's prepaid-only rule, utils/cod-risk). This warning keeps its 24 h window.
+const recentOrders = (db, q) => dupCheck.recentOrders(db, { ...q, windowH: WINDOW_H });
+const matchDuplicates = (cart, orders, now = Date.now()) => dupCheck.matchDuplicates(cart, orders, now, { windowH: WINDOW_H });
 
 async function handle(event, deps = {}) {
   if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: CORS, body: '' };
@@ -137,4 +86,4 @@ async function handle(event, deps = {}) {
 
 exports.handler = (event) => handle(event);
 exports._handle = handle;
-exports._test = { matchDuplicates, recentOrders, WINDOW_H };
+exports._test = { matchDuplicates, recentOrders, WINDOW_H, overLimit };

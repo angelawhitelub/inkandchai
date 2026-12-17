@@ -178,7 +178,7 @@ exports.handler = async (event, context) => {
   // still can't place a COD order. Fails open on any DB error.
   // Also: more than 10 copies (of a book or in all) and the owner's COD
   // blocklist (utils/cod-risk codGate, owner rules 29 Nov 2026).
-  const codRisk = await codGate(_sbForPrice, { cart, phone: customer.phone, email: customer.email, ip: require('./utils/order-ip').clientIp(event.headers) });
+  const codRisk = await codGate(_sbForPrice, { cart, phone: customer.phone, email: customer.email, ip: require('./utils/order-ip').clientIp(event.headers), address: customer.address, mode: 'cod' });
   if (codRisk.blocked) {
     return { statusCode: 403, headers: CORS, body: JSON.stringify({
       error: codRisk.message,

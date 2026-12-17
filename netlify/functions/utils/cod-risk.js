@@ -120,10 +120,12 @@ function blocklistMatch(entries, { phone, email, ip } = {}, now = Date.now()) {
 
 /**
  * Every COD rule for one order, cheapest first: bulk copies, the owner's
- * blocklist, a refused COD parcel before. { blocked, code, message, ... }.
+ * blocklist, a refused COD parcel before, the same book ordered again
+ * (prepaid only), and for full COD (mode 'cod') a weak address
+ * (partial_ok: true -- partial COD stays open). { blocked, code, message, ... }.
  * Fails open on any read error, like codBlockedForCustomer.
  */
-async function codGate(supabase, { cart, phone, email, ip } = {}, deps = {}) {
+async function codGate(supabase, { cart, phone, email, ip, address, mode = 'cod' } = {}, deps = {}) {
   const bulk = bulkCod(cart);
   if (bulk.blocked) return { blocked: true, code: 'cod_bulk', message: COD_BULK_MESSAGE, ...bulk };
   const entries = await readBlocklist(deps.store);
@@ -132,7 +134,39 @@ async function codGate(supabase, { cart, phone, email, ip } = {}, deps = {}) {
   if (blocklistMatch(entries, { ip }, deps.now)) return { blocked: true, code: 'cod_blocked_ip', message: COD_IP_MESSAGE };
   const rto = await (deps.codBlockedForCustomer || codBlockedForCustomer)(supabase, { phone, email });
   if (rto.blocked) return { blocked: true, code: 'cod_blocked_rto', message: COD_BLOCKED_MESSAGE, rtoCount: rto.rtoCount };
+  // The same book again from this phone/email within DUPLICATE_WINDOW_H:
+  // online payment only, no COD and no partial COD (owner, 17 Dec 2026).
+  const d = await duplicateCod(supabase, { cart, phone, email, now: deps.now }, deps);
+  if (d.duplicate) return { blocked: true, code: 'cod_duplicate', message: COD_DUPLICATE_MESSAGE, titles: d.titles, hours: d.hours };
+  // Full COD only: a short address with no house number (utils/cod-weak-address).
+  if (mode === 'cod' && address) {
+    const w = await (deps.weakAddressGate || require('./cod-weak-address').weakAddressGate)(supabase, { cart, phone, address }, deps);
+    if (w.blocked) return w;
+  }
   return { blocked: false };
+}
+
+// ── Owner rule, 17 Dec 2026 ──────────────────────────────────────────────────
+// "if a customer tries to place a duplicate order only prepaid should be
+// allowed. block cod if duplicate order is being tried to place". Same window
+// as the duplicate hold (utils/duplicate-orders, 72 h). A delivered earlier
+// order is a re-buy, not a duplicate. Fails open on any read error.
+const DUPLICATE_WINDOW_H = 72;
+const COD_DUPLICATE_MESSAGE =
+  'You already have an order for this book from this mobile number or email. '
+  + 'Another order for the same book can only be paid online (UPI / card / net-banking). '
+  + 'If you wanted to change your earlier order, please message us on WhatsApp instead.';
+
+async function duplicateCod(supabase, { cart, phone, email, now }, deps = {}) {
+  if (deps.findDuplicate === undefined && !supabase) return { duplicate: false };
+  try {
+    return await (deps.findDuplicate || require('./duplicate-check').findDuplicate)(supabase, {
+      cart, phone, email, now: now || Date.now(), windowH: DUPLICATE_WINDOW_H, skipDelivered: true,
+    });
+  } catch (e) {
+    console.error('[cod-risk] duplicate check failed (failing open):', e.message);
+    return { duplicate: false };
+  }
 }
 
 // Shared customer-facing copy so every surface says the same thing.
@@ -143,5 +177,5 @@ const COD_BLOCKED_MESSAGE =
 module.exports = {
   codBlockedForCustomer, COD_BLOCKED_MESSAGE, last10,
   codGate, bulkCod, blocklistMatch, readBlocklist, BLOCKLIST_KEY, COD_MAX_COPIES, COD_BULK_MESSAGE, COD_MANUAL_MESSAGE,
-  COD_IP_MESSAGE, IP_BLOCK_DAYS, ipHit,
+  COD_IP_MESSAGE, IP_BLOCK_DAYS, ipHit, COD_DUPLICATE_MESSAGE, DUPLICATE_WINDOW_H,
 };

@@ -2182,7 +2182,11 @@ function bestPrepaidOffer(cart) {
   return { code: best.code, discount: best.discount, total: Math.max(1, subtotal + shipping - best.discount), shipping };
 }
 
-function codConfirmChoice() {
+// opts.weak: the address has no house number and few words (utils/cod-weak-address,
+// owner 17 Dec 2026): full COD is not offered, only "Edit address", partial or
+// pay in full.
+function codConfirmChoice(opts = {}) {
+  const weak = !!(opts && opts.weak);
   return new Promise((resolve) => {
     const cart = getCart();
     const partial = partialPaymentTotals(cart);
@@ -2193,7 +2197,8 @@ function codConfirmChoice() {
     const fullSaves = Math.max(0, Math.round(cod.total - full.total));
     const btnPay = document.getElementById('btnPayNow');
     const fullOpen = !(btnPay && btnPay.disabled);
-    if (!partialOpen && !(fullOpen && fullSaves > 0)) { resolve({ choice: 'cod' }); return; }
+    if (!weak && !partialOpen && !(fullOpen && fullSaves > 0)) { resolve({ choice: 'cod' }); return; }
+    const showFull = fullOpen && (fullSaves > 0 || weak);
     const inr = (n) => '₹' + Math.round(n).toLocaleString('en-IN');
     const saves = Math.max(0, Math.round(cod.total - partial.total));
     const fullWhy = [
@@ -2210,21 +2215,26 @@ function codConfirmChoice() {
     wrap.setAttribute('aria-labelledby', 'codConfirmTitle');
     wrap.innerHTML = `
       <div class="cc-card">
-        <div class="cc-title" id="codConfirmTitle">Confirm Cash on Delivery</div>
-        <p class="cc-lead">${partialOpen
+        <div class="cc-title" id="codConfirmTitle">${weak ? '📍 Add your house number for Cash on Delivery' : 'Confirm Cash on Delivery'}</div>
+        ${weak ? `<p class="cc-lead">Your address has <strong>no house / flat number</strong>. Cash on Delivery needs a complete address: house / flat number, street and a landmark.</p>
+        <ul class="cc-points">
+          <li>✏️ Add the missing details and press Cash on Delivery again, or</li>
+          <li>📦 keep this address and ${partialOpen ? `pay just <strong>${inr(partial.deposit)}</strong> now (the rest on delivery)` : 'pay online now'}.</li>
+        </ul>` : `<p class="cc-lead">${partialOpen
           ? `Pay just <strong>${inr(partial.deposit)}</strong> now and <strong>${inr(partial.balance)}</strong> on delivery for <strong>faster order fulfilment</strong>.`
           : `Pay online now for <strong>faster order fulfilment</strong>${fullSaves > 0 ? ` and save <strong>${inr(fullSaves)}</strong>` : ''}.`}</p>
         <ul class="cc-points">
           <li>⚡ Orders with an advance are confirmed instantly and get priority dispatch.</li>
           <li>📦 Full cash-on-delivery orders are often returned undelivered (RTO), which delays them.</li>
           ${partialOpen && saves > 0 ? `<li>💸 Paying 10% now saves ${inr(saves)}: the COD fee is waived.</li>` : ''}
-        </ul>
-        ${fullOpen && fullSaves > 0 ? `<button type="button" class="cc-full" data-choice="full">
-          <span>Pay full ${inr(full.total)} now · save ${inr(fullSaves)}</span>
+        </ul>`}
+        ${showFull ? `<button type="button" class="cc-full" data-choice="full">
+          <span>Pay full ${inr(full.total)} now${fullSaves > 0 ? ` · save ${inr(fullSaves)}` : ''}</span>
           ${fullWhy ? `<span class="cc-sub">${fullWhy}</span>` : ''}
         </button>` : ''}
-        ${partialOpen ? `<button type="button" class="cc-partial${fullOpen && fullSaves > 0 ? ' cc-second' : ''}" data-choice="partial">Pay ${inr(partial.deposit)} now · ${inr(partial.balance)} on delivery</button>` : ''}
-        <button type="button" class="cc-cod" data-choice="cod">Continue with Cash on Delivery · ${inr(cod.total)}</button>
+        ${partialOpen ? `<button type="button" class="cc-partial${showFull ? ' cc-second' : ''}" data-choice="partial">Pay ${inr(partial.deposit)} now · ${inr(partial.balance)} on delivery</button>` : ''}
+        ${weak ? `<button type="button" class="cc-cod" data-choice="edit">✏️ Edit address</button>`
+          : `<button type="button" class="cc-cod" data-choice="cod">Continue with Cash on Delivery · ${inr(cod.total)}</button>`}
         <button type="button" class="cc-close" data-choice="cancel" aria-label="Close">×</button>
       </div>`;
     const done = (choice) => {
@@ -2297,38 +2307,47 @@ async function addressLooksOk(addr) {
   return false;
 }
 
-// Same book already ordered in the last 24 h by this phone or email (owner,
-// 8 Dec 2026): ask before placing a second Cash on Delivery order. "Place it anyway" goes on;
-// "Don't place this order" stops here. Fails open: no answer in 3 s, or any
-// error, places the order as before (server: check-duplicate-order).
-let _dupAccepted = '';
-let _dupAck = false;   // the customer saw the warning and chose "Place it anyway"
-async function duplicateOrderOk(addr) {
-  const cart = getCart().map((i) => ({ slug: couponItemSlug(i), title: String(i.title || i.name || '') }));
-  if (!cart.length) return true;
-  const sig = String(addr.phone || '') + '|' + String(addr.email || '').toLowerCase() + '|' + cart.map((i) => i.slug || i.title).sort().join(',');
-  if (sig === _dupAccepted) { _dupAck = true; return true; }
-  let found = null;
+// COD rules right before a Cash on Delivery / partial COD order (server:
+// check-cod-eligibility -> utils/cod-risk codGate). Owner, 17 Dec 2026:
+//   - the same book again from this phone/email (3 days, earlier one not yet
+//     delivered) is ONLY online payment: no COD, no partial COD;
+//   - an address with no house number and few words gets no full COD.
+// Also shows the older rules (bulk, blocklist, refused COD parcel) up front.
+// Fails open: no answer in 3 s, or any error, carries on; the order
+// endpoints enforce every rule anyway.
+let _dupAck = false;   // kept for cod-order's dup_ack field; COD duplicates are now refused
+async function codRulesCheck(addr, mode) {
   try {
+    const cart = getCart().map((i) => ({
+      slug: couponItemSlug(i), title: String(i.title || i.name || ''),
+      qty: Number(i.qty || i.quantity || 1), url: String(i.url || ''), id: String(i.id || ''),
+    }));
+    if (!cart.length) return null;
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), 3000);
-    const res = await fetch('/.netlify/functions/check-duplicate-order', {
+    const res = await fetch('/.netlify/functions/check-cod-eligibility', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ phone: addr.phone, email: addr.email, cart }), signal: ctrl.signal,
+      body: JSON.stringify({ phone: addr.phone, email: addr.email, address: addr.address, cart, mode }), signal: ctrl.signal,
     });
     clearTimeout(t);
-    const data = await res.json();
-    found = data && data.duplicate && Array.isArray(data.titles) && data.titles.length ? data : null;
-  } catch (e) { found = null; }
-  if (!found) return true;
+    const d = await res.json();
+    return d && d.cod_blocked ? d : null;
+  } catch (e) { return null; }
+}
+
+// "Online payment only" popup: a duplicate order, or any rule that blocks COD
+// and partial COD. Resolves 'online' (pay online now) or 'stop'.
+function prepaidOnlyAsk(gate) {
+  const dupe = gate.code === 'cod_duplicate' && Array.isArray(gate.titles) && gate.titles.length;
   const ago = (h) => {
     const m = Math.round(Number(h || 0) * 60);
     if (m < 2) return 'just now';
     if (m < 60) return m + ' minutes ago';
     const hr = Math.round(m / 60);
-    return hr === 1 ? 'about an hour ago' : 'about ' + hr + ' hours ago';
+    if (hr < 36) return hr === 1 ? 'about an hour ago' : 'about ' + hr + ' hours ago';
+    return 'about ' + Math.round(hr / 24) + ' days ago';
   };
-  const choice = await new Promise((done) => {
+  return new Promise((done) => {
     const wrap = document.createElement('div');
     wrap.id = 'dupOrderAsk';
     wrap.setAttribute('role', 'dialog');
@@ -2338,34 +2357,45 @@ async function duplicateOrderOk(addr) {
     const box = document.createElement('div');
     box.style.cssText = 'background:var(--bg3,#fff);color:var(--cream,#222);border:1px solid var(--border,#ddd);max-width:430px;width:100%;max-height:calc(100vh - 32px);overflow:auto;border-radius:16px;padding:22px 20px 18px;box-shadow:0 18px 60px rgba(0,0,0,.35);font-family:inherit';
     const h = document.createElement('h3'); h.id = 'dupOrderTitle';
-    h.textContent = found.titles.length > 1 ? '⚠️ You have already ordered these books' : '⚠️ You have already ordered this book';
+    h.textContent = dupe ? (gate.titles.length > 1 ? '⚠️ You have already ordered these books' : '⚠️ You have already ordered this book')
+      : '💳 Cash on Delivery isn\'t available for this order';
     h.style.cssText = 'margin:0 0 10px;font-size:1.12rem;line-height:1.3';
-    const p = document.createElement('p');
-    p.textContent = 'An order for the same ' + (found.titles.length > 1 ? 'books' : 'book') + ' was placed ' + ago(found.hours) + ' with this mobile number or email:';
-    p.style.cssText = 'margin:0 0 10px;line-height:1.5;font-size:.95rem';
-    const ul = document.createElement('ul'); ul.style.cssText = 'margin:0 0 12px;padding-left:20px;font-size:.92rem;line-height:1.5';
-    found.titles.forEach((t) => { const li = document.createElement('li'); li.textContent = t; ul.append(li); });
+    box.append(h);
+    if (dupe) {
+      const p = document.createElement('p');
+      p.textContent = 'An order for the same ' + (gate.titles.length > 1 ? 'books' : 'book') + ' was placed ' + ago(gate.hours) + ' with this mobile number or email:';
+      p.style.cssText = 'margin:0 0 10px;line-height:1.5;font-size:.95rem';
+      const ul = document.createElement('ul'); ul.style.cssText = 'margin:0 0 12px;padding-left:20px;font-size:.92rem;line-height:1.5';
+      gate.titles.forEach((t) => { const li = document.createElement('li'); li.textContent = t; ul.append(li); });
+      box.append(p, ul);
+    }
     const q = document.createElement('p');
-    q.textContent = 'Do you want to place another order for it? If you meant to change something in your earlier order, don\'t place this one; message us on WhatsApp instead.';
+    q.textContent = dupe
+      ? 'Another order for the same book can only be paid online (UPI / card / net-banking): no Cash on Delivery. If you meant to change your earlier order, don\'t place this one; message us on WhatsApp instead.'
+      : String(gate.message || 'Please pay online (UPI / card / net-banking).');
     q.style.cssText = 'margin:0 0 16px;line-height:1.5;font-size:.88rem;color:var(--cream-dim,#666)';
-    const stop = document.createElement('button'); stop.type = 'button'; stop.textContent = "Don't place this order";
-    stop.style.cssText = 'display:block;width:100%;min-height:48px;margin:0 0 10px;padding:11px;border-radius:999px;border:0;background:var(--gold,#1f6f4a);color:var(--bg3,#fff);font-weight:700;font-size:.95rem;cursor:pointer;font-family:inherit';
-    const go = document.createElement('button'); go.type = 'button'; go.textContent = 'Place it anyway';
-    go.style.cssText = 'display:block;width:100%;min-height:48px;padding:11px;border-radius:999px;border:1.5px solid var(--border,#bbb);background:transparent;color:inherit;font-weight:600;font-size:.95rem;cursor:pointer;font-family:inherit';
+    const btnCss = 'display:block;width:100%;min-height:48px;padding:11px;border-radius:999px;font-weight:700;font-size:.95rem;cursor:pointer;font-family:inherit;';
+    const first = document.createElement('button'); first.type = 'button';
+    const second = document.createElement('button'); second.type = 'button';
+    first.style.cssText = btnCss + 'margin:0 0 10px;border:0;background:var(--gold,#1f6f4a);color:var(--bg3,#fff);';
+    second.style.cssText = btnCss + 'border:1.5px solid var(--border,#bbb);background:transparent;color:inherit;font-weight:600;';
+    // A duplicate defaults to not placing it; any other block to paying online.
+    first.textContent = dupe ? "Don't place this order" : 'Pay online now';
+    second.textContent = dupe ? 'Pay online instead' : 'Cancel';
     const close = (v) => { wrap.remove(); document.removeEventListener('keydown', onKey); done(v); };
     const onKey = (e) => { if (e.key === 'Escape') close('stop'); };
-    stop.onclick = () => close('stop');
-    go.onclick = () => close('place');
+    first.onclick = () => close(dupe ? 'stop' : 'online');
+    second.onclick = () => close(dupe ? 'online' : 'stop');
     wrap.addEventListener('click', (e) => { if (e.target === wrap) close('stop'); });
     document.addEventListener('keydown', onKey);
-    box.append(h, p, ul, q, stop, go); wrap.append(box);
+    box.append(q, first, second); wrap.append(box);
     document.body.appendChild(wrap);
-    stop.focus();
+    first.focus();
+  }).then((choice) => {
+    try { window.gtag && gtag('event', dupe ? 'duplicate_order_check' : 'cod_blocked_check', { result: choice, code: gate.code || '' }); } catch (e) {}
+    if (choice === 'stop' && dupe && typeof showToast === 'function') showToast('Order not placed. Your earlier order is unchanged.');
+    return choice;
   });
-  try { window.gtag && gtag('event', 'duplicate_order_check', { result: choice }); } catch (e) {}
-  if (choice === 'place') { _dupAccepted = sig; _dupAck = true; return true; }
-  if (typeof showToast === 'function') showToast('Order not placed. Your earlier order is unchanged.');
-  return false;
 }
 
 async function submitOrder(method) {
@@ -2386,9 +2416,24 @@ async function submitOrder(method) {
     return;
   }
   if (!(await addressLooksOk(addr))) return;
+  let codWeak = false;
+  if (method === 'cod' || method === 'partial') {
+    const gate = await codRulesCheck(addr, method === 'partial' ? 'partial' : 'cod');
+    if (gate && !gate.partial_ok) {
+      if ((await prepaidOnlyAsk(gate)) !== 'online') return;
+      method = 'online';
+    } else if (gate && gate.code === 'cod_weak_address') {
+      codWeak = true;
+    }
+  }
   if (method === 'cod') {
-    const picked = await codConfirmChoice();
+    const picked = await codConfirmChoice({ weak: codWeak });
     if (picked.choice === 'cancel') return;
+    if (picked.choice === 'edit') {
+      const el = document.getElementById('ch-addr');
+      if (el) { el.focus(); el.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+      return;
+    }
     if (picked.choice === 'partial') method = 'partial';
     if (picked.choice === 'full') {
       // Put the coupon the popup priced on the order, the same way picking it
@@ -2402,11 +2447,7 @@ async function submitOrder(method) {
       method = 'online';
     }
   }
-  // Cash on Delivery only (owner, 8 Dec 2026): prepaid and partial COD orders
-  // are not asked. "Place it anyway" ships it (cod-order stamps _dup_ack and
-  // utils/duplicate-orders does not hold it).
   _dupAck = false;
-  if (method === 'cod' && !(await duplicateOrderOk(addr))) return;
   // Persist the address NOW (not only after a successful order) so a failed or
   // cancelled payment still restores the form when the customer returns.
   saveAddressLocally(addr);

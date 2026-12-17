@@ -1379,6 +1379,18 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
     </div>
     <div id="codIpLookupOut" style="margin-top:0.4rem;font-size:0.7rem;color:var(--cream);"></div>
     <div id="codBlockList" style="margin-top:0.6rem;font-size:0.72rem;color:var(--cream);"></div>
+    <div style="border-top:1px solid var(--border);margin-top:0.8rem;padding-top:0.7rem;">
+      <strong style="font-size:0.66rem;letter-spacing:0.06em;text-transform:uppercase;color:#e08c3c;">📍 Short address → no full COD</strong>
+      <p class="hint" style="margin:0.4rem 0 0.6rem;">Address with <b>no house / flat number and 6 words or fewer</b> (city, state and pincode not counted): the customer can't pick full Cash on Delivery. They can add the house number, or pay 10% now (Partial COD), or pay online. Customers who already had a delivered order are never stopped. Since 1 Aug these addresses came back (RTO) 34% of the time vs 21% for the rest; Peer-e-Kamil 41% vs 25%. <b>Duplicate orders</b> (same book again from the same phone or email within 3 days, earlier one not delivered) are always <b>online payment only</b>.</p>
+      <div style="display:flex;gap:0.6rem;flex-wrap:wrap;align-items:flex-end;">
+        <label style="font-size:0.62rem;color:var(--cream-dim);display:flex;flex-direction:column;gap:0.25rem;">Applies to
+          <select id="codAddrMode"><option value="off">Off</option><option value="books">Only these books</option><option value="all">Whole site</option></select></label>
+        <label style="font-size:0.62rem;color:var(--cream-dim);display:flex;flex-direction:column;gap:0.25rem;flex:1;min-width:260px;">Books (product links or slugs, one per line)
+          <textarea id="codAddrSlugs" rows="2" style="font-size:0.66rem;"></textarea></label>
+        <button class="btn-outline" type="button" onclick="codAddrRuleSave(this)">Save</button>
+      </div>
+      <div id="codAddrRuleState" style="margin-top:0.35rem;font-size:0.66rem;color:var(--cream-dim);"></div>
+    </div>
   </div>
 
   <!-- XpressBees Auto-ship (xpressbees-auto-ship): 9 PM run, KV switch, default OFF. -->
@@ -13398,7 +13410,30 @@ function renderCodBlocklist() {
   </div>`).join('');
 }
 async function loadCodBlocklist() {
-  try { await codBlockCall(); } catch (e) { const b = document.getElementById('codBlockList'); if (b) b.textContent = 'Could not load: ' + e.message; }
+  try { const d = await codBlockCall(); renderCodAddrRule(d.address_rule); } catch (e) { const b = document.getElementById('codBlockList'); if (b) b.textContent = 'Could not load: ' + e.message; }
+}
+// Short address -> no full COD (utils/cod-weak-address, KV cod-address-rule).
+function renderCodAddrRule(rule) {
+  if (!rule) return;
+  const m = document.getElementById('codAddrMode'), t = document.getElementById('codAddrSlugs'), st = document.getElementById('codAddrRuleState');
+  if (m) m.value = rule.mode || 'off';
+  if (t) t.value = (rule.slugs || []).join('\n');
+  if (st) st.textContent = (rule.mode === 'all' ? 'ON for the whole site' : rule.mode === 'books' ? `ON for ${(rule.slugs || []).length} book(s)` : 'Off')
+    + (rule.updated_at ? ' · saved ' + new Date(rule.updated_at).toLocaleString('en-IN') : '');
+}
+async function codAddrRuleSave(btn) {
+  const mode = document.getElementById('codAddrMode').value;
+  const slugs = document.getElementById('codAddrSlugs').value.split(/[\s,]+/).map(s => s.trim()).filter(Boolean);
+  const label = mode === 'all' ? 'the WHOLE SITE' : mode === 'books' ? slugs.length + ' book(s)' : 'nobody (off)';
+  if (!confirm('Short address → no full COD for ' + label + '?')) return;
+  btn.disabled = true;
+  try {
+    const res = await adminFetch('/.netlify/functions/admin-cod-block', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'address_rule', mode, slugs }) });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(d.error || ('HTTP ' + res.status));
+    renderCodAddrRule(d.address_rule);
+  } catch (e) { alert('Could not save: ' + e.message); }
+  finally { btn.disabled = false; }
 }
 async function codBlockOrder(id, btn) {
   const o = allOrders.find(x => String(x.id) === String(id));
