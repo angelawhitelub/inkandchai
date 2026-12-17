@@ -3202,7 +3202,7 @@ function renderScratchCard(slot, card) {
           <div class="scratch-prize-amt" id="sAmt">${isScratched ? '₹' + (card.value_paise/100) : '✦'}</div>
           <div class="scratch-prize-label">cashback coupon</div>
           <div class="scratch-prize-code">${card.code}</div>
-          <div class="scratch-prize-exp">Use after this order ships · Min order ${minOrder} · Expires ${expStr}</div>
+          <div class="scratch-prize-exp">Use after this order is delivered · Min order ${minOrder} · Expires ${expStr}</div>
         </div>
         <canvas class="scratch-canvas" id="sCanvas" width="280" height="280"></canvas>
       </div>

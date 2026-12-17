@@ -170,6 +170,9 @@ async function claimScratchCardForOrder(supabase, code, identifier) {
     .from('scratch_cards').select('id, code, value_paise, min_subtotal_paise, status, redeemed_order_id, expires_at, source_order_id')
     .eq('code', normalized).maybeSingle();
   if (!card)                                      return { claimed: false, reason: 'not_found' };
+  if (card.status === 'redeemed' && card.redeemed_order_id !== identifier) {
+    Object.assign(card, await freeIfAbandoned(supabase, card));
+  }
   if (card.status === 'scratched') {
     const block = await rewardCardBlock(supabase, card);
     if (block) return { claimed: false, reason: block.reason };
@@ -225,6 +228,7 @@ async function storeCreditCheck(supabase, code, subtotalRupees) {
     .eq('code', normalized).maybeSingle();
   if (error) return { ok: false, error: 'We could not check your store credit just now. Please try again in a minute.' };
   if (!card) return { ok: false, error: `${normalized} is not a valid code. Remove it to place the order without it.` };
+  if (card.status === 'redeemed') Object.assign(card, await freeIfAbandoned(supabase, card));
   if (isRewardCard(card)) return { ok: false, error: 'Scratch card rewards work on Pay Now orders only. Remove the code to place this order as Cash on Delivery, or choose Pay Now to use it.', code: 'reward_card_cod' };
   if (card.expires_at && new Date(card.expires_at) < new Date()) return { ok: false, error: `${normalized} has expired.` };
   if (card.status === 'scratched' && isCashback(card)) {
@@ -303,7 +307,13 @@ async function earningOrderGone(supabase, card) {
 // it has shipped. Used straight away, the earning order could still be
 // cancelled for a full refund after the discount was spent -- which today's
 // cancel check above cannot see coming.
+// Owner, 17 Dec 2026 ("many customers will try to place another order and
+// cancel the previous order to claim the offer"): every reward -- cashback and
+// the old scratch cards -- now waits for DELIVERY. "Shipped" still let someone
+// spend it and then refuse the parcel (RTO) for a full prepaid refund. A return
+// after delivery is settled in utils/cashback settleRewardOnReturn.
 const SHIPPED_STATUSES = ['shipped', 'in_transit', 'out_for_delivery', 'delivered'];
+const UNLOCK_STATUSES = ['delivered'];
 
 /**
  * Why a card cannot be spent yet, or null when it can. Store credit and cards
@@ -312,6 +322,10 @@ const SHIPPED_STATUSES = ['shipped', 'in_transit', 'out_for_delivery', 'delivere
  */
 async function rewardCardBlock(supabase, card) {
   const status = await earningOrderStatus(supabase, card);
+  if (status === null && isCashback(card) && card.source_order_id) {
+    // Cashback only exists because its order did: unreadable = wait, not free.
+    return { reason: 'not_unlocked', message: `We couldn't check order ${String(card.source_order_id).slice(-5)} just now. Please try again in a minute.` };
+  }
   if (status === null) return null;
   const { SOLD_STATUSES } = require('./lifetime-sales');
   if (isCashback(card)) {
@@ -321,7 +335,7 @@ async function rewardCardBlock(supabase, card) {
     if (!SOLD_STATUSES.includes(status)) {
       return { reason: 'order_cancelled', message: `This ₹${rs} cashback ended because order ${ref} was cancelled, refunded or returned.` };
     }
-    if (status !== 'delivered') {
+    if (!UNLOCK_STATUSES.includes(status)) {
       return { reason: 'not_unlocked', message: `Your ₹${rs} cashback unlocks once order ${ref} is delivered. Use it on your next order after that.` };
     }
     return null;
@@ -329,13 +343,72 @@ async function rewardCardBlock(supabase, card) {
   if (!SOLD_STATUSES.includes(status)) {
     return { reason: 'order_cancelled', message: 'This scratch card was cancelled along with the order that won it.' };
   }
-  if (!SHIPPED_STATUSES.includes(status)) {
-    return { reason: 'not_unlocked', message: `This scratch card unlocks once order ${card.source_order_id} ships — use it on your next order after that.` };
+  if (!UNLOCK_STATUSES.includes(status)) {
+    return { reason: 'not_unlocked', message: `This scratch card unlocks once order ${card.source_order_id} is delivered — use it on your next order after that.` };
   }
   return null;
 }
 
+/**
+ * A code is marked used the moment checkout opens the payment (create-order /
+ * phonepe-create-order claim it), so a payment the customer never finished
+ * left it "used" for good: SCRATCH-J3R2P (₹619 return credit) was stuck on an
+ * unpaid Razorpay order. With cashback offered at checkout by itself that
+ * would happen daily. After ABANDON_MIN, a claim whose order never got paid is
+ * undone. Returns the card fields to merge ({} when it stays used).
+ *   provisional_*  create-order failed before Razorpay answered
+ *   order_*        Razorpay order: asked Razorpay; anything but "paid" is abandoned
+ *   IC-*           our order: no row, or still pending / failed payment
+ * Any doubt (API or DB error) keeps it used.
+ */
+const ABANDON_MIN = 45;
+const UNPAID_STATUSES = ['pending_phonepe', 'pending_partial_phonepe', 'pending', 'pending_payment', 'payment_pending', 'payment_failed', 'failed', 'abandoned', 'created'];
+async function claimAbandoned(supabase, card, deps = {}) {
+  const rid = String(card.redeemed_order_id || '');
+  const at = Date.parse(card.redeemed_at || '');
+  const now = deps.now ? deps.now() : Date.now();
+  if (!rid || !Number.isFinite(at) || now - at < ABANDON_MIN * 60e3) return false;
+  if (rid.startsWith('provisional_')) return true;
+  if (rid.startsWith('order_')) {
+    try {
+      const status = deps.razorpayOrderStatus ? await deps.razorpayOrderStatus(rid) : await razorpayOrderStatus(rid);
+      return !!status && status !== 'paid';
+    } catch (e) { console.warn('[ScratchCard] razorpay order check:', e.message); return false; }
+  }
+  try {
+    const { data, error } = await supabase.from('orders').select('status').eq('razorpay_order_id', rid).maybeSingle();
+    if (error) return false;
+    if (!data) return true;
+    return UNPAID_STATUSES.includes(String(data.status || '').toLowerCase());
+  } catch { return false; }
+}
+async function razorpayOrderStatus(id) {
+  const keyId = process.env.RAZORPAY_KEY_ID, keySecret = process.env.RAZORPAY_KEY_SECRET;
+  if (!keyId || !keySecret) return null;
+  const res = await fetch(`https://api.razorpay.com/v1/orders/${encodeURIComponent(id)}`, {
+    headers: { Authorization: `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString('base64')}` },
+  });
+  if (!res.ok) return null;
+  return String((await res.json()).status || '');
+}
+async function freeIfAbandoned(supabase, card, deps = {}) {
+  if (!card || card.status !== 'redeemed') return {};
+  let full = card;
+  if (!('redeemed_at' in card)) {
+    const { data } = await supabase.from('scratch_cards').select('redeemed_at').eq('id', card.id).maybeSingle();
+    full = { ...card, redeemed_at: data && data.redeemed_at };
+  }
+  if (!(await claimAbandoned(supabase, full, deps))) return {};
+  const { data: done } = await supabase.from('scratch_cards')
+    .update({ status: 'scratched', redeemed_at: null, redeemed_order_id: null })
+    .eq('id', card.id).eq('status', 'redeemed').eq('redeemed_order_id', card.redeemed_order_id).select('id');
+  if (!done || !done.length) return {};
+  console.log(`[ScratchCard] ↩️ ${card.code || card.id} freed: payment for ${card.redeemed_order_id} was never completed`);
+  return { status: 'scratched', redeemed_at: null, redeemed_order_id: null };
+}
+
 module.exports = {
+  freeIfAbandoned, claimAbandoned, ABANDON_MIN, UNLOCK_STATUSES,
   storeCreditCheck, releaseStoreCreditForOrder,
   generateCardForOrder, redeemScratchCardForOrder, claimScratchCardForOrder,
   isRewardCard, isCashback, earningOrderGone, rewardCardBlock, SHIPPED_STATUSES, MIN_SUBTOTAL_PAISE, VALIDITY_DAYS,

@@ -54,27 +54,29 @@ test('claimScratchCardForOrder refuses a card whose order was cancelled, and cla
   assert.deepEqual(r, { claimed: false, reason: 'order_cancelled' });
   assert.equal(db.updates.length, 0);
 
-  db = fakeDb({ orders: { 'IC-1': 'shipped' }, cards: { [card.code]: card } });
+  db = fakeDb({ orders: { 'IC-1': 'delivered' }, cards: { [card.code]: card } });
   r = await S.claimScratchCardForOrder(db, card.code, 'IC-2');
   assert.equal(r.claimed, true);
   assert.equal(r.value_paise, 7500);
 });
 
-test('rewardCardBlock: usable only once the earning order has shipped; store credit always usable', async () => {
-  const cases = [['paid', 'not_unlocked'], ['pickup_scheduled', 'not_unlocked'], ['shipped', null], ['in_transit', null], ['delivered', null], ['refunded', 'order_cancelled']];
+// Owner, 17 Dec 2026: "shipped" let a customer spend the card and then refuse
+// the parcel for a full refund; every reward now waits for delivery.
+test('rewardCardBlock: usable only once the earning order is delivered; store credit always usable', async () => {
+  const cases = [['paid', 'not_unlocked'], ['pickup_scheduled', 'not_unlocked'], ['shipped', 'not_unlocked'], ['in_transit', 'not_unlocked'], ['out_for_delivery', 'not_unlocked'], ['delivered', null], ['refunded', 'order_cancelled'], ['rto', 'order_cancelled']];
   for (const [status, want] of cases) {
     const block = await S.rewardCardBlock(fakeDb({ orders: { 'IC-1': status } }), reward());
     assert.equal(block ? block.reason : null, want, status);
   }
   const b = await S.rewardCardBlock(fakeDb({ orders: { 'IC-1': 'paid' } }), reward());
-  assert.match(b.message, /IC-1 ships/);
+  assert.match(b.message, /IC-1 is delivered/);
   const credit = reward({ value_paise: 43900, min_subtotal_paise: 43900 });
   assert.equal(await S.rewardCardBlock(fakeDb({ orders: { 'IC-1': 'refunded' } }), credit), null);
 });
 
-test('claimScratchCardForOrder waits for the earning order to ship', async () => {
+test('claimScratchCardForOrder waits for the earning order to be delivered', async () => {
   const card = reward();
-  const db = fakeDb({ orders: { 'IC-1': 'paid' }, cards: { [card.code]: card } });
+  const db = fakeDb({ orders: { 'IC-1': 'shipped' }, cards: { [card.code]: card } });
   assert.deepEqual(await S.claimScratchCardForOrder(db, card.code, 'IC-2'), { claimed: false, reason: 'not_unlocked' });
 });
 

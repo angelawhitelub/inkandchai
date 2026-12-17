@@ -194,3 +194,93 @@ test('checkout advertises cashback, offers the customer\'s own, and no longer pr
   const page = fs.readFileSync(path.join(__dirname, '../../../public/cashback/index.html'), 'utf8');
   for (const s of ['₹10 – ₹25', '₹15 – ₹40', '₹25 – ₹50', '90 days', 'delivered', 'same mobile number and email']) assert.ok(page.includes(s), s);
 });
+
+// ── Owner, 17 Dec 2026: no keeping the offer without keeping the order ─────
+const HOUR_AGO = () => new Date(Date.now() - 60 * 60e3).toISOString();
+
+test('old scratch cards now also wait for delivery (shipped is not enough: the parcel could be refused)', async () => {
+  const card = { code: 'SCRATCH-ABCDEFG', value_paise: 7500, min_subtotal_paise: 39900, status: 'scratched', source_order_id: 'IC-1' };
+  const at = (status) => memDb({ orders: [{ razorpay_order_id: 'IC-1', status }], cards: [card] });
+  for (const st of ['shipped', 'in_transit', 'out_for_delivery']) assert.equal((await S.rewardCardBlock(at(st), card)).reason, 'not_unlocked', st);
+  assert.equal(await S.rewardCardBlock(at('delivered'), card), null);
+});
+
+test('cashback is held, not handed out, when its order cannot be read', async () => {
+  const card = { code: 'SCRATCH-CBQWERTY', value_paise: 2300, min_subtotal_paise: 2300, status: 'scratched', source_order_id: 'IC-GONE1' };
+  const db = memDb({ cards: [card] });
+  db.from = ((orig) => (t) => (t === 'orders' ? { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: { message: 'timeout' } }) }) }) } : orig(t)))(db.from.bind(db));
+  assert.equal((await S.rewardCardBlock(db, card)).reason, 'not_unlocked');
+});
+
+test('a code held by a payment that was never finished is freed after 45 minutes; a paid one never', async () => {
+  const mk = (rid, at = HOUR_AGO()) => ({ code: 'SCRATCH-CBHELD22', value_paise: 2000, min_subtotal_paise: 2000, status: 'redeemed', redeemed_order_id: rid, redeemed_at: at, source_order_id: 'IC-SRC' });
+  const rz = (status) => ({ razorpayOrderStatus: async () => status });
+  const free = async (card, orders = [], deps = {}) => {
+    const db = memDb({ orders, cards: [card] });
+    const r = await S.freeIfAbandoned(db, db.tables.scratch_cards[0], deps);
+    return { r, row: db.tables.scratch_cards[0] };
+  };
+  let x = await free(mk('provisional_1_abc'));
+  assert.equal(x.r.status, 'scratched'); assert.equal(x.row.status, 'scratched'); assert.equal(x.row.redeemed_order_id, null);
+  assert.equal((await free(mk('order_ABC'), [], rz('attempted'))).r.status, 'scratched');
+  assert.deepEqual((await free(mk('order_ABC'), [], rz('paid'))).r, {});
+  assert.deepEqual((await free(mk('order_ABC'), [], { razorpayOrderStatus: async () => { throw new Error('down'); } })).r, {}, 'doubt keeps it used');
+  assert.equal((await free(mk('IC-NEW'), [{ razorpay_order_id: 'IC-NEW', status: 'pending_phonepe' }])).r.status, 'scratched');
+  assert.equal((await free(mk('IC-NEW'), [])).r.status, 'scratched', 'order never saved');
+  for (const st of ['paid', 'cod_pending', 'shipped', 'cancelled']) assert.deepEqual((await free(mk('IC-NEW'), [{ razorpay_order_id: 'IC-NEW', status: st }])).r, {}, st);
+  assert.deepEqual((await free(mk('provisional_1_abc', new Date(Date.now() - 10 * 60e3).toISOString()))).r, {}, 'still within 45 min');
+});
+
+test('checkout gives back a code stuck on an unfinished payment (claim)', async () => {
+  const db = memDb({
+    orders: [{ razorpay_order_id: 'IC-SRC', status: 'delivered' }, { razorpay_order_id: 'IC-OLD', status: 'pending_phonepe' }],
+    cards: [{ code: 'SCRATCH-CBHELD22', value_paise: 2000, min_subtotal_paise: 2000, status: 'redeemed', redeemed_order_id: 'IC-OLD', redeemed_at: HOUR_AGO(), source_order_id: 'IC-SRC', expires_at: new Date(Date.now() + 864e5).toISOString() }],
+  });
+  const r = await S.claimScratchCardForOrder(db, 'SCRATCH-CBHELD22', 'IC-RETRY');
+  assert.equal(r.claimed, true);
+  assert.equal(db.tables.scratch_cards[0].redeemed_order_id, 'IC-RETRY');
+});
+
+test('returning the order that earned a reward: used -> deducted from the refund, unused -> cancelled or reduced', async () => {
+  const order = { razorpay_order_id: 'IC-EARN', amount_paise: 50000 };
+  const exp = new Date(Date.now() + 864e5).toISOString();
+  const cards = (over) => [
+    { code: 'SCRATCH-CBUSED22', value_paise: 3000, min_subtotal_paise: 3000, status: 'redeemed', redeemed_order_id: 'IC-NEXT', redeemed_at: HOUR_AGO(), source_order_id: 'IC-EARN', expires_at: exp, ...over },
+    { code: 'SCRATCH-RET234', value_paise: 50000, min_subtotal_paise: 50000, status: 'scratched', source_order_id: 'IC-EARN', expires_at: exp },
+  ];
+  const orders = [{ razorpay_order_id: 'IC-NEXT', status: 'paid' }];
+  // full return, cashback spent on IC-NEXT
+  let db = memDb({ orders, cards: cards() });
+  let r = await C.settleRewardOnReturn(db, order, 50000);
+  assert.equal(r.deduct_paise, 3000);
+  assert.match(r.note, /₹30 cashback earned on this order and already used is deducted/);
+  assert.equal(db.tables.scratch_cards[1].status, 'scratched', 'return credit untouched');
+  // half returned -> half deducted
+  db = memDb({ orders, cards: cards() });
+  assert.equal((await C.settleRewardOnReturn(db, order, 25000)).deduct_paise, 1500);
+  // not used yet: full return cancels it, partial return cuts it down
+  db = memDb({ orders, cards: cards({ status: 'scratched', redeemed_order_id: null, redeemed_at: null }) });
+  r = await C.settleRewardOnReturn(db, order, 50000);
+  assert.equal(r.deduct_paise, 0);
+  assert.equal(db.tables.scratch_cards[0].status, 'expired');
+  db = memDb({ orders, cards: cards({ status: 'scratched', redeemed_order_id: null, redeemed_at: null }) });
+  await C.settleRewardOnReturn(db, order, 25000);
+  assert.deepEqual([db.tables.scratch_cards[0].status, db.tables.scratch_cards[0].value_paise, db.tables.scratch_cards[0].min_subtotal_paise], ['scratched', 1500, 1500]);
+  // "used" on a payment never finished: freed, so it is cancelled instead of deducted
+  db = memDb({ orders: [{ razorpay_order_id: 'IC-NEXT', status: 'pending_phonepe' }], cards: cards() });
+  r = await C.settleRewardOnReturn(db, order, 50000);
+  assert.equal(r.deduct_paise, 0);
+  assert.equal(db.tables.scratch_cards[0].status, 'expired');
+  // an old ₹75 scratch card spent elsewhere is deducted too; never the whole refund
+  db = memDb({ orders, cards: [{ code: 'SCRATCH-ABCDEFG', value_paise: 7500, min_subtotal_paise: 39900, status: 'redeemed', redeemed_order_id: 'IC-NEXT', redeemed_at: HOUR_AGO(), source_order_id: 'IC-EARN' }] });
+  assert.equal((await C.settleRewardOnReturn(db, order, 50000)).deduct_paise, 7500);
+  db = memDb({ orders, cards: [{ code: 'SCRATCH-ABCDEFG', value_paise: 7500, min_subtotal_paise: 39900, status: 'redeemed', redeemed_order_id: 'IC-NEXT', redeemed_at: HOUR_AGO(), source_order_id: 'IC-EARN' }] });
+  assert.equal((await C.settleRewardOnReturn(db, { ...order, amount_paise: 5000 }, 5000)).deduct_paise, 4900);
+});
+
+test('request-return settles the reward before the refund amount is saved', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../request-return.js'), 'utf8');
+  const settle = src.indexOf('settleRewardOnReturn(supabase, order, refundPaise)');
+  assert.ok(settle > 0 && settle < src.indexOf('refund_amount_paise: refundPaise'));
+  assert.ok(src.includes('refundPaise -= settle.deduct_paise'));
+});

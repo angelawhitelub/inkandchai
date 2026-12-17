@@ -155,7 +155,7 @@ CHANGE DELIVERY ADDRESS — "wrong address", "change my address", "address galat
 
 PREPAID CASHBACK ("cashback", "store credit kab milega", "cashback code", "SCRATCH-CB"):
 - Every order paid in FULL online on the website (Pay Now) earns ₹10–₹50 cashback as Ink & Chai store credit. Partial COD (Pay 10%) and Cash on Delivery orders do not earn it. The amount depends on the amount paid (under ₹400: ₹10–₹25, ₹400–₹799: ₹15–₹40, ₹800+: ₹25–₹50); never promise a specific amount before the order.
-- The code (SCRATCH-CB…) is shown on the order's thank-you page. It UNLOCKS when that order is DELIVERED, lasts 90 days, and ends if the order is cancelled, refunded, returned or comes back undelivered.
+- The code (SCRATCH-CB…) is shown on the order's thank-you page. It UNLOCKS when that order is DELIVERED (never before, so it can't be used on a new order while the first is cancelled or refused), lasts 90 days, and ends if the order is cancelled, refunded or comes back undelivered. If the earning order is RETURNED: unused cashback is cancelled; cashback already used is deducted from the return refund. Old scratch cards follow the same rules.
 - To use it: order on the website with the same mobile number and email; checkout applies it by itself (or they type the code in the coupon box). One code per order; it can't be combined with another coupon. It is not cash and can't be paid out. Full terms: https://inkandchai.in/cashback/
 - "My cashback isn't working": usually the first order is not delivered yet. Never create, change or extend a cashback yourself; if they still need help, say the next available agent will look into it.
 

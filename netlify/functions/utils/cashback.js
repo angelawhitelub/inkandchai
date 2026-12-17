@@ -213,7 +213,57 @@ async function cashbackFor(supabase, { phone, email }, deps = {}) {
   return { ready, waiting };
 }
 
+/**
+ * The order that earned a reward (cashback, or an old scratch card) is being
+ * returned (owner, 17 Dec 2026: no keeping the offer without keeping the
+ * order). Called by request-return before the refund amount is saved:
+ *   - reward already spent on another order -> deducted from this refund
+ *     (the share of the order being returned; all of it for a full return);
+ *   - not spent yet -> cancelled (full return) or cut down by that share.
+ * A code held by a payment that was never finished is freed first, so it
+ * counts as not spent. Never deducts the whole refund (keeps ₹1+).
+ * Returns { deduct_paise, note, cards: [{ code, action, paise }] }.
+ */
+async function settleRewardOnReturn(supabase, order, refundPaise, deps = {}) {
+  const id = order && order.razorpay_order_id;
+  const out = { deduct_paise: 0, note: '', cards: [] };
+  if (!supabase || !id || !(refundPaise > 0)) return out;
+  const { data, error } = await supabase.from('scratch_cards')
+    .select('id, code, value_paise, min_subtotal_paise, status, redeemed_order_id, redeemed_at')
+    .eq('source_order_id', id);
+  if (error || !data) return out;
+  const S = require('./scratch-cards');
+  const paid = Number(order.amount_paise) || 0;
+  const share = paid > 0 ? Math.min(1, refundPaise / paid) : 1;
+  const full = share >= 0.98;
+  for (const card of data) {
+    if (!(isCashback(card) || S.isRewardCard(card))) continue;      // return credit minted FROM this order: not a reward
+    const value = Number(card.value_paise) || 0;
+    const part = full ? value : Math.round((value * share) / 100) * 100;
+    if (card.status === 'redeemed') Object.assign(card, await (deps.freeIfAbandoned || S.freeIfAbandoned)(supabase, card, deps));
+    if (card.status === 'redeemed') {
+      out.deduct_paise += part;
+      out.cards.push({ code: card.code, action: 'deducted', paise: part, used_on: card.redeemed_order_id });
+    } else if (card.status === 'scratched' || card.status === 'unscratched') {
+      const left = value - part;
+      const upd = full || left < 100
+        ? { status: 'expired', expires_at: new Date().toISOString() }
+        : { value_paise: left, ...(Number(card.min_subtotal_paise) === value ? { min_subtotal_paise: left } : {}) };
+      const { error: e2 } = await supabase.from('scratch_cards').update(upd).eq('id', card.id).eq('status', card.status);
+      if (!e2) out.cards.push({ code: card.code, action: upd.status ? 'cancelled' : 'reduced', paise: part });
+    }
+  }
+  out.deduct_paise = Math.min(out.deduct_paise, Math.max(0, refundPaise - 100));
+  const rs = (p) => `₹${Math.round(p / 100)}`;
+  const kind = (c) => (isCashbackCode(c.code) ? 'cashback' : 'scratch card');
+  const used = out.cards.filter((c) => c.action === 'deducted');
+  if (used.length) out.note = `${rs(out.deduct_paise)} ${used.map(kind).join(' + ')} earned on this order and already used is deducted from the refund.`;
+  else if (out.cards.length) out.note = `The ${out.cards.map(kind).join(' + ')} earned on this order is ${out.cards.every((c) => c.action === 'cancelled') ? 'cancelled' : 'reduced'}.`;
+  return out;
+}
+
 module.exports = {
+  settleRewardOnReturn,
   cashbackRupees, isCashback, isCashbackCode, mintCashback, cashbackFor,
   readOffer, saveOffer, offerSummary, hash32,
   SETTING_KEY, CODE_PREFIX, MIN_RUPEES, MAX_RUPEES, CAP_SHARE, VALIDITY_DAYS, TIERS,

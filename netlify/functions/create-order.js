@@ -18,7 +18,7 @@ const { createClient } = require('@supabase/supabase-js');
 const { codGate } = require('./utils/cod-risk');
 const { recordMarketingOptIn } = require('./utils/marketing-optin');
 const { resolveCartPrices } = require('./utils/pricing');
-const { claimScratchCardForOrder, rewardCardBlock } = require('./utils/scratch-cards');
+const { claimScratchCardForOrder, rewardCardBlock, freeIfAbandoned } = require('./utils/scratch-cards');
 const { pincodeRejection } = require('./utils/pincode-valid');
 const { findShippingRestriction } = require('./utils/shipping-restrictions');
 const { orderShipping } = require('./utils/free-delivery');
@@ -84,6 +84,7 @@ async function resolveChosenCoupon(supabase, cart, subtotal, rawCode) {
   const { data: card } = await supabase
     .from('scratch_cards').select('*').eq('code', scratchCode).maybeSingle();
   if (!card)                                            return { code: '', discount: 0 };
+  if (card.status === 'redeemed') Object.assign(card, await freeIfAbandoned(supabase, card));
   if (card.status !== 'scratched')                      return { code: '', discount: 0 };
   if (new Date(card.expires_at) < new Date())           return { code: '', discount: 0 };
   if (subtotal * 100 < (card.min_subtotal_paise || 0)) return { code: '', discount: 0 };

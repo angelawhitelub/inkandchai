@@ -8,7 +8,7 @@
  */
 
 const { createClient } = require('@supabase/supabase-js');
-const { earningOrderGone, rewardCardBlock } = require('./utils/scratch-cards');
+const { earningOrderGone, rewardCardBlock, freeIfAbandoned } = require('./utils/scratch-cards');
 const cashback = require('./utils/cashback');
 const bindings = require('../../worker/shims/runtime-bindings');
 const { clientIp } = require('./utils/order-ip');
@@ -159,6 +159,8 @@ exports.handler = async (event) => {
       .from('scratch_cards').select('*').eq('code', code).maybeSingle();
     if (!card) return ok({ valid: false, reason: 'not_found' });
 
+    // Held by a payment the customer never finished? Give it back first.
+    if (card.status === 'redeemed') Object.assign(card, await freeIfAbandoned(supabase, card));
     if (card.status === 'redeemed') return ok({ valid: false, reason: 'already_used' });
     if (card.status === 'unscratched') return ok({ valid: false, reason: 'not_scratched' });
     if (new Date(card.expires_at) < new Date()) return ok({ valid: false, reason: 'expired' });

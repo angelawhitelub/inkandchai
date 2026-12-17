@@ -82,6 +82,7 @@ function ownerEmailHtml(order, reason, info = {}) {
         <p style="margin:6px 0 0;">₹${rupees} will be <strong>auto-refunded via the payment gateway</strong> once the returned book is scanned delivered back to us. No action needed unless it fails.</p>
       </div>`;
   }
+  if (info.rewardNote) refundBlock += `<p style="margin:0 0 16px;font-size:13px;">🎁 ${esc(info.rewardNote)}</p>`;
 
   return `
     <div style="font-family:Arial,sans-serif;max-width:640px;margin:0 auto;color:#2a2018;background:#faf7f2;padding:24px;">
@@ -111,6 +112,7 @@ function customerEmailHtml(order, info = {}) {
     block = `
       <p>Your refund of <strong>₹${rupees}</strong> goes back to your original payment method <strong>automatically once the books are delivered back to us</strong>.</p>`;
   }
+  if (info.rewardNote) block += `<p style="font-size:13px;color:#5a4a38;">${esc(info.rewardNote)}</p>`;
   const books = (info.items || []).map(i => `${esc(i.title)}${Number(i.qty) > 1 ? ' × ' + esc(i.qty) : ''}`).join('<br>');
   block = (books ? `<p><strong>Returning:</strong><br>${books}</p>` : '')
     + `<p>We're booking a courier to collect them now. As soon as the courier accepts, we'll send you the pickup tracking number by email and WhatsApp, and it shows on My Orders. Please keep the books packed and ready.</p>`
@@ -230,7 +232,16 @@ exports.handler = async (event) => {
 
     // ── Refund method resolution ──────────────────────────────────────────────
     const paymentType = resolvePaymentType(order);          // 'prepaid' | 'cod' | 'partial_cod'
-    const refundPaise = pick.refundPaise;                   // what they paid for the books coming back
+    let refundPaise = pick.refundPaise;                     // what they paid for the books coming back
+    // Cashback / scratch card this order earned (utils/cashback, owner 17 Dec
+    // 2026): already spent -> taken off this refund; not spent -> cancelled.
+    let rewardNote = '';
+    try {
+      const settle = await require('./utils/cashback').settleRewardOnReturn(supabase, order, refundPaise);
+      refundPaise -= settle.deduct_paise;
+      rewardNote = settle.note;
+      if (settle.cards.length) console.log(`[request-return] ${order.razorpay_order_id} reward settled:`, JSON.stringify(settle.cards));
+    } catch (e) { console.warn('[request-return] reward settle failed (refund unchanged):', e.message); }
     const refundRupees = Math.round(refundPaise / 100);
 
     // Not the customer's choice any more: prepaid → original method, COD and
@@ -251,7 +262,7 @@ exports.handler = async (event) => {
       customer_address:    order.customer_address || '',
       items:               pick.items,
       amount_paise:        refundPaise,
-      reason:              reason,
+      reason:              rewardNote ? `${reason} [${rewardNote}]` : reason,
       // 'approved' lets the pickup be booked at once (auto-return-pickup); the
       // customer is shown it approved only when a courier accepts it.
       status:              'approved',
@@ -267,7 +278,7 @@ exports.handler = async (event) => {
     const bonus = refundMethod === 'wallet' ? walletBonusRupees(Date.now()) : 0;
     const walletRupees = refundMethod === 'wallet' ? refundRupees + bonus : 0;
 
-    const info = { refundMethod, paymentType, refundRupees, walletRupees, bonus };
+    const info = { refundMethod, paymentType, refundRupees, walletRupees, bonus, rewardNote };
 
     // ── Notify owner (email) ────────────────────────────────────────────────────
     const ownerTo = process.env.STORE_OWNER_EMAIL || 'support@inkandchai.in';
@@ -335,7 +346,8 @@ exports.handler = async (event) => {
         message: 'Return requested. We are booking the courier pickup now — you will see it approved here, with the pickup tracking number, as soon as the courier accepts it. '
           + (refundMethod === 'wallet'
             ? `Cash on Delivery orders are refunded in store credit: ₹${walletRupees}${bonus ? ` (₹${refundRupees} + ₹${bonus} bonus)` : ''} is issued as soon as the courier picks the books up.`
-            : `₹${refundRupees} is refunded to your original payment method when the books reach us.`),
+            : `₹${refundRupees} is refunded to your original payment method when the books reach us.`)
+          + (rewardNote ? ` ${rewardNote}` : ''),
       }),
     };
   } catch (err) {

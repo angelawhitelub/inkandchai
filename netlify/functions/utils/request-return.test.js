@@ -116,7 +116,8 @@ test('store credit is not handed out at request time', async () => {
   const res = await call({});
   assert.equal(res.statusCode, 200, res.body);
   assert.equal(state.return_requests[0].refund_status, 'awaiting_return_delivery');
-  assert.equal(state.scratch_cards, undefined);
+  // (the order's own cashback is looked up now -- utils/cashback settleRewardOnReturn -- but nothing is minted)
+  assert.equal((state.scratch_cards || []).length, 0);
 });
 
 test('out of the window, undelivered, a replacement, or already replaced: refused', async () => {
