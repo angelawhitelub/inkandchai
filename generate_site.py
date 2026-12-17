@@ -6823,7 +6823,7 @@ def product_faq_json_ld(book):
                 "name": "Is cash on delivery available?",
                 "acceptedAnswer": {
                     "@type": "Answer",
-                    "text": f"Yes, COD is available across India for this book. You can also pay online via UPI, debit/credit cards, or net banking — prepaid orders include a guaranteed cashback scratch card worth up to ₹200 off your next purchase."
+                    "text": f"Yes, COD is available across India for this book. You can also pay online via UPI, debit/credit cards, or net banking — prepaid orders earn ₹10–₹50 cashback as store credit for your next purchase."
                 }
             },
             {
@@ -11514,7 +11514,7 @@ footer{{text-align:center;padding:2rem;border-top:1px solid var(--border);font-s
     <details class="faq"><summary>Which {html_escape(_author_name)} book should I read first?</summary>
       <p>We recommend starting with <a href="{_best['url']}" style="color:var(--gold)">{html_escape(_best['t'])}</a> — it's our highest-rated pick from {html_escape(_author_name)}'s collection based on customer reviews.</p></details>
     <details class="faq"><summary>Is cash on delivery available for {html_escape(_author_name)}'s books?</summary>
-      <p>Yes — COD is available pan-India on every {html_escape(_author_name)} book. You can also pay online via UPI, cards, or net banking and earn a guaranteed cashback scratch card worth up to ₹200.</p></details>
+      <p>Yes — COD is available pan-India on every {html_escape(_author_name)} book. You can also pay online via UPI, cards, or net banking and earn ₹10–₹50 cashback as store credit for your next order.</p></details>
     <details class="faq"><summary>How long does delivery take?</summary>
       <p>Standard delivery is 2–5 business days anywhere in India. We dispatch within 24 hours from our Delhi warehouse. Free shipping on prepaid orders above ₹399 and on COD orders of ₹499 or more.</p></details>
     <details class="faq"><summary>Can I return a book if I don't like it?</summary>
@@ -11553,7 +11553,7 @@ _LANDING_PAGES = [
         "title": "Best Romance Books in India — 2026 Edition",
         "h1":    "Best Romance Books in India",
         "intro": "From slow-burn small-town love stories to dark contemporary romance and BookTok obsessions, here's our hand-picked collection of the romance novels Indian readers can't put down. Free pan-India shipping on prepaid above ₹399 (COD ₹499+), cash on delivery available, 7-day returns and free replacement.",
-        "body":  "Romance is the fastest-growing fiction category in India, and for good reason — these books deliver the swoon, tension, and emotional payoff that no other genre matches. Our collection spans contemporary romance (think Colleen Hoover, Carley Fortune), dark romance (Ana Huang, Penelope Douglas), college and sports romance (Elle Kennedy's Off-Campus series), and Indian-set love stories. Every paperback is sourced directly from the publisher — no pirated copies, no photocopies, no scans. Pay online via UPI or cards for a guaranteed cashback scratch card (up to ₹200 off your next book), or choose cash on delivery and pay only when your book arrives.\n\nNot sure where to start? If you loved <em>It Ends With Us</em>, try <em>Our Perfect Storm</em> by Carley Fortune. If you devoured <em>Twisted Love</em>, <em>King of Gluttony</em> is Ana Huang's latest dark obsession. For college romance fans, <em>The Deal</em> kicks off Elle Kennedy's iconic Off-Campus series.",
+        "body":  "Romance is the fastest-growing fiction category in India, and for good reason — these books deliver the swoon, tension, and emotional payoff that no other genre matches. Our collection spans contemporary romance (think Colleen Hoover, Carley Fortune), dark romance (Ana Huang, Penelope Douglas), college and sports romance (Elle Kennedy's Off-Campus series), and Indian-set love stories. Every paperback is sourced directly from the publisher — no pirated copies, no photocopies, no scans. Pay online via UPI or cards for ₹10–₹50 cashback as store credit on your next book, or choose cash on delivery and pay only when your book arrives.\n\nNot sure where to start? If you loved <em>It Ends With Us</em>, try <em>Our Perfect Storm</em> by Carley Fortune. If you devoured <em>Twisted Love</em>, <em>King of Gluttony</em> is Ana Huang's latest dark obsession. For college romance fans, <em>The Deal</em> kicks off Elle Kennedy's iconic Off-Campus series.",
         "filter": lambda b: _has_tag(b, "romance", "love story", "off-campus", "off campus", "smut"),
         "limit": 40,
     },
@@ -11598,7 +11598,7 @@ _LANDING_PAGES = [
         "title": "Best Books Under ₹499 — Free Shipping on Prepaid above ₹399",
         "h1":    "Best Books Under ₹499 — Free Prepaid Shipping above ₹399",
         "intro": "Every book here is under ₹499, and prepaid orders above ₹399 ship free across India (Cash on Delivery from ₹499). Pick any title from this curated list — no hidden charges.",
-        "body":  "When your prepaid order is above ₹399, delivery is free and the total you pay is exactly what you see. No bait-and-switch with shipping fees added at checkout. This page lists our most-loved books in that sweet-spot price range — bestsellers, new arrivals, classics, and curated discoveries. Cash on delivery is available pan-India, or pay online and earn a guaranteed cashback scratch card worth up to ₹200 off your next purchase.",
+        "body":  "When your prepaid order is above ₹399, delivery is free and the total you pay is exactly what you see. No bait-and-switch with shipping fees added at checkout. This page lists our most-loved books in that sweet-spot price range — bestsellers, new arrivals, classics, and curated discoveries. Cash on delivery is available pan-India, or pay online and earn ₹10–₹50 cashback as store credit for your next purchase.",
         "filter": lambda b: 0 < _price_int(b) <= 499,
         "limit": 48,
     },

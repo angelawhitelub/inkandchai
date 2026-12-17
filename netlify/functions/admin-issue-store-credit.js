@@ -84,9 +84,12 @@ async function issueStoreCredit(supabase, body = {}, deps = {}) {
 
   const paidRs = rupees(refundBasePaise(order));
   const { data: existing } = await supabase.from('scratch_cards')
-    .select('code, value_paise, status, created_at, redeemed_order_id')
+    .select('code, value_paise, min_subtotal_paise, status, created_at, redeemed_order_id')
     .eq('source_order_id', order.razorpay_order_id).order('created_at', { ascending: true });
-  const credits = (existing || []).map((c) => ({
+  // Only store credit counts: not the prepaid cashback or a reward scratch card
+  // the order earned (every prepaid order has one).
+  const { isCashback } = require('./utils/cashback');
+  const credits = (existing || []).filter((c) => Number(c.min_subtotal_paise) === Number(c.value_paise) && !isCashback(c)).map((c) => ({
     code: c.code, value: rupees(c.value_paise), status: c.status,
     created_at: c.created_at, used_on: c.redeemed_order_id || null,
   }));

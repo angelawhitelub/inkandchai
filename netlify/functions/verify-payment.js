@@ -367,13 +367,16 @@ exports.handler = async (event, context) => {
 
     // ── Scratch card reward — only for full prepaid orders (not partial COD) ─
     if (!isPartial) {
-      generateCardForOrder(supabase, {
+      // Cashback store credit since 17 Dec 2026 (utils/cashback). Kept alive
+      // past the response: unawaited work can be cut off on Workers.
+      afterResponse(context, generateCardForOrder(supabase, {
         razorpay_order_id: inkOrderId,
         status: 'paid',
+        amount_paise: trustedAmountPaise,
         customer_phone: customer?.phone || '',
         customer_email: customer?.email || '',
         customer_name:  customer?.name  || '',
-      }).catch(e => console.error('[ScratchCard] generate failed (non-fatal):', e.message));
+      }).catch(e => console.error('[ScratchCard] generate failed (non-fatal):', e.message)), 'cashback verify-payment');
     }
 
     // Mark any scratch-card coupon used on this order as redeemed

@@ -239,9 +239,11 @@ async function reconcilePaidOrder(orderId, phonepeTxnId, amount) {
 
     // ── Scratch card reward — only for full prepaid orders (not partial COD) ─
     if (update.status === 'paid') {
-      generateCardForOrder(supabase, order).catch(
+      // `order` is the row read before this update (status not 'paid' yet),
+      // which made the reward skip itself on this path.
+      afterResponse(context, generateCardForOrder(supabase, { ...order, status: 'paid' }).catch(
         e => console.error('[ScratchCard] generate failed (non-fatal):', e.message)
-      );
+      ), 'cashback phonepe-verify-status');
     }
     // Redeem any scratch-card coupon used on this order
     {

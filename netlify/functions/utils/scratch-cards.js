@@ -44,10 +44,12 @@ function generateCode() {
 }
 
 /**
- * Generate a scratch card for a successfully-paid order.
+ * The reward for a successfully-paid (full prepaid) order. Since 17 Dec 2026
+ * this is ₹10–₹50 cashback store credit (utils/cashback); the old reward
+ * scratch card below only comes back when the admin switches cashback off.
  * Returns { card, created: true } on success, { card: null, created: false, reason } if skipped.
  */
-async function generateCardForOrder(supabase, order) {
+async function generateCardForOrder(supabase, order, deps = {}) {
   if (!order || !order.razorpay_order_id) {
     return { card: null, created: false, reason: 'no_order' };
   }
@@ -56,6 +58,9 @@ async function generateCardForOrder(supabase, order) {
   if (order.status !== 'paid') {
     return { card: null, created: false, reason: 'not_paid' };
   }
+
+  const cashback = require('./cashback');
+  if ((await cashback.readOffer(deps)).on) return cashback.mintCashback(supabase, order, deps);
 
   const sourceOrderId = order.razorpay_order_id;
 
@@ -162,7 +167,7 @@ async function claimScratchCardForOrder(supabase, code, identifier) {
   if (!normalized.startsWith('SCRATCH-')) return { claimed: false, reason: 'not_scratch_code' };
 
   const { data: card } = await supabase
-    .from('scratch_cards').select('id, value_paise, min_subtotal_paise, status, redeemed_order_id, expires_at, source_order_id')
+    .from('scratch_cards').select('id, code, value_paise, min_subtotal_paise, status, redeemed_order_id, expires_at, source_order_id')
     .eq('code', normalized).maybeSingle();
   if (!card)                                      return { claimed: false, reason: 'not_found' };
   if (card.status === 'scratched') {
@@ -222,6 +227,10 @@ async function storeCreditCheck(supabase, code, subtotalRupees) {
   if (!card) return { ok: false, error: `${normalized} is not a valid code. Remove it to place the order without it.` };
   if (isRewardCard(card)) return { ok: false, error: 'Scratch card rewards work on Pay Now orders only. Remove the code to place this order as Cash on Delivery, or choose Pay Now to use it.', code: 'reward_card_cod' };
   if (card.expires_at && new Date(card.expires_at) < new Date()) return { ok: false, error: `${normalized} has expired.` };
+  if (card.status === 'scratched' && isCashback(card)) {
+    const block = await rewardCardBlock(supabase, card);
+    if (block) return { ok: false, error: block.message, code: block.reason };
+  }
   if (card.status !== 'scratched') return { ok: false, error: `${normalized} has already been used.`, code: 'already_used', card };
   if (Number(subtotalRupees) * 100 < Number(card.min_subtotal_paise || 0)) {
     const short = Math.ceil(Number(card.min_subtotal_paise) / 100 - Number(subtotalRupees));
@@ -258,6 +267,11 @@ function isRewardCard(card) {
   return !!card && Number(card.min_subtotal_paise) !== Number(card.value_paise);
 }
 
+/** Prepaid cashback (utils/cashback): store credit, but tied to the order that earned it. */
+function isCashback(card) {
+  return require('./cashback').isCashback(card);
+}
+
 /**
  * Owner, 8 Nov 2026: a reward card is earned by a purchase that stands. A
  * customer paid ₹439, won ₹75, cancelled for a full refund and could still
@@ -266,7 +280,7 @@ function isRewardCard(card) {
  * order or a read error is not held against the customer.
  */
 async function earningOrderStatus(supabase, card) {
-  if (!isRewardCard(card) || !card.source_order_id) return null;
+  if (!(isRewardCard(card) || isCashback(card)) || !card.source_order_id) return null;
   try {
     const { data, error } = await supabase
       .from('orders').select('status').eq('razorpay_order_id', card.source_order_id).maybeSingle();
@@ -300,6 +314,18 @@ async function rewardCardBlock(supabase, card) {
   const status = await earningOrderStatus(supabase, card);
   if (status === null) return null;
   const { SOLD_STATUSES } = require('./lifetime-sales');
+  if (isCashback(card)) {
+    // Cashback (owner, 17 Dec 2026): usable once the earning order is delivered.
+    const rs = Math.round(Number(card.value_paise || 0) / 100);
+    const ref = String(card.source_order_id || '').slice(-5);
+    if (!SOLD_STATUSES.includes(status)) {
+      return { reason: 'order_cancelled', message: `This ₹${rs} cashback ended because order ${ref} was cancelled, refunded or returned.` };
+    }
+    if (status !== 'delivered') {
+      return { reason: 'not_unlocked', message: `Your ₹${rs} cashback unlocks once order ${ref} is delivered. Use it on your next order after that.` };
+    }
+    return null;
+  }
   if (!SOLD_STATUSES.includes(status)) {
     return { reason: 'order_cancelled', message: 'This scratch card was cancelled along with the order that won it.' };
   }
@@ -312,5 +338,5 @@ async function rewardCardBlock(supabase, card) {
 module.exports = {
   storeCreditCheck, releaseStoreCreditForOrder,
   generateCardForOrder, redeemScratchCardForOrder, claimScratchCardForOrder,
-  isRewardCard, earningOrderGone, rewardCardBlock, SHIPPED_STATUSES, MIN_SUBTOTAL_PAISE, VALIDITY_DAYS,
+  isRewardCard, isCashback, earningOrderGone, rewardCardBlock, SHIPPED_STATUSES, MIN_SUBTOTAL_PAISE, VALIDITY_DAYS,
 };

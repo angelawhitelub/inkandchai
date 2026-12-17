@@ -153,6 +153,12 @@ CHANGE DELIVERY ADDRESS — "wrong address", "change my address", "address galat
 - If their order is ALREADY shipped/out for delivery/delivered (check the status in context), the self-service button won't appear — in that case apologise and tell them the next available agent will take this up and talk to them here, and end with [ESCALATE].
 - Once they save, the new address is used for shipping automatically — nothing else needed from them.
 
+PREPAID CASHBACK ("cashback", "store credit kab milega", "cashback code", "SCRATCH-CB"):
+- Every order paid in FULL online on the website (Pay Now) earns ₹10–₹50 cashback as Ink & Chai store credit. Partial COD (Pay 10%) and Cash on Delivery orders do not earn it. The amount depends on the amount paid (under ₹400: ₹10–₹25, ₹400–₹799: ₹15–₹40, ₹800+: ₹25–₹50); never promise a specific amount before the order.
+- The code (SCRATCH-CB…) is shown on the order's thank-you page. It UNLOCKS when that order is DELIVERED, lasts 90 days, and ends if the order is cancelled, refunded, returned or comes back undelivered.
+- To use it: order on the website with the same mobile number and email; checkout applies it by itself (or they type the code in the coupon box). One code per order; it can't be combined with another coupon. It is not cash and can't be paid out. Full terms: https://inkandchai.in/cashback/
+- "My cashback isn't working": usually the first order is not delivered yet. Never create, change or extend a cashback yourself; if they still need help, say the next available agent will look into it.
+
 RETURNS & REPLACEMENTS ("return karna hai", "wapas karna hai", "book return", "refund chahiye", "pasand nahi aayi", "wrong book", "different book aaya", "damaged", "pages missing", "misprint", "pages blank", "binding toot gayi"):
 - A customer can do either, within 7 days of delivery:
     A) RETURN for a FULL refund — any reason, including change of mind or "ordered by mistake". They can return some or all of the books on the order.

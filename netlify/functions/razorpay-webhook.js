@@ -450,11 +450,12 @@ exports.handler = async (event, context) => {
   // Full prepaid only — matches verify-payment. A partial-COD customer has paid
   // a 10% deposit and still owes the balance.
   if (!isPartial) {
-    generateCardForOrder(supabase, {
+    afterResponse(context, generateCardForOrder(supabase, {
       razorpay_order_id: inkOrderId,
       status: 'paid',
+      amount_paise,
       customer_phone: phone, customer_email: email, customer_name: name,
-    }).catch(e => console.error('[ScratchCard] generate failed (non-fatal):', e.message));
+    }).catch(e => console.error('[ScratchCard] generate failed (non-fatal):', e.message)), 'cashback razorpay-webhook');
   }
 
   // ── Notify store owner ───────────────────────────────────────────────────

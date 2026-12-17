@@ -152,6 +152,11 @@ html[data-theme="light"] .btn-partial:hover{background:#f1e3c9;}
 #codConfirm .cc-partial{background:var(--gold);color:var(--bg3);border:0;margin-bottom:10px}
 #codConfirm .cc-full{display:flex;flex-direction:column;align-items:center;gap:2px;width:100%;min-height:54px;border-radius:999px;font-family:inherit;font-size:.95rem;font-weight:700;cursor:pointer;padding:.65rem 1rem;line-height:1.3;background:#237a3b;color:#fff;border:0;margin-bottom:10px}
 #codConfirm .cc-full .cc-sub{font-size:.75rem;font-weight:500;opacity:.92}
+.cashback-strip{margin:.55rem 0 .2rem;padding:.6rem .8rem;border-radius:12px;background:rgba(35,122,59,.09);border:1px solid rgba(35,122,59,.3);font-size:.8rem;line-height:1.45;color:var(--cream,#2b2118);text-align:center}
+.cashback-strip strong{color:#237a3b}
+.cashback-strip a{color:inherit;text-decoration:underline;white-space:nowrap}
+.my-cashback{margin:.2rem 0 .8rem;padding:.6rem .8rem;border-radius:12px;background:rgba(201,168,76,.1);border:1px dashed rgba(169,130,36,.55);font-size:.8rem;line-height:1.45}
+.my-cashback button{margin-left:.3rem;font:inherit;font-size:.75rem;font-weight:600;padding:.2rem .7rem;border-radius:999px;border:1px solid currentColor;background:transparent;color:inherit;cursor:pointer}
 #codConfirm .cc-partial.cc-second{background:transparent;color:var(--gold);border:1.5px solid var(--gold)}
 #codConfirm .cc-cod{background:transparent;color:var(--cream);border:1.5px solid var(--border);font-weight:600}
 #codConfirm .cc-close{position:absolute;top:10px;right:12px;width:34px;height:34px;border:0;background:transparent;color:var(--cream-dim);font-size:1.5rem;line-height:1;cursor:pointer;border-radius:50%}
@@ -661,6 +666,8 @@ gtag('config', 'G-ZPZDFWMDP6');
 
         <div id="paymentBlock" style="display:none;">
         <div class="divider-label"><span>Choose Payment</span></div>
+        <!-- This customer's cashback: applied / waiting for delivery (applyCashbackUi). -->
+        <div id="myCashbackNote" class="my-cashback" role="status" style="display:none;"></div>
 
         <!-- Payment method selector — PhonePe default, Razorpay alt, COD always available -->
         <div class="pay-methods" role="radiogroup" aria-label="Payment method">
@@ -685,6 +692,8 @@ gtag('config', 'G-ZPZDFWMDP6');
         <button class="btn-pay" id="btnPayNow" onclick="submitOrder('online')">
           ⚡ Pay Now
         </button>
+        <!-- Prepaid cashback offer (utils/cashback): filled by applyCashbackUi. -->
+        <div id="cashbackStrip" class="cashback-strip" style="display:none;"></div>
         <div class="pay-trust">
           <span aria-hidden="true">☁️</span>
           <span>Refunds powered by <strong>Amazon Web Services (AWS)</strong></span>
@@ -1128,6 +1137,8 @@ function chosenCouponDiscount(cart, method, subtotal, code) {
       return { code, discount: 0, message: `Add ₹${(minSub - subtotal).toLocaleString('en-IN')} more to use this ${isStoreCredit ? 'store credit' : 'scratch card'}.` };
     }
     const discount = Math.round((card.value_paise || 0) / 100);
+    if (/^SCRATCH-CB[A-Z2-9]{6}$/.test(code)) return { code, discount, message: `💰 Your ₹${discount} cashback is applied.` };
+    if (isStoreCredit) return { code, discount, message: `🎁 ₹${discount} store credit applied.` };
     return { code, discount, message: `🎁 Scratch card ₹${discount} cashback applied.` };
   }
 
@@ -1691,7 +1702,7 @@ function renderSummary() {
       if (codNote) {
         codNote.innerHTML = `Add more items of <strong style="color:var(--gold);">₹${codShort.toLocaleString('en-IN')}</strong> to avail Cash on Delivery `
           + `(minimum ₹${COD_MIN_SUBTOTAL} order value). Or choose <strong>Pay Now</strong> above — no minimum, no COD fee, `
-          + `and it earns a cashback scratch card (up to ₹200).`;
+          + `and it ${rewardPitch()}.`;
       }
     } else if (noCod) {
       // Full crossword.in catalogue titles: COD disabled, partial COD pushed.
@@ -1715,9 +1726,9 @@ function renderSummary() {
       const sub = cartSubtotal(cart);
       if (codTotals.codFee > 0) {
         const needed = COD_FEE_WAIVER_THRESHOLD - sub;
-        codNote.innerHTML = `Includes <strong style="color:var(--gold);">₹${codTotals.codFee} COD handling fee</strong>. Add <strong>₹${needed.toLocaleString('en-IN')}</strong> more to waive it, or pick <strong>Pay 10% Now</strong> above — <strong style="color:#5d9b55;">COD fee waived on partial</strong>. Pay Now skips the fee AND earns a cashback scratch card (up to ₹200).`;
+        codNote.innerHTML = `Includes <strong style="color:var(--gold);">₹${codTotals.codFee} COD handling fee</strong>. Add <strong>₹${needed.toLocaleString('en-IN')}</strong> more to waive it, or pick <strong>Pay 10% Now</strong> above — <strong style="color:#5d9b55;">COD fee waived on partial</strong>. Pay Now skips the fee AND ${rewardPitch()}.`;
       } else {
-        codNote.innerHTML = `🎉 <strong style="color:#5d9b55;">₹${COD_HANDLING_FEE} COD fee waived</strong> on orders above ₹${COD_FEE_WAIVER_THRESHOLD.toLocaleString('en-IN')}. Choose <strong>Pay Now</strong> to also earn a cashback scratch card (up to ₹200).`;
+        codNote.innerHTML = `🎉 <strong style="color:#5d9b55;">₹${COD_HANDLING_FEE} COD fee waived</strong> on orders above ₹${COD_FEE_WAIVER_THRESHOLD.toLocaleString('en-IN')}. Choose <strong>Pay Now</strong> to also get ${rewardPitch().replace(/^earns /, '')}.`;
       }
     }
     }
@@ -1725,6 +1736,7 @@ function renderSummary() {
   applyShippingRestrictionUi();
   applyCountryUi();
   applyCodGateUi();
+  applyCashbackUi();
 }
 
 function esc(s) {
@@ -2243,14 +2255,16 @@ function codConfirmChoice(opts = {}) {
     const fullSaves = Math.max(0, Math.round(cod.total - full.total));
     const btnPay = document.getElementById('btnPayNow');
     const fullOpen = !(btnPay && btnPay.disabled);
-    if (!weak && !partialOpen && !(fullOpen && fullSaves > 0)) { resolve({ choice: 'cod' }); return; }
-    const showFull = fullOpen && (fullSaves > 0 || weak);
+    const cbOn = cashbackOn();
+    if (!weak && !partialOpen && !(fullOpen && (fullSaves > 0 || cbOn))) { resolve({ choice: 'cod' }); return; }
+    const showFull = fullOpen && (fullSaves > 0 || weak || cbOn);
     const inr = (n) => '₹' + Math.round(n).toLocaleString('en-IN');
     const saves = Math.max(0, Math.round(cod.total - partial.total));
     const fullWhy = [
       full.discount > 0 ? `${full.code} −${inr(full.discount)}` : '',
       cod.codFee > 0 ? 'no COD fee' : '',
       full.shipping < cod.shipping ? 'free delivery' : '',
+      cbOn ? `+ ${cashbackText(full.total)} cashback` : '',
     ].filter(Boolean).join(' · ');
     const old = document.getElementById('codConfirm');
     if (old) old.remove();
@@ -2452,12 +2466,100 @@ async function deliverHere() {
       + (addr.email ? `<br/><span class="ad-sub">${esc(addr.email)}</span>` : '');
   }
   setCheckoutStep(2);
+  loadMyCashback(addr);
   try { window.dataLayer = window.dataLayer || []; window.dataLayer.push({ event: 'add_shipping_info', cod_gate: (gate && gate.code) || 'open' }); } catch (e) {}
   // The address card, with the payment options right under it (on phones the
   // order summary sits above the form, so not the top of the page).
   const anchor = document.getElementById('addrDone');
   if (anchor) { try { anchor.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) { anchor.scrollIntoView(); } }
 }
+
+// ── Prepaid cashback (utils/cashback; owner, 17 Dec 2026) ────────────────
+// Full prepaid orders earn ₹10–₹50 store credit, unlocked on delivery. The
+// server decides the amount; this only shows the range and offers the
+// customer's own cashback (same mobile + email) on their next order.
+var _cashbackOffer = null;     // { on, min, max, tiers, cap_share, valid_days } from scratch-card?offer=1
+var _myCashback = null;        // { ready: [{code, value, order}], waiting: [{value, order}] }
+var _cashbackAutoTried = {};
+function cashbackOn() { return !_cashbackOffer || _cashbackOffer.on !== false; }
+function cashbackRange(totalRs) {
+  const o = _cashbackOffer || { min: 10, max: 50, cap_share: 0.1, tiers: [
+    { from: 0, below: 400, min: 10, max: 25 }, { from: 400, below: 800, min: 15, max: 40 }, { from: 800, below: null, min: 25, max: 50 }] };
+  const t = o.tiers.find(x => x.below == null || totalRs < x.below) || o.tiers[o.tiers.length - 1];
+  const cap = Math.max(o.min, Math.floor(totalRs * (o.cap_share || 0.1)));
+  return { lo: Math.min(t.min, cap), hi: Math.min(t.max, cap) };
+}
+function cashbackText(totalRs) {
+  const r = cashbackRange(totalRs);
+  return r.lo === r.hi ? `₹${r.lo}` : `₹${r.lo}–₹${r.hi}`;
+}
+// "earns …" for the COD notes: the old scratch card when cashback is off.
+function rewardPitch() {
+  if (!cashbackOn()) return 'earns a cashback scratch card (up to ₹200)';
+  return `earns up to ₹${(_cashbackOffer && _cashbackOffer.max) || 50} cashback`;
+}
+function loadCashbackOffer() {
+  fetch('/.netlify/functions/scratch-card?offer=1').then(r => r.json()).then(j => {
+    if (j && j.cashback) { _cashbackOffer = j.cashback; renderSummary(); }
+  }).catch(() => {});
+}
+async function loadMyCashback(addr) {
+  _myCashback = null;
+  applyCashbackUi();
+  if (!addr || String(addr.phone || '').replace(/\D/g, '').length < 10) return;
+  try {
+    const r = await fetch('/.netlify/functions/scratch-card', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'mine', phone: addr.phone, email: addr.email || '' }),
+    });
+    const j = await r.json();
+    _myCashback = { ready: (j && j.ready) || [], waiting: (j && j.waiting) || [] };
+    const best = _myCashback.ready[0];
+    // Apply it once by itself, unless a bigger coupon is already on.
+    if (best && !_cashbackAutoTried[best.code] && appliedCouponCode !== best.code) {
+      _cashbackAutoTried[best.code] = true;
+      const current = appliedCouponCode ? orderTotals(getCart(), 'online').discount : 0;
+      if (best.value > current) await useMyCashback(best.code);
+    }
+  } catch (e) { console.warn('[cashback] lookup failed:', e); }
+  applyCashbackUi();
+}
+async function useMyCashback(code) {
+  const input = document.getElementById('couponCode');
+  if (input) input.value = code;
+  await applyCoupon();
+  applyCashbackUi();
+}
+function applyCashbackUi() {
+  const strip = document.getElementById('cashbackStrip');
+  if (strip) {
+    const btnPay = document.getElementById('btnPayNow');
+    if (!cashbackOn() || (btnPay && btnPay.disabled)) strip.style.display = 'none';
+    else {
+      const total = orderTotals(getCart(), 'online').total;
+      strip.innerHTML = `💰 Pay online and get <strong>${cashbackText(total)} cashback</strong> as store credit for your next order. <a href="/cashback/" target="_blank" rel="noopener">How it works</a>`;
+      strip.style.display = '';
+    }
+  }
+  const note = document.getElementById('myCashbackNote');
+  if (!note) return;
+  const mine = _myCashback;
+  const best = mine && mine.ready[0];
+  const wait = mine && mine.waiting[0];
+  let html = '';
+  if (best && appliedCouponCode === best.code) {
+    html = `💰 Your <strong>₹${best.value} cashback</strong> from order ${esc(best.order)} is applied to this order.`;
+  } else if (best) {
+    html = `💰 You have <strong>₹${best.value} cashback</strong> from order ${esc(best.order)}.`
+      + `<button type="button" onclick="useMyCashback('${esc(best.code)}')">${appliedCouponCode ? 'Use it instead of ' + esc(appliedCouponCode) : 'Use it'}</button>`;
+  } else if (wait) {
+    html = `💰 Your <strong>₹${wait.value} cashback</strong> from order ${esc(wait.order)} unlocks once it is delivered.`;
+  }
+  note.innerHTML = html;
+  note.style.display = html ? '' : 'none';
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', loadCashbackOffer);
+else loadCashbackOffer();
 
 function changeAddress() {
   setCheckoutStep(1);
@@ -3085,6 +3187,7 @@ async function loadScratchCard(orderId, attempts = 0) {
 }
 
 function renderScratchCard(slot, card) {
+  if (card.kind === 'cashback') return renderCashbackCard(slot, card);
   const isScratched = card.status !== 'unscratched';
   const exp = card.expires_at ? new Date(card.expires_at) : null;
   const expStr = exp ? exp.toLocaleDateString('en-IN', { day:'numeric', month:'short', year:'numeric' }) : '';
@@ -3114,7 +3217,43 @@ function renderScratchCard(slot, card) {
   initScratchCanvas(card);
 }
 
-function initScratchCanvas(card) {
+// Cashback is already credited; scratching only reveals the amount (once per
+// device: the flag below), and the reveal call returns the stored value.
+function renderCashbackCard(slot, card) {
+  const seenKey = 'iac_cb_seen_' + card.code;
+  let seen = false;
+  try { seen = !!localStorage.getItem(seenKey); } catch (e) {}
+  const exp = card.expires_at ? new Date(card.expires_at) : null;
+  const expStr = exp ? exp.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+  const amt = '₹' + Math.round((card.value_paise || 0) / 100);
+  slot.innerHTML = `
+    <div class="scratch-wrap">
+      <div class="scratch-title">You earned cashback! 💰</div>
+      <div class="scratch-hint">${seen ? 'Store credit for your next order' : 'Scratch the card to reveal it'}</div>
+      <div class="scratch-card" id="sCard">
+        <div class="scratch-prize">
+          <div class="scratch-prize-amt" id="sAmt">${seen ? amt : '✦'}</div>
+          <div class="scratch-prize-label">cashback · store credit</div>
+          <div class="scratch-prize-code">${card.code}</div>
+          <div class="scratch-prize-exp">Unlocks when this order is delivered · Expires ${expStr}</div>
+        </div>
+        <canvas class="scratch-canvas" id="sCanvas" width="280" height="280"></canvas>
+      </div>
+      <button class="scratch-copy-btn" id="sCopy" style="display:${seen ? 'inline-block' : 'none'};"
+        onclick="navigator.clipboard.writeText('${card.code}').then(()=>{this.textContent='Copied ✓';setTimeout(()=>this.textContent='Copy code',1500)})">
+        Copy code
+      </button>
+      <p style="font-size:0.72rem;line-height:1.5;margin:0.8rem auto 0;max-width:300px;opacity:0.85;">
+        When this order is delivered, your cashback is applied by itself at checkout when you order with the same mobile number and email (or type the code).
+        <a href="/cashback/" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;">How it works</a>
+      </p>
+    </div>
+  `;
+  if (seen) { document.getElementById('sCard').classList.add('revealed'); return; }
+  initScratchCanvas(card, () => { try { localStorage.setItem(seenKey, '1'); } catch (e) {} });
+}
+
+function initScratchCanvas(card, onReveal) {
   const canvas = document.getElementById('sCanvas');
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
@@ -3188,6 +3327,7 @@ function initScratchCanvas(card) {
           document.getElementById('sAmt').textContent = '₹' + (j.value_paise/100);
           document.getElementById('sCard').classList.add('revealed');
           document.getElementById('sCopy').style.display = 'inline-block';
+          if (typeof onReveal === 'function') onReveal(j);
           fireConfetti(j.value_paise);
         }
       } catch (e) { console.warn('[scratch] reveal failed:', e); }

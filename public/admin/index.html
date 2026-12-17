@@ -1393,6 +1393,18 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
     </div>
   </div>
 
+  <!-- Prepaid cashback (admin-cashback, utils/cashback): KV switch, default ON. -->
+  <div id="cashbackCard" style="border:1px solid rgba(93,155,85,0.5);background:var(--bg2);padding:0.9rem 1.1rem;margin:0.8rem 0 1rem;">
+    <div style="display:flex;gap:0.8rem;align-items:center;flex-wrap:wrap;">
+      <strong style="font-size:0.72rem;letter-spacing:0.08em;text-transform:uppercase;color:#5d9b55;">💰 Prepaid cashback · ₹10–₹50 store credit</strong>
+      <span id="cashbackState" style="font-size:0.66rem;color:var(--cream-dim);"></span>
+      <span style="flex:1;"></span>
+      <button class="btn-outline" type="button" id="cashbackToggle" onclick="cashbackToggle(this)">…</button>
+    </div>
+    <p class="hint" style="margin:0.45rem 0 0.5rem;">Every <b>full prepaid</b> order (Pay Now: Razorpay / PhonePe) earns store credit. Paid under ₹400 → ₹10–₹25 · ₹400–₹799 → ₹15–₹40 · ₹800+ → ₹25–₹50, never above 10% of the amount paid. The amount looks random but is fixed by the order number, so it can't be re-rolled. It <b>unlocks when that order is delivered</b>, ends if the order is cancelled, refunded, returned or comes back (RTO), and lasts 90 days. Checkout offers it automatically to the same mobile number + email; it works on any later order, one code per order. Codes look like <code>SCRATCH-CB…</code>. Customer terms: <a href="/cashback/" target="_blank" rel="noopener" style="color:var(--gold);">/cashback/</a>. <b>Off</b> = prepaid orders get the old ₹30–₹200 scratch card again (hardly ever used: ~20 of ~6,000 since 19 Oct).</p>
+    <div id="cashbackStats" style="font-size:0.7rem;color:var(--cream);"></div>
+  </div>
+
   <!-- XpressBees Auto-ship (xpressbees-auto-ship): 9 PM run, KV switch, default OFF. -->
   <div id="autoShipCard" style="border:1px solid rgba(228,0,43,0.45);background:var(--bg2);padding:0.9rem 1.1rem;margin:0.8rem 0 1rem;">
     <div style="display:flex;gap:0.8rem;align-items:center;flex-wrap:wrap;">
@@ -13412,6 +13424,38 @@ function renderCodBlocklist() {
 async function loadCodBlocklist() {
   try { const d = await codBlockCall(); renderCodAddrRule(d.address_rule); } catch (e) { const b = document.getElementById('codBlockList'); if (b) b.textContent = 'Could not load: ' + e.message; }
 }
+// Prepaid cashback (admin-cashback).
+let _cashbackOn = null;
+async function loadCashback() {
+  const st = document.getElementById('cashbackState'), out = document.getElementById('cashbackStats'), btn = document.getElementById('cashbackToggle');
+  if (!out) return;
+  out.textContent = 'Loading…';
+  try {
+    const res = await adminFetch('/.netlify/functions/admin-cashback?days=30');
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(d.error || ('HTTP ' + res.status));
+    _cashbackOn = !!(d.offer && d.offer.on);
+    if (st) st.textContent = (_cashbackOn ? 'ON' : 'OFF') + (d.offer.updated_at ? ' · changed ' + new Date(d.offer.updated_at).toLocaleString('en-IN') : ' · on by default');
+    if (btn) btn.textContent = _cashbackOn ? 'Turn off' : 'Turn on';
+    const s = d.stats || {}, rs = n => '₹' + Number(n || 0).toLocaleString('en-IN');
+    out.innerHTML = `<b>Last ${s.days} days:</b> ${s.issued} earned (${rs(s.issued_rs)}, average ${rs(s.average_rs)}) · `
+      + `<span style="color:#5d9b55;">${s.used} used (${rs(s.used_rs)})</span> · ${s.ready} ready to use (${rs(s.ready_rs)}) · `
+      + `${s.waiting} waiting for delivery (${rs(s.waiting_rs)}) · ${s.void} ended with a cancelled / returned order · ${s.expired} expired`;
+  } catch (e) { out.textContent = 'Could not load: ' + e.message; }
+}
+async function cashbackToggle(btn) {
+  if (_cashbackOn === null) return;
+  const next = !_cashbackOn;
+  if (!confirm(next ? 'Turn ON ₹10–₹50 cashback for prepaid orders? Checkout starts advertising it within ~5 minutes.' : 'Turn OFF prepaid cashback? New prepaid orders get the old scratch card instead; cashback already earned still works.')) return;
+  btn.disabled = true;
+  try {
+    const res = await adminFetch('/.netlify/functions/admin-cashback', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on: next }) });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(d.error || ('HTTP ' + res.status));
+    await loadCashback();
+  } catch (e) { alert('Could not save: ' + e.message); }
+  finally { btn.disabled = false; }
+}
 // Short address -> no full COD (utils/cod-weak-address, KV cod-address-rule).
 function renderCodAddrRule(rule) {
   if (!rule) return;
@@ -22916,7 +22960,7 @@ function switchTab(tab, pushState = true) {
   // The cookie is deliberately unreadable to JavaScript, so its verified flag
   // is the only client-side signal that the remembered session is authenticated.
   const _authed = adminToken || adminKey || adminCookieSession;
-  if (tab === 'tools' && _authed) { gadsSuppressStatus(); loadShipHolidays(); loadAutoShip(true); loadCodBlocklist(); }
+  if (tab === 'tools' && _authed) { gadsSuppressStatus(); loadShipHolidays(); loadAutoShip(true); loadCodBlocklist(); loadCashback(); }
   if (tab === 'products' && _authed) { fetchProducts(); fetchRemovedListings(); fetchDeletedPages(); }
   if (tab === 'deleted' && _authed) fetchDeletedPages();
   if (tab === 'inventory' && _authed && adminRole === 'owner') loadInventory(false);

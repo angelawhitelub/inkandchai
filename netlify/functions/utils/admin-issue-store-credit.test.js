@@ -62,7 +62,7 @@ test('a real issue mints the code, emails only when asked and returns a paste me
 });
 
 test('a second credit for the same order needs allow_another', async () => {
-  const db = fakeDb({ cards: [{ code: 'SCRATCH-OLD222', value_paise: 53400, status: 'scratched', source_order_id: 'IC-CW-20261126-JST80' }] });
+  const db = fakeDb({ cards: [{ code: 'SCRATCH-OLD222', value_paise: 53400, min_subtotal_paise: 53400, status: 'scratched', source_order_id: 'IC-CW-20261126-JST80' }] });
   let calls = 0;
   const deps = { mintWalletCredit: async () => { calls++; return { code: 'SCRATCH-NEW333', value_paise: 1000, expires_at: 'x' }; }, sendEmail: async () => {} };
   const refused = await issueStoreCredit(db, { order_id: 'JST80', amount: 10, dry_run: false }, deps);
@@ -78,4 +78,14 @@ test('bad amounts and missing orders are refused without minting', async () => {
   assert.equal((await issueStoreCredit(fakeDb(), { order_id: 'JST80', amount: 99999, dry_run: false }, deps)).status, 400);
   assert.equal((await issueStoreCredit(fakeDb(), { order_id: 'JST80', dry_run: false }, deps)).status, 400);
   assert.equal((await issueStoreCredit(fakeDb(), { order_id: 'IC-NOPE-1', amount: 5, dry_run: false }, deps)).status, 404);
+});
+
+test('the cashback or reward card an order earned is not "existing store credit"', async () => {
+  const db = fakeDb({ cards: [
+    { code: 'SCRATCH-CBABC234', value_paise: 2300, min_subtotal_paise: 2300, status: 'scratched', source_order_id: 'IC-CW-20261126-JST80' },
+    { code: 'SCRATCH-ABC2345', value_paise: 7500, min_subtotal_paise: 39900, status: 'unscratched', source_order_id: 'IC-CW-20261126-JST80' },
+  ] });
+  const out = await issueStoreCredit(db, { order_id: 'JST80', amount: 10, dry_run: true }, {});
+  assert.equal(out.status, 200);
+  assert.deepEqual(out.existing_credits, []);
 });

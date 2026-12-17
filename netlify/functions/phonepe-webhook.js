@@ -440,7 +440,7 @@ exports.handler = async (event) => {
 
     // ── Scratch card reward — only for full prepaid (not partial COD) ────
     if (dbStatus === 'paid') {
-      generateCardForOrder(supabase, { ...order, status: 'paid' }).catch(
+      await generateCardForOrder(supabase, { ...order, status: 'paid' }).catch(
         e => console.error('[ScratchCard] generate failed (non-fatal):', e.message)
       );
     }
