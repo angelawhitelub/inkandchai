@@ -10,11 +10,15 @@
  *                          Rs 740 off IC-CW-20261010-ZO6K3 for a parcel
  *                          XpressBees never collected. The 7-day unpicked
  *                          cancel (utils/unpicked-cancel.js) still applies.
- *   picked up           -> cancelled, refund minus shipping: Rs 74 per 0.5 kg
- *                          slab, slab from the number of books
- *                            1 book = 0.5 kg  Rs 74     5-6 = 3 kg  Rs 444
- *                            2      = 1 kg    Rs 148    7-8 = 4 kg  Rs 592
- *                            3-4    = 2 kg    Rs 296    9+  = 5 kg  Rs 740
+ *   picked up           -> cancelled, refund minus shipping: Rs 148 per 0.5 kg
+ *                          slab (owner, 18 Dec 2026; was Rs 74), slab from the
+ *                          number of books
+ *                            1 book = 0.5 kg  Rs 148    5-6 = 3 kg  Rs 888
+ *                            2      = 1 kg    Rs 296    7-8 = 4 kg  Rs 1,184
+ *                            3-4    = 2 kg    Rs 592    9+  = 5 kg  Rs 1,480
+ *                          The courier's return trip (XpressBees has no RTO
+ *                          API, so it is asked by hand) costs more than the
+ *                          one-way Rs 74 this used to keep.
  *   out for delivery,   -> not cancellable ("Cancellation expired")
  *   delivered, RTO
  *
@@ -54,7 +58,7 @@ const { parcelTier } = require('./parcel-tier');
 const { interpret } = require('./xpressbees-status');
 const { pickupState } = require('./pickup-live');
 
-const SLAB_PAISE = 7400;
+const SLAB_PAISE = 14800;                 // Rs 148 per 0.5 kg (owner, 18 Dec 2026; was Rs 74)
 const MAX_SLABS = 10;                     // 5 kg
 const INSTANT_WINDOW_MS = 30 * 60 * 1000; // cancel-order.js owns the first 30 minutes
 // Orders this may cancel. 'shipped' only means an AWB exists; how far the
@@ -328,7 +332,7 @@ function customerEmailHtml(order, q, outcome) {
       <h2 style="color:#f0e8d8;font-size:20px;font-weight:400;">Order cancelled</h2>
       <p style="color:#a09080;line-height:1.8;">Hi ${first}, order <strong style="color:#c9a84c;">${displayIdOf(order)}</strong> has been cancelled as you asked.</p>
       <table style="width:100%;border-collapse:collapse;font-size:14px;margin:18px 0;">${lines}</table>
-      ${q.deductionPaise ? `<p style="color:#a09080;font-size:13px;line-height:1.7;">The courier had already picked up the parcel, so the shipping charge is kept back: ₹74 for every 0.5 kg the parcel weighs.</p>` : ''}
+      ${q.deductionPaise ? `<p style="color:#a09080;font-size:13px;line-height:1.7;">The courier had already picked up the parcel, so the shipping charge for sending it and bringing it back is kept: ${rs(SLAB_PAISE)} for every 0.5 kg the parcel weighs.</p>` : ''}
       <div style="background:#1c1916;border-left:3px solid #6dbf6d;padding:14px 18px;margin:18px 0;">
         <p style="color:#f0e8d8;margin:0;font-size:14px;line-height:1.7;">${when}</p>
       </div>

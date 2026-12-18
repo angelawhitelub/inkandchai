@@ -7,7 +7,7 @@
  *
  * A prepaid customer cancelling after the 30-minute window: only once the
  * courier has picked the parcel up, up to out for delivery. Refund minus
- * shipping (Rs 74 per 0.5 kg slab), and the courier is asked to stop the
+ * shipping (Rs 148 per 0.5 kg slab), and the courier is asked to stop the
  * parcel. Not picked up yet: refused (owner, 15 Oct 2026). The rules and
  * the courier/refund ordering live in utils/prepaid-late-cancel.js.
  *

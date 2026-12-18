@@ -88,20 +88,20 @@ function deps({ xb = 'cancelled', np = { ok: false, error: 'cannot cancel' }, dl
 
 process.env.STORE_OWNER_EMAIL = 'owner@example.com';
 
-test('shipping is Rs 74 per 0.5 kg slab: 1 book 0.5 kg, 2 books 1 kg, then whole kilos up to 5 kg', () => {
+test('shipping is Rs 148 per 0.5 kg slab: 1 book 0.5 kg, 2 books 1 kg, then whole kilos up to 5 kg', () => {
   const want = { 1: 1, 2: 2, 3: 4, 4: 4, 5: 6, 6: 6, 7: 8, 8: 8, 9: 10, 20: 10 };
   for (const [books, slabs] of Object.entries(want)) assert.equal(halfKgSlabs(Number(books)), slabs, `${books} books`);
-  assert.equal(shippingDeduction(order()).paise, 7400);
-  assert.equal(shippingDeduction(order({ cart_items: [{ title: 'A', qty: 2 }] })).paise, 14800);
+  assert.equal(shippingDeduction(order()).paise, 14800);
+  assert.equal(shippingDeduction(order({ cart_items: [{ title: 'A', qty: 2 }] })).paise, 29600);
   // A bundle is one cart line but several books.
   const set = shippingDeduction(order({ cart_items: [{ title: 'Classics Set of 3 Books', qty: 1 }] }));
-  assert.deepEqual([set.books, set.slabKg, set.paise], [3, 2, 29600]);
+  assert.deepEqual([set.books, set.slabKg, set.paise], [3, 2, 59200]);
 });
 
 test('who can cancel here, and on what terms', () => {
   assert.deepEqual(
     (({ eligible, deductionPaise, refundPaise }) => ({ eligible, deductionPaise, refundPaise }))(quoteLateCancel(order(), NOW)),
-    { eligible: true, deductionPaise: 7400, refundPaise: 32500 });
+    { eligible: true, deductionPaise: 14800, refundPaise: 25100 });
 
   // Picked up by the courier's words alone, with no movement stamp.
   assert.equal(quoteLateCancel(order({ shipment_moved_at: null, last_nimbuspost_status: 'In Transit' }), NOW).eligible, true);
@@ -165,9 +165,9 @@ test('picked up, NimbusPost accepts the cancel (an RTO): refund minus shipping',
   const d = deps({ np: { ok: true } });
   const r = await executeLateCancel(db, db.row, { now: NOW }, d);
   assert.equal(r.outcome, 'refund');
-  assert.deepEqual(d.refunds, [{ gateway: 'phonepe', amount: 32500 }]);
+  assert.deepEqual(d.refunds, [{ gateway: 'phonepe', amount: 25100 }]);
   assert.equal(db.row.status, 'partially_refunded');
-  assert.equal(db.row.cancellation_fee_paise, 7400);
+  assert.equal(db.row.cancellation_fee_paise, 14800);
 });
 
 test('XpressBees already picked up: no refund yet, owner told to raise the RTO', async () => {
@@ -181,7 +181,7 @@ test('XpressBees already picked up: no refund yet, owner told to raise the RTO',
   assert.ok(d.emails.some((e) => /RTO needed/.test(e.subject)));
   const customer = d.emails.find((e) => e.to === 'riya@example.com');
   assert.match(customer.html, /refuse the delivery/);
-  assert.match(customer.html, /₹325/);
+  assert.match(customer.html, /₹251/);
 });
 
 test('out for delivery by the time they click: refused, and the claim is undone', async () => {
@@ -204,7 +204,7 @@ test('Delhivery: NimbusPost refuses, Delhivery accepts the cancel, refund goes',
   assert.equal(d.xbCalls, 0);
   assert.equal(d.npCalls, 1);
   assert.equal(d.dlCalls, 1);
-  assert.deepEqual(d.refunds, [{ gateway: 'phonepe', amount: 32500 }]);
+  assert.deepEqual(d.refunds, [{ gateway: 'phonepe', amount: 25100 }]);
 });
 
 test('an XpressBees AWB booked through NimbusPost is cancelled through NimbusPost', async () => {

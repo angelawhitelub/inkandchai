@@ -2230,7 +2230,7 @@ window.IACClaimEvidence = {
   // delivery; never between the 30-minute window and pickup. The terms come
   // from the server (get-my-orders → order.late_cancel, computed by
   // utils/prepaid-late-cancel.js), so the amount on the button is the amount
-  // cancel-prepaid-order refunds: shipping kept back (₹74 per 0.5 kg).
+  // cancel-prepaid-order refunds: shipping kept back (₹148 per 0.5 kg).
   function inrPaise(p) {
     return '₹' + (Number(p || 0) / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 });
   }
