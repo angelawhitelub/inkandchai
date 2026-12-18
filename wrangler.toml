@@ -31,6 +31,8 @@ run_worker_first = [
   "/qty-limits.json",
   # The visitor's currency, by IP address (utils/currency.js).
   "/currency.json",
+  # Pages opened outside India, for the admin (utils/visitor-log.js).
+  "/visit-log",
   # Same idea: admin-written catalogue copy, which scripts/sync-catalog-content.mjs
   # pulls down so the next `npm run build` bakes it into the pages and feed.xml.
   "/catalog-content.json",
@@ -236,3 +238,12 @@ class_name = "WaLog"
 [[migrations]]
 tag = "v6-wa-log"
 new_sqlite_classes = ["WaLog"]
+
+# Visits from outside India, anonymous (worker/visitor-log.js). One instance.
+[[durable_objects.bindings]]
+name = "VISITOR_LOG"
+class_name = "VisitorLog"
+
+[[migrations]]
+tag = "v7-visitor-log"
+new_sqlite_classes = ["VisitorLog"]

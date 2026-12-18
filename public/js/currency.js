@@ -177,18 +177,56 @@
     try { if (typeof window.updateCartUI === 'function') window.updateCartUI(); } catch (e) { /* page without a cart */ }
   }
 
+  // ── Visits from abroad, for the admin's country report ─────────────────────
+  // Anonymous: the page's path, and whether a book went into the cart or an
+  // order was placed. No cookie, no id; the server keeps no IP address either
+  // (utils/visitor-log.js). Nothing is sent for visitors in India.
+  var told = false, had = 0, ordered = false;
+  function cartCount() {
+    try {
+      return (JSON.parse(ls('localStorage', 'akshar_cart') || '[]') || [])
+        .reduce(function (n, i) { return n + (Number(i && (i.qty || i.quantity)) || 1); }, 0);
+    } catch (e) { return 0; }
+  }
+  function tell(what, more) {
+    try {
+      var d = more || {};
+      d.e = what; d.p = location.pathname;
+      navigator.sendBeacon('/visit-log', JSON.stringify(d));
+    } catch (e) { /* statistics only */ }
+  }
+  function leaving() {
+    var n = cartCount();
+    if (n > had) tell('cart');
+    had = n;
+    var done = document.getElementById('successScreen');
+    if (!ordered && done && done.style.display === 'block') { ordered = true; tell('ordered'); }
+  }
+  function visit() {
+    if (told || !viewer || !viewer.country || viewer.country === 'IN' || navigator.webdriver || !navigator.sendBeacon) return;
+    if (document.prerendering) { document.addEventListener('prerenderingchange', visit, { once: true }); return; }
+    told = true;
+    had = cartCount();
+    var from = '';
+    try { from = document.referrer ? new URL(document.referrer).hostname : ''; } catch (e) { from = ''; }
+    var tags = location.search.match(/(?:gclid|gbraid|wbraid|gad_source|fbclid)(?==)|utm_source=[\w.-]{1,30}/g) || [];
+    tell('view', { r: from, t: tags.join(' ') });
+    document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') leaving(); });
+    window.addEventListener('pagehide', leaving);
+  }
+
   function load() {
     var cached = null;
     try { cached = JSON.parse(ls('sessionStorage', CACHE_KEY) || 'null'); } catch (e) { cached = null; }
     if (cached && cached.d && cached.d.currency && Date.now() - cached.t < TTL) {
-      viewer = cached.d; render(); return;
+      viewer = cached.d; render(); visit(); return;
     }
     fetch('/currency.json', { cache: 'no-store' })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (d) {
         if (!d || !d.currency) return;
         ls('sessionStorage', CACHE_KEY, JSON.stringify({ d: d, t: Date.now() }));
-        viewer = d; render();
+        viewer = d; render(); visit();
       })
       .catch(function () { /* rupees stay on screen */ });
   }

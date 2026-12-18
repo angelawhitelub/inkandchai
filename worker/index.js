@@ -23,6 +23,7 @@ export { ClaimGuard } from './claim-guard.js';
 export { SpendGuard } from './spend-guard.js';
 export { DocStore } from './doc-store.js';
 export { WaLog } from './wa-log.js';
+export { VisitorLog } from './visitor-log.js';
 export { XbBookingJob } from './xb-booking-job.js';
 import { EDGE_HEADER, CLIENT_CC_HEADER, edgePolicy, effectiveTtl, edgeCacheKey, isStorable, staleProductKey, renderWithLastGood } from './cache-policy.mjs';
 import catalogRender from '../netlify/functions/utils/catalog-content-render.js';
@@ -46,6 +47,7 @@ import noReturns from '../netlify/functions/utils/no-returns.js';
 import productIdUtil from '../netlify/functions/utils/product-id.js';
 import weeklyPriceUtil from '../netlify/functions/utils/weekly-price.js';
 import currencyUtil from '../netlify/functions/utils/currency.js';
+import visitorLog from '../netlify/functions/utils/visitor-log.js';
 import readingLists from '../netlify/functions/utils/reading-lists.js';
 import staffSessions from '../netlify/functions/utils/staff-sessions.js';
 import { ENABLED_JOBS, scheduledJobNames, refuseAnonymousJobRun } from './scheduled-jobs.mjs';
@@ -1389,6 +1391,9 @@ export default {
         headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' },
       });
     }
+
+    // A page opened outside India (utils/visitor-log.js, admin Visitors Abroad).
+    if (url.pathname === '/visit-log') return visitorLog.handle(request, (p) => ctx.waitUntil(p));
 
     if (url.pathname === '/qty-limits.json') {
       let limits = {};

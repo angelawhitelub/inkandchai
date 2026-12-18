@@ -1079,6 +1079,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
       <button type="button" class="admin-nav-trigger" aria-expanded="false" aria-controls="admin-menu-more"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg><span>More</span><span class="admin-group-count" hidden></span><svg class="nav-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
       <div class="admin-nav-menu" id="admin-menu-more" hidden><p class="admin-menu-title">Insights & settings</p>
         <a class="admin-tab" data-tab="insights" href="/admin/#insights" onclick="return adminTabClick(event,'insights')">💡 Insights</a>
+        <a class="admin-tab owner-only" data-tab="abroad" href="/admin/#abroad" onclick="return adminTabClick(event,'abroad')" title="Which countries and cities outside India visit the site, and how far they get">🌍 Visitors Abroad</a>
         <a class="admin-tab" data-tab="feedback" href="/admin/#feedback" onclick="return adminTabClick(event,'feedback')">📝 Feedback</a>
         <a class="admin-tab" data-tab="bugs" href="/admin/#bugs" onclick="return adminTabClick(event,'bugs')">🐞 Bug reports <span id="bugNewBadge" style="display:none;background:#e06060;color:#fff;border-radius:999px;padding:0 6px;font-size:0.6rem;margin-left:4px;"></span></a>
         <a class="admin-tab" data-tab="inkai" href="/admin/#inkai" onclick="return adminTabClick(event,'inkai')">✨ Ink AI</a>
@@ -3885,6 +3886,63 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
     <div id="rlMeta" style="font-size:0.72rem;color:var(--cream-dim,#8a7a62);margin-bottom:0.7rem;line-height:1.6;"></div>
     <div id="rlList" style="display:flex;flex-direction:column;gap:0.7rem;"><div style="color:var(--cream-dim,#8a7a62);font-size:0.8rem;">Loading…</div></div>
   </div><!-- /tab-readinglists -->
+
+  <!-- ═══ VISITORS ABROAD TAB (admin-visitors, utils/visitor-log, worker/visitor-log.js) ═══ -->
+  <style>
+  #tab-abroad{--geo-bar:#8f6a10;--geo-track:rgba(143,106,16,.13)}
+  html[data-theme="dark"] #tab-abroad{--geo-bar:#c2963a;--geo-track:rgba(194,150,58,.16)}
+  #tab-abroad .ab-head{display:flex;align-items:flex-start;justify-content:space-between;gap:1rem;flex-wrap:wrap;margin-bottom:1rem}
+  #tab-abroad .ab-sub{font-size:.74rem;color:var(--cream-dim);margin-top:.3rem;max-width:680px;line-height:1.6}
+  #tab-abroad select{background:var(--bg3);border:1px solid var(--border);color:var(--cream);padding:.5rem .7rem;font:inherit;font-size:.76rem;border-radius:6px}
+  #tab-abroad .ab-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.7rem;margin-bottom:1rem}
+  #tab-abroad .ab-tile,#tab-abroad .ab-box{background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:.85rem 1rem}
+  #tab-abroad .ab-tile span{display:block;font-size:.7rem;color:var(--cream-dim)}
+  #tab-abroad .ab-tile b{display:block;font-size:1.5rem;font-weight:600;line-height:1.3;color:var(--cream)}
+  #tab-abroad .ab-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:.8rem;margin-top:.8rem;align-items:start}
+  #tab-abroad .ab-box{min-width:0}
+  #tab-abroad .ab-box h3{margin:0 0 .6rem;font-size:.82rem;font-weight:600;color:var(--cream)}
+  #tab-abroad .ab-chart{position:relative;display:flex;align-items:flex-end;gap:2px;height:120px;border-bottom:1px solid var(--border)}
+  #tab-abroad .ab-col{flex:1 1 0;min-width:0;height:100%;display:flex;align-items:flex-end;justify-content:center;background:none;border:0;padding:0;cursor:default}
+  #tab-abroad .ab-col i{display:block;width:100%;max-width:24px;background:var(--geo-bar);border-radius:4px 4px 0 0}
+  #tab-abroad .ab-col:hover,#tab-abroad .ab-col:focus-visible{background:var(--geo-track);outline:0}
+  #tab-abroad .ab-axis{display:flex;justify-content:space-between;font-size:.68rem;color:var(--cream-dim);margin-top:.35rem}
+  #tab-abroad .ab-tip{position:absolute;top:-4px;transform:translate(-50%,-100%);background:var(--cream);color:var(--bg2);font-size:.7rem;padding:.3rem .55rem;border-radius:5px;white-space:nowrap;pointer-events:none}
+  #tab-abroad .ab-scroll{overflow-x:auto}
+  #tab-abroad table{width:100%;border-collapse:collapse;font-size:.76rem}
+  #tab-abroad th{font-weight:500;font-size:.68rem;color:var(--cream-dim);text-align:right;padding:.4rem .6rem;border-bottom:1px solid var(--border);white-space:nowrap;text-transform:none;letter-spacing:0}
+  #tab-abroad td{padding:.5rem .6rem;border-bottom:1px solid var(--border);text-align:right;font-variant-numeric:tabular-nums;color:var(--cream);white-space:nowrap}
+  #tab-abroad th:first-child,#tab-abroad td:first-child,#tab-abroad .ab-l{text-align:left}
+  #tab-abroad .ab-country{background:none;border:0;padding:0;font:inherit;color:var(--cream);cursor:pointer;text-align:left;font-weight:600}
+  #tab-abroad .ab-country:hover,#tab-abroad .ab-country:focus-visible{text-decoration:underline;text-underline-offset:3px}
+  #tab-abroad .ab-bar{display:block;height:6px;border-radius:0 4px 4px 0;background:var(--geo-bar);margin-top:.3rem;min-width:2px}
+  #tab-abroad .ab-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.1rem .8rem;font-size:.76rem;padding:.3rem 0;color:var(--cream)}
+  #tab-abroad .ab-row>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #tab-abroad .ab-row .ab-bar{grid-column:1/-1;margin-top:.1rem}
+  #tab-abroad .ab-dim{color:var(--cream-dim)}
+  #tab-abroad .ab-box a{color:inherit;text-underline-offset:3px}
+  #tab-abroad .ab-advice{margin:0;padding-left:1.1rem;font-size:.8rem;line-height:1.65;color:var(--cream)}
+  #tab-abroad .ab-visit{padding:.55rem 0;border-bottom:1px solid var(--border);font-size:.76rem;line-height:1.55;color:var(--cream)}
+  #tab-abroad .ab-visit:last-child{border-bottom:0}
+  </style>
+  <div class="admin-section" id="tab-abroad">
+    <div class="ab-head">
+      <div>
+        <h2 style="margin:0;font-size:1.1rem;">🌍 Visitors Abroad</h2>
+        <div class="ab-sub">People outside India who open the website: where they are, what they look at and how far they get. Click a country for its cities, searches and what to improve.</div>
+      </div>
+      <div style="display:flex;gap:.6rem;align-items:center;">
+        <select id="abDays" aria-label="Period" onchange="loadAbroad()">
+          <option value="1">Today</option>
+          <option value="7" selected>Last 7 days</option>
+          <option value="30">Last 30 days</option>
+          <option value="90">Last 90 days</option>
+        </select>
+        <button class="btn-outline" type="button" onclick="loadAbroad()">↻ Refresh</button>
+      </div>
+    </div>
+    <div id="abOut" aria-live="polite"></div>
+    <p class="ab-sub">One visitor = one person on one day; nobody is identified and no IP address is kept. Google, Meta and other robots are left out, so these numbers are far lower than Cloudflare's. Browsers that refuse tracking are not counted, and visitors using a VPN show the VPN's country. Kept for 180 days.</p>
+  </div>
 
   <!-- ═══ INSIGHTS TAB ═══ -->
   <div class="admin-section" id="tab-insights">
@@ -13426,6 +13484,146 @@ async function loadCodBlocklist() {
 }
 // Prepaid cashback (admin-cashback).
 let _cashbackOn = null;
+// ═══ Visitors abroad ═══
+let _abCountry = '', _abRun = 0;
+const abFlag = cc => /^[A-Z]{2}$/.test(cc) ? String.fromCodePoint(...[...cc].map(c => 127397 + c.charCodeAt(0))) + '\u2002' : '';
+const abNum = n => Number(n || 0).toLocaleString('en-IN');
+const abDay = d => new Date(d + 'T00:00:00Z').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+function abPage(path) {
+  if (path === '/') return 'Homepage';
+  let t = path; try { t = decodeURIComponent(path); } catch { /* shown as it is */ }
+  t = t.replace(/^\/product\//, '').replace(/^\/|\/$/g, '').replace(/[-_]+/g, ' ').replace(/\//g, ' › ');
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+const abLink = path => `<a href="${esc(path)}" target="_blank" rel="noopener" title="${esc(abPage(path))}">${esc(abPage(path))}</a>`;
+function abRows(rows, label, empty) {
+  if (!rows || !rows.length) return `<div class="ab-dim" style="font-size:.76rem;">${empty}</div>`;
+  const top = Math.max(...rows.map(r => r.n));
+  return rows.map(r => `<div class="ab-row"><span>${label(r)}</span><span>${abNum(r.n)}</span><i class="ab-bar" style="width:${Math.max(1, r.n / top * 100)}%"></i></div>`).join('');
+}
+function abChange(now, before, complete) {
+  if (!complete) return '<span class="ab-dim">–</span>';
+  if (!before) return now ? 'new' : '<span class="ab-dim">–</span>';
+  const d = Math.round((now - before) / before * 100);
+  return d === 0 ? 'same' : (d > 0 ? '▲ ' : '▼ ') + Math.abs(d) + '%';
+}
+function abChart(d) {
+  const have = new Map(d.days.map(x => [x.day, x.n])), list = [];
+  const start = d.since && d.since > d.from ? d.since : d.from;
+  for (let t = Date.parse(start + 'T00:00:00Z'); t <= Date.parse(d.to + 'T00:00:00Z'); t += 86400000) {
+    const day = new Date(t).toISOString().slice(0, 10);
+    list.push({ day, n: have.get(day) || 0 });
+  }
+  if (list.length < 2) return '';
+  const top = Math.max(1, ...list.map(x => x.n));
+  return `<div class="ab-box" style="margin-bottom:.8rem;"><h3>Visitors per day</h3><div class="ab-chart">`
+    + list.map(x => `<button type="button" class="ab-col" data-tip="${abDay(x.day)}: ${abNum(x.n)} visitor${x.n === 1 ? '' : 's'}" aria-label="${abDay(x.day)}: ${x.n} visitors"><i style="height:${x.n ? Math.max(2, x.n / top * 100) : 0}%"></i></button>`).join('')
+    + `</div><div class="ab-axis"><span>${abDay(list[0].day)}</span><span>Busiest day: ${abNum(top)}</span><span>${abDay(list[list.length - 1].day)}</span></div></div>`;
+}
+function abTips(root) {
+  root.querySelectorAll('.ab-col').forEach(col => {
+    const chart = col.parentNode;
+    const show = () => {
+      chart.querySelector('.ab-tip')?.remove();
+      const tip = document.createElement('div');
+      tip.className = 'ab-tip'; tip.textContent = col.dataset.tip;
+      chart.appendChild(tip);
+      const half = tip.offsetWidth / 2, x = col.offsetLeft + col.offsetWidth / 2;
+      tip.style.left = Math.min(Math.max(x, half), chart.clientWidth - half) + 'px';
+    };
+    const hide = () => chart.querySelector('.ab-tip')?.remove();
+    col.addEventListener('mouseenter', show); col.addEventListener('focus', show);
+    col.addEventListener('mouseleave', hide); col.addEventListener('blur', hide);
+  });
+}
+function abVisits(list, withCountry) {
+  if (!list.length) return '<div class="ab-dim" style="font-size:.76rem;">No visits yet.</div>';
+  return list.map(v => {
+    const place = [v.city, v.region !== v.city ? v.region : '', withCountry ? v.name : ''].filter(Boolean).join(', ') || v.name;
+    const got = v.ordered ? 'Ordered' : v.checkout ? 'Reached checkout' : v.cart ? 'Added to cart' : '';
+    return `<div class="ab-visit"><strong>${abFlag(v.cc)}${esc(place)}</strong>${got ? ' · ' + got : ''}<br>`
+      + `<span class="ab-dim">${new Date(v.last_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' })} · ${esc(v.device || '')} · ${esc(v.src || '')} · ${abNum(v.views)} page${v.views === 1 ? '' : 's'}</span><br>`
+      + v.trail.slice(0, 6).map(abLink).join(' → ') + (v.trail.length > 6 ? ` → ${v.trail.length - 6} more` : '') + '</div>';
+  }).join('');
+}
+const abTerm = r => esc(r.q) + (r.none ? ` <span class="ab-dim">· ${r.none >= r.n ? 'nothing found' : 'nothing found ' + r.none + '×'}</span>` : '');
+function abHours(rows) {
+  if (!rows || !rows.length) return '';
+  const n = Array(24).fill(0); rows.forEach(r => { n[r.hour] = r.n; });
+  let best = 0, sum = -1;
+  for (let h = 0; h < 24; h++) { const s = n[h] + n[(h + 1) % 24] + n[(h + 2) % 24]; if (s > sum) { sum = s; best = h; } }
+  const name = h => new Date(Date.UTC(2026, 0, 1, h % 24)).toLocaleTimeString('en-IN', { hour: 'numeric', timeZone: 'UTC' });
+  return `${name(best)} – ${name(best + 3)}`;
+}
+function abTiles(list) { return '<div class="ab-tiles">' + list.map(([k, v, sub]) => `<div class="ab-tile"><span>${k}</span><b>${v}</b><span>${sub || '&nbsp;'}</span></div>`).join('') + '</div>'; }
+function abOpen(cc) { _abCountry = cc; loadAbroad(); }
+async function loadAbroad() {
+  const out = document.getElementById('abOut');
+  if (!out) return;
+  const run = ++_abRun, days = document.getElementById('abDays').value;
+  out.style.opacity = '.55';
+  if (!out.innerHTML) out.innerHTML = '<div class="ab-dim">Loading…</div>';
+  try {
+    const res = await adminFetch('/.netlify/functions/admin-visitors?days=' + days + (_abCountry ? '&cc=' + _abCountry : ''));
+    const d = await res.json().catch(() => ({}));
+    if (run !== _abRun) return;
+    if (!res.ok) throw new Error(d.error || ('HTTP ' + res.status));
+    out.innerHTML = _abCountry ? abOne(d) : abAll(d);
+    abTips(out);
+  } catch (e) { if (run === _abRun) out.innerHTML = `<div class="ab-box">Could not load: ${esc(e.message)}</div>`; }
+  finally { if (run === _abRun) out.style.opacity = ''; }
+}
+// Only compare with the period before when recording already covered all of it.
+function abComplete(d) { return !!d.since && Date.parse(d.since) <= Date.parse(d.from) - d.period * 86400000; }
+function abNote(d) {
+  return (d.since && d.since > d.from ? `<p class="ab-sub" style="margin:0 0 .8rem;">Recording began on ${abDay(d.since)}, so there is nothing before that.</p>` : '')
+    + (d.orders_error ? `<p class="ab-sub" style="margin:0 0 .8rem;">Orders could not be read: ${esc(d.orders_error)}</p>` : '');
+}
+function abAll(d) {
+  const sum = k => d.countries.reduce((n, c) => n + Number(c[k] || 0), 0), total = sum('visitors'), full = abComplete(d);
+  if (!d.countries.length) return abNote(d) + '<div class="ab-box">No visitors from abroad recorded in this period yet.</div>';
+  const top = Math.max(1, ...d.countries.map(c => c.visitors));
+  const pct = n => total ? Math.round(n / total * 100) + '% of visitors' : '';
+  return abNote(d) + abTiles([
+    ['Visitors abroad', abNum(total), full ? abChange(total, d.before_total, true) + ' on the period before' : ''],
+    ['Countries', abNum(d.countries.filter(c => c.visitors).length)],
+    ['Added to cart', abNum(sum('cart')), pct(sum('cart'))],
+    ['Reached checkout', abNum(sum('checkout')), pct(sum('checkout'))],
+    ['Orders sent abroad', abNum(sum('orders')), '₹' + abNum(sum('orders_rs'))],
+  ]) + abChart(d)
+    + `<div class="ab-box"><h3>By country</h3><div class="ab-scroll"><table><thead><tr><th>Country</th><th>Visitors</th><th>Change</th><th>Pages each</th><th>Added to cart</th><th>Reached checkout</th><th>Ordered on the site</th><th>Orders sent there</th><th class="ab-l">Delivery</th></tr></thead><tbody>`
+    + d.countries.map(c => `<tr><td style="min-width:170px;"><button type="button" class="ab-country" onclick="abOpen('${esc(c.cc)}')">${abFlag(c.cc)}${esc(c.name)}</button><i class="ab-bar" style="width:${c.visitors / top * 100}%"></i></td>`
+      + `<td>${abNum(c.visitors)}</td><td>${abChange(c.visitors, c.before, full)}</td><td>${c.visitors ? (c.views / c.visitors).toFixed(1) : '–'}</td><td>${abNum(c.cart)}</td><td>${abNum(c.checkout)}</td><td>${abNum(c.ordered)}</td>`
+      + `<td>${c.orders ? `${abNum(c.orders)} · ₹${abNum(c.orders_rs)}` : '0'}</td><td class="ab-l">${c.delivers ? `₹${abNum(c.ship_rs)} for one book` : '<span class="ab-dim">Not offered</span>'}</td></tr>`).join('')
+    + '</tbody></table></div></div>'
+    + '<div class="ab-grid">'
+    + `<div class="ab-box"><h3>Pages they open</h3>${abRows(d.pages.slice(0, 12), r => abLink(r.path), 'No pages yet.')}</div>`
+    + `<div class="ab-box"><h3>What they search for</h3>${abRows(d.terms.slice(0, 12), abTerm, 'No searches yet.')}</div>`
+    + `<div class="ab-box"><h3>How they found you</h3>${abRows(d.sources, r => esc(r.k), 'Nothing yet.')}</div></div>`
+    + `<div class="ab-box" style="margin-top:.8rem;"><h3>Latest visits</h3>${abVisits(d.recent.slice(0, 20), true)}</div>`
+    + (d.servers ? `<p class="ab-sub">Another ${abNum(d.servers)} visit${d.servers === 1 ? '' : 's'} came from data centres or VPN servers and ${d.servers === 1 ? 'is' : 'are'} not counted above.</p>` : '');
+}
+function abOne(d) {
+  const c = d.country, full = abComplete(d), busy = abHours(d.hours);
+  return `<button class="btn-outline" type="button" onclick="abOpen('')" style="margin-bottom:.9rem;">← All countries</button>`
+    + `<h2 style="margin:0 0 .8rem;font-size:1.2rem;">${abFlag(c.cc)}${esc(c.name)}</h2>` + abNote(d)
+    + abTiles([
+      ['Visitors', abNum(c.visitors), full ? abChange(c.visitors, c.before, true) + ' on the period before' : ''],
+      ['Added to cart', abNum(c.cart)], ['Reached checkout', abNum(c.checkout)], ['Ordered on the site', abNum(c.ordered)],
+      ['Orders sent there', abNum(c.orders), c.orders ? '₹' + abNum(c.orders_rs) : ''],
+      ['Delivery', c.delivers ? '₹' + abNum(c.ship_rs) : 'Not offered', c.delivers ? 'for one book' : ''],
+    ])
+    + `<div class="ab-box" style="margin-bottom:.8rem;"><h3>What this suggests</h3><ul class="ab-advice">${d.advice.map(a => `<li>${esc(a)}</li>`).join('')}</ul></div>`
+    + abChart(d)
+    + '<div class="ab-grid" style="margin-top:0;">'
+    + `<div class="ab-box"><h3>Cities</h3>${abRows(d.cities, r => esc(r.city) + (r.region && r.region !== r.city ? ` <span class="ab-dim">${esc(r.region)}</span>` : ''), 'No cities yet.')}</div>`
+    + `<div class="ab-box"><h3>Pages they open</h3>${abRows(d.pages.slice(0, 15), r => abLink(r.path), 'No pages yet.')}</div>`
+    + `<div class="ab-box"><h3>What they search for</h3>${abRows(d.terms.slice(0, 15), abTerm, 'No searches yet.')}</div>`
+    + `<div class="ab-box"><h3>How they found you</h3>${abRows(d.sources, r => esc(r.k), 'Nothing yet.')}</div>`
+    + `<div class="ab-box"><h3>Device</h3>${abRows(d.devices, r => esc(r.k), 'Nothing yet.')}${busy && c.visitors >= 10 ? `<p class="ab-sub" style="margin-top:.8rem;">Busiest time there: <strong style="color:var(--cream);">${busy}</strong> (their local time)</p>` : ''}</div></div>`
+    + `<div class="ab-box" style="margin-top:.8rem;"><h3>Latest visits</h3>${abVisits(d.recent.slice(0, 20), false)}</div>`;
+}
+
 async function loadCashback() {
   const st = document.getElementById('cashbackState'), out = document.getElementById('cashbackStats'), btn = document.getElementById('cashbackToggle');
   if (!out) return;
@@ -21763,7 +21961,7 @@ async function savePromotionAdmin() {
 async function promotionAction(id,action){if(action==='end'&&!confirm('End this promotion now?'))return;const r=await adminFetch('/.netlify/functions/admin-promotions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,action})});const d=await r.json().catch(()=>({}));if(!r.ok)return alert(d.error||'Could not update');promotionRows=d.promotions||[];renderPromotionsAdmin();}
 async function deletePromotionAdmin(id){if(!confirm('Permanently delete this promotion? Use End if you want to preserve its history.'))return;const r=await adminFetch('/.netlify/functions/admin-promotions?id='+encodeURIComponent(id),{method:'DELETE'});const d=await r.json().catch(()=>({}));if(!r.ok)return alert(d.error||'Could not delete');promotionRows=d.promotions||[];renderPromotionsAdmin();}
 
-const TABS = ['orders','tools','create','products','deleted','inventory','ebooks','bundles','coupons','titlealerts','paylater','copyright','promotions','reels','banners','abandoned','reviews','replacements','missingbooks','returns','tickets','notpicked','ndr','npcancelled','rtorefunds','botinbox','bookreq','bestsellers','readinglists','insights','feedback','bugs','inkai','bot','recover','reports','profit','adminaccess'];
+const TABS = ['orders','tools','create','products','deleted','inventory','ebooks','bundles','coupons','titlealerts','paylater','copyright','promotions','reels','banners','abandoned','reviews','replacements','missingbooks','returns','tickets','notpicked','ndr','npcancelled','rtorefunds','botinbox','bookreq','bestsellers','readinglists','insights','abroad','feedback','bugs','inkai','bot','recover','reports','profit','adminaccess'];
 let adminTabInitialized = false;
 
 function activeAdminTabName() {
@@ -22989,6 +23187,7 @@ function switchTab(tab, pushState = true) {
   if (tab === 'bestsellers' && _authed && adminRole === 'owner') loadBestsellers();
   if (tab === 'readinglists' && _authed && adminRole === 'owner') loadReadingLists();
   if (tab === 'bot' && _authed) { loadBotSettings(); loadInkAiQuestions(false); }
+  if (tab === 'abroad' && _authed && adminRole === 'owner') loadAbroad();
   if (tab === 'feedback' && _authed) loadSiteFeedback();
   if (tab === 'bugs' && _authed) loadBugReports();
   if (tab === 'reports') initReports();

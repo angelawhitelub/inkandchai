@@ -31,6 +31,7 @@ async function record(event,body) {
   if(!(await gate.json()).allowed)return {statusCode:429};
   const id=createHash('sha256').update(body.id+':'+body.kind).digest('hex');
   await kv.put(PREFIX+item.at.slice(0,10)+':'+id,'1',{metadata:item,expirationTtl:RETENTION});
+  await require('./visitor-log').noteSearch(event.headers,item);   // from abroad: also kept by country
   return {statusCode:204};
 }
 function aggregate(events) {
