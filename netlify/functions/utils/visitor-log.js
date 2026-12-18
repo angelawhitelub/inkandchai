@@ -10,6 +10,15 @@
  * (worker/visitor-log.js), without the IP address; read by admin-visitors.
  *
  * COUNTED: a real browser, outside India, that ran the page's script.
+ *
+ * LIKELY VPN (owner, 18 Dec 2026). A VPN changes the internet address but not
+ * the device's clock, so a visit is marked when the device is set to another
+ * country's time AND that time differs from the time where the connection is.
+ * On an ordinary network it may be a traveller whose clock is still on home
+ * time: it stays in the country's numbers too. An Indian connection is recorded
+ * only for this: a device on foreign time behind a data-centre or VPN network
+ * (an Indian home line with a wrongly set computer clock is not a VPN).
+ *
  * NOT COUNTED: search and ad crawlers (most of the "United States" traffic in
  * Cloudflare's own charts). Data-centre and VPN networks are kept apart: they
  * are mostly automated, and a VPN's country is not the person's. A browser that
@@ -18,13 +27,14 @@
  */
 const bindings = require('../../../worker/shims/runtime-bindings');
 const { isCrawler, cleanCountry } = require('./currency');
+const { countryOfZone, zonesOf, offsetAt } = require('./timezones');
 
 const HOSTING_ASN = new Set([16509, 14618, 14061, 16276, 24940, 63949, 20473, 31898, 45102, 37963, 132203, 139341, 45090, 51167, 136907, 55990,
   9009, 60068, 212238, 60781, 28753, 12876, 8560, 36352, 62240, 141995, 40021, 202425, 46606]);
 // Cloudflare, Fastly and Akamai stay out of both lists: iPhones on iCloud
 // Private Relay come through them, with their own country kept.
 const HOSTING_ORG = /hosting|\bhost\b|cloud(?!flare)|data ?cent(?:er|re)|datacamp|\bserver|\bvpn\b|\bvps\b|colo(?:cation|\b)|amazon|digitalocean|hetzner|\bovh|linode|leaseweb|contabo|vultr|alibaba|tencent|aceville|zenlayer|byteplus/i;
-const EVENTS = new Set(['view', 'cart', 'checkout', 'ordered']);
+const EVENTS = new Set(['view', 'cart', 'checkout', 'ordered', 'act']);   // act: touched, scrolled or typed
 const IST = 5.5 * 3600000;
 const istDay = (t) => new Date(t + IST).toISOString().slice(0, 10);
 
@@ -70,16 +80,29 @@ function whoOf(ip, ua) {
   return `${s.includes(':') ? s.split(':').slice(0, 4).join(':') : s}|${String(ua || '').slice(0, 300)}`;
 }
 
+/** The country the device's clock is set to when it contradicts the connection's, else ''. */
+function clockCountry(zone, cc, hereZone, now) {
+  const home = countryOfZone(zone);
+  if (!home || home === cc) return '';
+  const at = offsetAt(zone, now);
+  if (at === null) return '';
+  const here = (hereZone ? [hereZone] : zonesOf(cc)).map((z) => offsetAt(z, now)).filter((x) => x !== null);
+  return here.length && !here.includes(at) ? home : '';
+}
+
 /** The row to keep for one beacon, or null when it does not count. */
 function describeVisit({ cf = {}, headers, body, now = Date.now() }) {
   const ua = headers.get('user-agent') || '';
   const cc = cleanCountry(cf.country || headers.get('cf-ipcountry'));
-  if (!cc || cc === 'IN' || isCrawler(ua, cf.asn)) return null;
+  if (!cc || isCrawler(ua, cf.asn)) return null;
   let b;
   try { b = JSON.parse(body); } catch { return null; }
   if (!b || typeof b !== 'object' || !EVENTS.has(b.e)) return null;
   const path = cleanPath(b.p);
   if (!path) return null;
+  const net = HOSTING_ASN.has(Number(cf.asn)) || HOSTING_ORG.test(String(cf.asOrganization || '')) ? 1 : 0;
+  const home = clockCountry(String(b.z || '').slice(0, 60), cc, cf.timezone, now);
+  if (cc === 'IN' && !(net && home)) return null;
   const text = (v, n) => String(v || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, n);
   const lang = /^[a-z]{2,3}/.exec(String(headers.get('accept-language') || '').toLowerCase());
   return {
@@ -88,7 +111,7 @@ function describeVisit({ cf = {}, headers, body, now = Date.now() }) {
       day: istDay(now), at: now, ev: b.e, path, checkout: /^\/checkout(\/|$)/.test(path) ? 1 : 0,
       cc, region: text(cf.region, 60), city: text(cf.city, 60), device: deviceOf(ua), src: sourceOf(b.r, b.t),
       lang: lang ? lang[0] : '', hour: cf.timezone ? localHour(cf.timezone, now) : null,
-      net: HOSTING_ASN.has(Number(cf.asn)) || HOSTING_ORG.test(String(cf.asOrganization || '')) ? 1 : 0,
+      net, home,
     },
   };
 }
@@ -138,4 +161,4 @@ async function report(days, cc, now = Date.now()) {
   return { ...r, from, to };
 }
 
-module.exports = { describeVisit, handle, noteSearch, report, cleanPath, sourceOf, deviceOf, whoOf, istDay, HOSTING_ASN };
+module.exports = { describeVisit, clockCountry, handle, noteSearch, report, cleanPath, sourceOf, deviceOf, whoOf, istDay, HOSTING_ASN };

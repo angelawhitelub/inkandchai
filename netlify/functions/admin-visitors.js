@@ -2,6 +2,7 @@
  * Admin: visitors from outside India (utils/visitor-log). Owner only, read-only.
  *   GET ?days=7            -> every country, against the same number of days before
  *   GET ?days=30&cc=GB     -> one country: cities, pages, searches, sources, hours
+ * Both carry `vpn`: visits whose device clock contradicts the connection.
  * Orders are the international orders sent to each country in that time (not
  * "ordered by a visitor there": someone in Dubai may send a book to Delhi;
  * those show as `ordered` on the visits).
@@ -76,6 +77,8 @@ function dress(c, orders) {
   return { ...c, name: countryName(c.cc), delivers: !!to, ship_rs: to ? intl.internationalShipping(c.cc) : null, orders: o.n, orders_rs: o.rs };
 }
 
+const withNames = (v) => ({ ...v, name: countryName(v.cc), home_name: v.home ? countryName(v.home) : '', trail: String(v.trail || '').split('\n').filter(Boolean) });
+
 async function loadOrders(db, since) {
   const { data, error } = await db.from('orders').select('status, amount_paise, customer_address, cart_items')
     .gte('created_at', since).not('cart_items->0->>_ship_country', 'is', null).limit(1000);
@@ -106,7 +109,8 @@ exports.handler = async (event) => {
     const one = cc ? (countries[0] || dress({ cc, visitors: 0, views: 0, one_page: 0, cart: 0, checkout: 0, ordered: 0, before: 0, last_at: null }, orders)) : null;
     return json(200, {
       ...r, period: days, countries, orders_error: ordersError || undefined,
-      recent: r.recent.map((v) => ({ ...v, name: countryName(v.cc), trail: String(v.trail || '').split('\n').filter(Boolean) })),
+      recent: r.recent.map(withNames),
+      vpn: { groups: r.vpn.groups.map((g) => ({ ...g, name: countryName(g.cc), home_name: countryName(g.home) })), visits: r.vpn.visits.map(withNames) },
       ...(one ? { country: one, advice: adviceFor(one, r.terms) } : {}),
     });
   } catch (e) { return json(502, { error: `Visitor report could not be read: ${e.message}` }); }

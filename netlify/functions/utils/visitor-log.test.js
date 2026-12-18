@@ -148,5 +148,74 @@ test('wired up: route, binding, export and page script', () => {
   assert.match(read('wrangler.toml'), /"\/visit-log"/);
   assert.match(read('wrangler.toml'), /new_sqlite_classes = \["VisitorLog"\]/);
   assert.match(read('worker/index.js'), /export \{ VisitorLog \}/);
-  assert.match(read('public/js/currency.js'), /viewer\.country === 'IN'.*return/);
+  assert.match(read('public/js/currency.js'), /viewer\.country === 'IN' && HOME_CLOCK\.test\(zone\)\) return/);
+});
+
+// ── Likely VPN (owner, 18 Dec 2026: "yes add the likely vpn section") ───────
+const NY = { country: 'US', city: 'New York', region: 'New York', timezone: 'America/New_York', asn: 9009, asOrganization: 'M247 Europe SRL' };
+const MUM = { country: 'IN', city: 'Mumbai', region: 'Maharashtra', timezone: 'Asia/Kolkata', asn: 9009, asOrganization: 'M247 Europe SRL' };
+
+test('a device clock that contradicts the connection marks a likely VPN; a harmless difference does not', () => {
+  const home = (cf, z) => { const d = describe(cf, beacon({ z })); return d && d.row.home; };
+  assert.equal(home(NY, 'Asia/Calcutta'), 'IN', "Chrome's old name for India time");
+  assert.equal(home(NY, 'Asia/Kolkata'), 'IN');
+  assert.equal(home(NY, 'America/New_York'), '');
+  assert.equal(home(NY, 'America/Los_Angeles'), '', 'another zone of the same country');
+  assert.equal(home(NY, 'America/Toronto'), '', 'same time of day: the clock gives nothing away');
+  assert.equal(home({ ...GB, country: 'SG', timezone: 'Asia/Singapore' }, 'Asia/Shanghai'), '');
+  for (const z of ['UTC', 'Etc/GMT+5', 'GMT', '', undefined, 'Not/AZone', '<b>']) assert.equal(home(NY, z), '', String(z));
+  assert.equal(home({ ...NY, timezone: undefined }, 'Asia/Kolkata'), 'IN', "without the connection's own zone, its country's zones are used");
+});
+
+test('an Indian connection is kept only as a likely VPN, never for an ordinary Indian visitor', () => {
+  assert.equal(describe(MUM, beacon({ z: 'Europe/London' })).row.home, 'GB');
+  assert.equal(describe(MUM, beacon({ z: 'Asia/Kolkata' })), null);
+  assert.equal(describe(MUM, beacon()), null);
+  const jio = { ...MUM, asn: 55836, asOrganization: 'Reliance Jio Infocomm Limited' };
+  assert.equal(describe(jio, beacon({ z: 'America/Los_Angeles' })), null, 'a computer with its clock set wrong, on a home line');
+  assert.equal(describe(MUM, beacon({ z: 'Europe/London' }), H({ 'user-agent': 'Googlebot/2.1' })), null);
+});
+
+test('the Likely VPN section: people on VPN networks once they touch the page, travellers at once, robots never', async () => {
+  await withLog(async ({ see }) => {
+    const ip = (n) => H({ 'cf-connecting-ip': `10.0.0.${n}` });
+    // 1: India time on a US VPN, touches the page, reaches checkout
+    await see(NY, beacon({ p: '/', z: 'Asia/Calcutta' }), ip(1));
+    await see(NY, beacon({ e: 'act', p: '/', z: 'Asia/Calcutta' }), ip(1));
+    await see(NY, beacon({ p: '/checkout/', z: 'Asia/Calcutta' }), ip(1));
+    // 2: same, but never touches anything: cannot be told from a robot
+    await see(NY, beacon({ p: '/', z: 'Asia/Calcutta' }), ip(2));
+    // 3: UK time on a VPN set to India
+    await see(MUM, beacon({ p: '/books/', z: 'Europe/London' }), ip(3));
+    await see(MUM, beacon({ e: 'act', p: '/books/', z: 'Europe/London' }), ip(3));
+    // 4: India time on an ordinary UK line: a traveller, or a VPN not on the list
+    await see(GB, beacon({ p: '/', z: 'Asia/Kolkata' }), ip(4));
+    // 5: robot in an Indian data centre on foreign time
+    await see(MUM, beacon({ p: '/', z: 'America/Chicago' }), ip(5));
+
+    const all = await v.report(1, '', NOW);
+    assert.deepEqual(all.vpn.groups.map((g) => [g.home, g.cc, g.n, g.shared, g.checkout]), [['GB', 'IN', 1, 1, 0], ['IN', 'GB', 1, 0, 0], ['IN', 'US', 1, 1, 1]]);
+    assert.equal(all.vpn.visits.length, 3);
+    assert.deepEqual(all.countries.map((c) => [c.cc, c.visitors]), [['GB', 1]], 'India and VPN networks stay out of the countries');
+    assert.equal(all.recent[0].home, 'IN');
+    assert.equal(all.servers, 1, 'only the untouched US visit');
+    assert.ok(!all.pages.some((p) => p.path === '/books/'));
+    // A country's page shows VPN visits that point to it either way.
+    assert.deepEqual((await v.report(1, 'GB', NOW)).vpn.groups.map((g) => [g.home, g.cc]), [['GB', 'IN'], ['IN', 'GB']]);
+    assert.deepEqual((await v.report(1, 'US', NOW)).vpn.groups.map((g) => [g.home, g.cc]), [['IN', 'US']]);
+  });
+});
+
+test('a store made before the VPN columns existed is upgraded and keeps its visits', async () => {
+  const { VisitorLog } = await import('../../../worker/visitor-log.js');
+  const db = new DatabaseSync(':memory:');
+  db.exec(`CREATE TABLE visit (day TEXT NOT NULL, vid TEXT NOT NULL, cc TEXT NOT NULL, region TEXT, city TEXT, device TEXT, src TEXT, lang TEXT,
+    hour INTEGER, net INTEGER NOT NULL DEFAULT 0, first_at INTEGER NOT NULL, last_at INTEGER NOT NULL, views INTEGER NOT NULL DEFAULT 0, cart INTEGER NOT NULL DEFAULT 0,
+    checkout INTEGER NOT NULL DEFAULT 0, ordered INTEGER NOT NULL DEFAULT 0, trail TEXT NOT NULL DEFAULT '', PRIMARY KEY (day, vid));
+    INSERT INTO visit (day, vid, cc, city, first_at, last_at, views, trail) VALUES ('2026-12-18', 'old', 'TH', 'Surat Thani', 1, 1, 1, '/')`);
+  const sql = { exec: (q, ...a) => { const st = db.prepare(q); const rows = /^\s*SELECT/i.test(q) ? st.all(...a) : (st.run(...a), []); return { toArray: () => rows }; } };
+  for (let i = 0; i < 2; i++) {   // every restart runs it again
+    const r = new VisitorLog({ storage: { sql } }).report({ from: '2026-12-18', to: '2026-12-18', prev: '2026-12-17' });
+    assert.deepEqual([r.countries[0].cc, r.countries[0].visitors, r.recent[0].home, r.vpn.groups.length], ['TH', 1, '', 0]);
+  }
 });

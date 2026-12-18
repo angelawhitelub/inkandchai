@@ -3941,7 +3941,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
       </div>
     </div>
     <div id="abOut" aria-live="polite"></div>
-    <p class="ab-sub">One visitor = one person on one day; nobody is identified and no IP address is kept. Google, Meta and other robots are left out, so these numbers are far lower than Cloudflare's. Browsers that refuse tracking are not counted, and visitors using a VPN show the VPN's country. Kept for 180 days.</p>
+    <p class="ab-sub">One visitor = one person on one day; nobody is identified and no IP address is kept. Google, Meta and other robots are left out, so these numbers are far lower than Cloudflare's. Browsers that refuse tracking are not counted. Likely VPN visits on ordinary networks are also counted under the country their connection shows; those on VPN networks are only in the Likely VPN section. Kept for 180 days.</p>
   </div>
 
   <!-- ═══ INSIGHTS TAB ═══ -->
@@ -13538,13 +13538,13 @@ function abTips(root) {
 }
 function abVisits(list, withCountry) {
   if (!list.length) return '<div class="ab-dim" style="font-size:.76rem;">No visits yet.</div>';
-  return list.map(v => {
-    const place = [v.city, v.region !== v.city ? v.region : '', withCountry ? v.name : ''].filter(Boolean).join(', ') || v.name;
+  return list.map(v => abVisit(v, abFlag(v.cc) + esc([v.city, v.region !== v.city ? v.region : '', withCountry ? v.name : ''].filter(Boolean).join(', ') || v.name), v.home ? `Device on ${esc(v.home_name)} time · ` : '')).join('');
+}
+function abVisit(v, title, note) {
     const got = v.ordered ? 'Ordered' : v.checkout ? 'Reached checkout' : v.cart ? 'Added to cart' : '';
-    return `<div class="ab-visit"><strong>${abFlag(v.cc)}${esc(place)}</strong>${got ? ' · ' + got : ''}<br>`
-      + `<span class="ab-dim">${new Date(v.last_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' })} · ${esc(v.device || '')} · ${esc(v.src || '')} · ${abNum(v.views)} page${v.views === 1 ? '' : 's'}</span><br>`
+    return `<div class="ab-visit"><strong>${title}</strong>${got ? ' · ' + got : ''}<br>`
+      + `<span class="ab-dim">${note}${new Date(v.last_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' })} · ${esc(v.device || '')} · ${esc(v.src || '')} · ${abNum(v.views)} page${v.views === 1 ? '' : 's'}</span><br>`
       + v.trail.slice(0, 6).map(abLink).join(' → ') + (v.trail.length > 6 ? ` → ${v.trail.length - 6} more` : '') + '</div>';
-  }).join('');
 }
 const abTerm = r => esc(r.q) + (r.none ? ` <span class="ab-dim">· ${r.none >= r.n ? 'nothing found' : 'nothing found ' + r.none + '×'}</span>` : '');
 function abHours(rows) {
@@ -13555,7 +13555,22 @@ function abHours(rows) {
   const name = h => new Date(Date.UTC(2026, 0, 1, h % 24)).toLocaleTimeString('en-IN', { hour: 'numeric', timeZone: 'UTC' });
   return `${name(best)} – ${name(best + 3)}`;
 }
+// Likely VPN: the connection is in one country, the device's clock is on another's time.
+function abVpn(d) {
+  const v = d.vpn || { groups: [], visits: [] }, total = v.groups.reduce((n, g) => n + g.n, 0);
+  const flag = (cc, name) => `${abFlag(cc)}${esc(name)}`;
+  return `<div class="ab-box" style="margin-top:.8rem;"><h3>Likely VPN${total ? ` · ${abNum(total)} visitor${total === 1 ? '' : 's'}` : ''}</h3>`
+    + `<p class="ab-sub" style="margin:0 0 .7rem;">The connection is in one country but the device's clock is set to another country's time. A good guess, not proof.</p>`
+    + (total ? `<div class="ab-scroll"><table><thead><tr><th>Device is on</th><th class="ab-l">Connection shows</th><th>Visitors</th><th>Added to cart</th><th>Reached checkout</th><th>Ordered on the site</th></tr></thead><tbody>`
+      + v.groups.map(g => `<tr><td>${flag(g.home, g.home_name)} time</td><td class="ab-l">${flag(g.cc, g.name)}</td><td>${abNum(g.n)}</td><td>${abNum(g.cart)}</td><td>${abNum(g.checkout)}</td><td>${abNum(g.ordered)}</td></tr>`).join('')
+      + '</tbody></table></div>'
+      + v.visits.slice(0, 15).map(x => abVisit(x, `${flag(x.home, x.home_name)} time`, `Connection: ${esc([x.city, x.name].filter(Boolean).join(', '))} · ${x.net ? 'VPN or data-centre network' : 'ordinary network, so this may be a traveller'} · `)).join('')
+      : '<div class="ab-dim" style="font-size:.76rem;">None in this period.</div>') + '</div>';
+}
 function abTiles(list) { return '<div class="ab-tiles">' + list.map(([k, v, sub]) => `<div class="ab-tile"><span>${k}</span><b>${v}</b><span>${sub || '&nbsp;'}</span></div>`).join('') + '</div>'; }
+function abServers(d) {
+  return d.servers ? `<p class="ab-sub">Another ${abNum(d.servers)} visit${d.servers === 1 ? '' : 's'} came from data centres or VPN servers with nothing to tell a person from a robot, and ${d.servers === 1 ? 'is' : 'are'} not counted above.</p>` : '';
+}
 function abOpen(cc) { _abCountry = cc; loadAbroad(); }
 async function loadAbroad() {
   const out = document.getElementById('abOut');
@@ -13581,7 +13596,7 @@ function abNote(d) {
 }
 function abAll(d) {
   const sum = k => d.countries.reduce((n, c) => n + Number(c[k] || 0), 0), total = sum('visitors'), full = abComplete(d);
-  if (!d.countries.length) return abNote(d) + '<div class="ab-box">No visitors from abroad recorded in this period yet.</div>';
+  if (!d.countries.length) return abNote(d) + '<div class="ab-box">No visitors from abroad recorded in this period yet.</div>' + abVpn(d) + abServers(d);
   const top = Math.max(1, ...d.countries.map(c => c.visitors));
   const pct = n => total ? Math.round(n / total * 100) + '% of visitors' : '';
   return abNote(d) + abTiles([
@@ -13600,8 +13615,8 @@ function abAll(d) {
     + `<div class="ab-box"><h3>Pages they open</h3>${abRows(d.pages.slice(0, 12), r => abLink(r.path), 'No pages yet.')}</div>`
     + `<div class="ab-box"><h3>What they search for</h3>${abRows(d.terms.slice(0, 12), abTerm, 'No searches yet.')}</div>`
     + `<div class="ab-box"><h3>How they found you</h3>${abRows(d.sources, r => esc(r.k), 'Nothing yet.')}</div></div>`
-    + `<div class="ab-box" style="margin-top:.8rem;"><h3>Latest visits</h3>${abVisits(d.recent.slice(0, 20), true)}</div>`
-    + (d.servers ? `<p class="ab-sub">Another ${abNum(d.servers)} visit${d.servers === 1 ? '' : 's'} came from data centres or VPN servers and ${d.servers === 1 ? 'is' : 'are'} not counted above.</p>` : '');
+    + abVpn(d)
+    + `<div class="ab-box" style="margin-top:.8rem;"><h3>Latest visits</h3>${abVisits(d.recent.slice(0, 20), true)}</div>` + abServers(d);
 }
 function abOne(d) {
   const c = d.country, full = abComplete(d), busy = abHours(d.hours);
@@ -13621,6 +13636,7 @@ function abOne(d) {
     + `<div class="ab-box"><h3>What they search for</h3>${abRows(d.terms.slice(0, 15), abTerm, 'No searches yet.')}</div>`
     + `<div class="ab-box"><h3>How they found you</h3>${abRows(d.sources, r => esc(r.k), 'Nothing yet.')}</div>`
     + `<div class="ab-box"><h3>Device</h3>${abRows(d.devices, r => esc(r.k), 'Nothing yet.')}${busy && c.visitors >= 10 ? `<p class="ab-sub" style="margin-top:.8rem;">Busiest time there: <strong style="color:var(--cream);">${busy}</strong> (their local time)</p>` : ''}</div></div>`
+    + (d.vpn && d.vpn.groups.length ? abVpn(d) : '')
     + `<div class="ab-box" style="margin-top:.8rem;"><h3>Latest visits</h3>${abVisits(d.recent.slice(0, 20), false)}</div>`;
 }
 

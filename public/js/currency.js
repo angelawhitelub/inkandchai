@@ -180,8 +180,12 @@
   // ── Visits from abroad, for the admin's country report ─────────────────────
   // Anonymous: the page's path, and whether a book went into the cart or an
   // order was placed. No cookie, no id; the server keeps no IP address either
-  // (utils/visitor-log.js). Nothing is sent for visitors in India.
-  var told = false, had = 0, ordered = false;
+  // (utils/visitor-log.js). Nothing is sent for visitors in India, unless the
+  // device's clock is on another country's time: likely a VPN set to India.
+  var told = false, had = 0, ordered = false, zone = '';
+  try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { zone = ''; }
+  var HOME_CLOCK = /^$|^Asia\/(Kolkata|Calcutta)$|^(UTC|GMT)$|^Etc\//;
+  var ACTS = ['pointerdown', 'touchstart', 'wheel', 'keydown'];
   function cartCount() {
     try {
       return (JSON.parse(ls('localStorage', 'akshar_cart') || '[]') || [])
@@ -191,7 +195,7 @@
   function tell(what, more) {
     try {
       var d = more || {};
-      d.e = what; d.p = location.pathname;
+      d.e = what; d.p = location.pathname; d.z = zone;
       navigator.sendBeacon('/visit-log', JSON.stringify(d));
     } catch (e) { /* statistics only */ }
   }
@@ -202,8 +206,13 @@
     var done = document.getElementById('successScreen');
     if (!ordered && done && done.style.display === 'block') { ordered = true; tell('ordered'); }
   }
+  function acted() {
+    ACTS.forEach(function (a) { window.removeEventListener(a, acted, true); });
+    tell('act');
+  }
   function visit() {
-    if (told || !viewer || !viewer.country || viewer.country === 'IN' || navigator.webdriver || !navigator.sendBeacon) return;
+    if (told || !viewer || !viewer.country || navigator.webdriver || !navigator.sendBeacon) return;
+    if (viewer.country === 'IN' && HOME_CLOCK.test(zone)) return;
     if (document.prerendering) { document.addEventListener('prerenderingchange', visit, { once: true }); return; }
     told = true;
     had = cartCount();
@@ -213,6 +222,7 @@
     tell('view', { r: from, t: tags.join(' ') });
     document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') leaving(); });
     window.addEventListener('pagehide', leaving);
+    ACTS.forEach(function (a) { window.addEventListener(a, acted, { capture: true, passive: true }); });
   }
 
   function load() {

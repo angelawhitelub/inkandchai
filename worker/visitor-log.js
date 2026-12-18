@@ -30,6 +30,12 @@ export class VisitorLog {
       hour INTEGER, net INTEGER NOT NULL DEFAULT 0, first_at INTEGER NOT NULL, last_at INTEGER NOT NULL,
       views INTEGER NOT NULL DEFAULT 0, cart INTEGER NOT NULL DEFAULT 0, checkout INTEGER NOT NULL DEFAULT 0,
       ordered INTEGER NOT NULL DEFAULT 0, trail TEXT NOT NULL DEFAULT '', PRIMARY KEY (day, vid))`);
+    // Added later the same day: home = the country the device's clock is on when
+    // it contradicts the connection (a likely VPN); act = the person touched,
+    // scrolled or typed, which robots on the same networks rarely do.
+    for (const col of ["home TEXT NOT NULL DEFAULT ''", 'act INTEGER NOT NULL DEFAULT 0']) {
+      try { this.sql.exec(`ALTER TABLE visit ADD COLUMN ${col}`); } catch { /* already there */ }
+    }
     this.sql.exec(`CREATE TABLE IF NOT EXISTS page (
       day TEXT NOT NULL, cc TEXT NOT NULL, path TEXT NOT NULL, views INTEGER NOT NULL, PRIMARY KEY (day, cc, path))`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS term (
@@ -65,18 +71,18 @@ export class VisitorLog {
     const vid = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${this.salt}|${who}`))).slice(0, 24);
     const seen = this.all('SELECT views, trail FROM visit WHERE day = ? AND vid = ?', r.day, vid)[0];
     const view = r.ev === 'view' ? 1 : 0;
-    const flag = [r.ev === 'cart' ? 1 : 0, r.ev === 'checkout' || r.checkout ? 1 : 0, r.ev === 'ordered' ? 1 : 0];
+    const flag = [r.ev === 'cart' ? 1 : 0, r.ev === 'checkout' || r.checkout ? 1 : 0, r.ev === 'ordered' ? 1 : 0, r.ev === 'act' ? 1 : 0];
     if (!seen) {
       if (!view || this.count >= MAX_NEW_PER_DAY) return false;   // a visit starts with a page
       this.count += 1;
-      this.sql.exec(`INSERT INTO visit (day, vid, cc, region, city, device, src, lang, hour, net, first_at, last_at, views, cart, checkout, ordered, trail)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?)`,
-      r.day, vid, r.cc, r.region, r.city, r.device, r.src, r.lang, r.hour, r.net, r.at, r.at, ...flag, r.path);
+      this.sql.exec(`INSERT INTO visit (day, vid, cc, region, city, device, src, lang, hour, net, first_at, last_at, views, cart, checkout, ordered, act, home, trail)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?,?,?)`,
+      r.day, vid, r.cc, r.region, r.city, r.device, r.src, r.lang, r.hour, r.net, r.at, r.at, ...flag, r.home || '', r.path);
     } else {
       if (view && seen.views >= MAX_VIEWS) return false;
       const trail = seen.trail ? seen.trail.split('\n') : [];
       if (view && trail[trail.length - 1] !== r.path && trail.length < TRAIL) trail.push(r.path);
-      this.sql.exec(`UPDATE visit SET last_at = ?, views = views + ?, cart = MAX(cart, ?), checkout = MAX(checkout, ?), ordered = MAX(ordered, ?), trail = ?
+      this.sql.exec(`UPDATE visit SET last_at = ?, views = views + ?, cart = MAX(cart, ?), checkout = MAX(checkout, ?), ordered = MAX(ordered, ?), act = MAX(act, ?), trail = ?
         WHERE day = ? AND vid = ?`, r.at, view, ...flag, trail.join('\n'), r.day, vid);
     }
     if (view && !r.net) {
@@ -95,7 +101,9 @@ export class VisitorLog {
   /**
    * from..to inclusive, against prev..(from - 1). Visits from data centres and
    * VPN servers (net = 1) are counted once, as `servers`, and left out of
-   * everything else. With cc: that country's cities, pages, searches and so on.
+   * everything else but `vpn`: visits whose clock contradicts the connection.
+   * On those shared networks only a visit where someone touched the page is
+   * shown; the rest cannot be told from robots. With cc: that country's cities, pages, searches and so on.
    */
   report({ from, to, prev, cc }) {
     const at = cc ? ' AND cc = ?' : '';
@@ -103,10 +111,17 @@ export class VisitorLog {
     const real = `FROM visit WHERE day >= ? AND day <= ? AND net = 0${at}`;
     const group = (col, n) => this.all(`SELECT ${col} AS k, COUNT(*) AS n ${real} AND ${col} IS NOT NULL AND ${col} <> '' GROUP BY ${col} ORDER BY n DESC, k LIMIT ${n}`, ...a);
     const before = new Map(this.all('SELECT cc, COUNT(*) AS n FROM visit WHERE day >= ? AND day < ? AND net = 0 GROUP BY cc', prev, from).map((r) => [r.cc, r.n]));
+    const likely = `home <> '' AND (net = 0 OR act = 1)`;
+    const vpnWhere = `FROM visit WHERE day >= ? AND day <= ? AND ${likely}${cc ? ' AND (cc = ? OR home = ?)' : ''}`;
+    const va = cc ? [from, to, cc, cc] : [from, to];
     const first = this.all('SELECT MIN(day) AS d FROM visit')[0];
     return {
       since: (first && first.d) || null,
-      servers: this.all(`SELECT COUNT(*) AS n FROM visit WHERE day >= ? AND day <= ? AND net = 1${at}`, ...a)[0].n,
+      servers: this.all(`SELECT COUNT(*) AS n FROM visit WHERE day >= ? AND day <= ? AND net = 1 AND cc <> 'IN' AND NOT (${likely})${at}`, ...a)[0].n,
+      vpn: {
+        groups: this.all(`SELECT home, cc, COUNT(*) AS n, SUM(net) AS shared, SUM(cart) AS cart, SUM(checkout) AS checkout, SUM(ordered) AS ordered ${vpnWhere} GROUP BY home, cc ORDER BY n DESC, home, cc LIMIT 40`, ...va),
+        visits: this.all(`SELECT cc, home, net, city, region, device, src, last_at, views, cart, checkout, ordered, trail ${vpnWhere} ORDER BY last_at DESC LIMIT 30`, ...va),
+      },
       countries: this.all(`SELECT cc, COUNT(*) AS visitors, SUM(views) AS views, SUM(views = 1) AS one_page, SUM(cart) AS cart,
         SUM(checkout) AS checkout, SUM(ordered) AS ordered, MAX(last_at) AS last_at ${real} GROUP BY cc ORDER BY visitors DESC, cc`, ...a)
         .map((r) => ({ ...r, before: before.get(r.cc) || 0 })),
@@ -114,7 +129,7 @@ export class VisitorLog {
       days: this.all(`SELECT day, COUNT(*) AS n ${real} GROUP BY day ORDER BY day`, ...a),
       sources: group('src', 8),
       devices: group('device', 4),
-      recent: this.all(`SELECT cc, region, city, device, src, first_at, last_at, views, cart, checkout, ordered, trail ${real} ORDER BY last_at DESC LIMIT 40`, ...a),
+      recent: this.all(`SELECT cc, home, region, city, device, src, first_at, last_at, views, cart, checkout, ordered, trail ${real} ORDER BY last_at DESC LIMIT 40`, ...a),
       pages: this.all(`SELECT path, SUM(views) AS n FROM page WHERE day >= ? AND day <= ?${at} GROUP BY path ORDER BY n DESC, path LIMIT 25`, ...a),
       terms: this.all(`SELECT q, SUM(n) AS n, SUM(none) AS none FROM term WHERE day >= ? AND day <= ?${at} GROUP BY q ORDER BY n DESC, q LIMIT 30`, ...a),
       ...(cc ? {
