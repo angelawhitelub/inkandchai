@@ -47,3 +47,16 @@ test('a trailing author survives, real subtitles with sale words stay, combos un
   assert.equal(displayTitle(combo, 'Andrew Huberman'), combo);
   assert.equal(displayTitle('Anxious People: The No 1 New York Times Bestseller, Now a Netflix Tv Series', 'Fredrik Backman'), 'Anxious People by Fredrik Backman');
 });
+
+test('a listing with no real author names nobody, on the page and to Google', () => {
+  const { knownAuthor } = require('./listing-title');
+  for (const a of ['', null, 'Various', 'No Author', 'Ink & Chai', 'Ink and Chai', 'N/A']) assert.equal(knownAuthor(a), '');
+  assert.equal(knownAuthor('  Jawaharlal   Nehru '), 'Jawaharlal Nehru');
+  const { productHtml } = require('../product-page')._test;
+  const book = { slug: 'a-book', title: 'A Book', price_inr: 299, description: 'Text', tags: '', image_url: 'https://inkandchai.in/a.webp' };
+  const blank = productHtml({ ...book, author: '' });
+  assert.doesNotMatch(blank, /by Ink|class="author"|"name":\s*"Various"/);
+  const known = productHtml({ ...book, author: 'Jawaharlal Nehru' });
+  assert.match(known, /<div class="author">by Jawaharlal Nehru<\/div>/);
+  assert.match(known, /"author":\{"@type":"Person","name":"Jawaharlal Nehru"\}/);
+});

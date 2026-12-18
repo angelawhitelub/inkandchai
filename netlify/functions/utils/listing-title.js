@@ -28,7 +28,7 @@ const PROMO = new RegExp([
 ].join('|'), 'i');
 
 const TIE_IN = /\b(?:film|movie|tv|netflix)?\s*tie-?in\b/i;
-const GENERIC_AUTHOR = /^(?:various|various authors|unknown|anonymous|ink\s*&\s*chai|n\/?a|na|-|multiple authors)$/i;
+const GENERIC_AUTHOR = /^(?:various|various authors|unknown|anonymous|no author|ink\s*(?:&|and)\s*chai|n\/?a|na|-|multiple authors)$/i;
 const MULTI_BOOK = /\s\+\s|\bcombo\b|\bbox ?set\b|\bset of \d|\b\d+[- ]book\b|\bbundle\b|\bpack of\b/i;
 const MAX = 150;   // Merchant Center's title limit
 
@@ -38,6 +38,16 @@ const fold = (s) => String(s || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').to
 function firstAuthor(author) {
   const a = String(author || '').split(/\s*(?:,|;|&|\band\b)\s*/i)[0].replace(/\s+/g, ' ').trim();
   return a && !GENERIC_AUTHOR.test(a) && a.length <= 60 ? a : '';
+}
+
+/**
+ * The stored author as typed, or '' when it names nobody. About 21,000 imported
+ * listings had a blank author and the page called them "by Ink & Chai" (owner,
+ * 19 Dec 2026): better no author line than a wrong one.
+ */
+function knownAuthor(author) {
+  const a = String(author || '').replace(/\s+/g, ' ').trim();
+  return GENERIC_AUTHOR.test(a) ? '' : a;
 }
 
 /** Drop marketing subtitles; keep the part that names the book. */
@@ -97,4 +107,4 @@ function displayTitle(title, author) {
   return t.length > MAX ? t.slice(0, MAX).replace(/\s+\S*$/, '') : t;
 }
 
-module.exports = { displayTitle, stripPromo, firstAuthor };
+module.exports = { knownAuthor, displayTitle, stripPromo, firstAuthor };

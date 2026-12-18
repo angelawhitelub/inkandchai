@@ -10,7 +10,7 @@
  * (worker/index.js → new-arrivals-custom), in each page's own card markup.
  */
 
-const { displayTitle } = require('./listing-title');
+const { displayTitle, knownAuthor } = require('./listing-title');
 const { proxifySupabaseImage } = require('./supabase-img');
 
 const LIMIT = 24;
@@ -64,7 +64,7 @@ const CARD = {
       <a class="card" href="/product/${encodeURIComponent(b.slug)}/">
         <span class="cover"><img src="${esc(b.image)}" alt="${esc(b.title)} cover" loading="lazy"/></span>
         <strong>${esc(b.title)}</strong>
-        <small>${esc(b.author || 'Ink & Chai')}</small>
+        <small>${esc(knownAuthor(b.author))}</small>
         <span class="price">${esc(rupees(b.price))}</span>
       </a>`,
   // /new-arrivals-2026/ -- the category page's .ah-card

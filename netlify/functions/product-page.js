@@ -6,7 +6,7 @@ const { withBadgeTag, selectTolerant } = require('./utils/publisher-sourced');
 const { parseReleaseDate, releaseScriptTags } = require('./utils/release-date');
 const { bookDetailRows, schemaBookDetails, SCHEMA_BOOK_FORMATS, SCHEMA_LANGUAGES } = require('./utils/book-details');
 const { fetchSettings } = require('./utils/product-settings');
-const { displayTitle } = require('./utils/listing-title');
+const { displayTitle, knownAuthor } = require('./utils/listing-title');
 
 // The badge used to claim "flat 22.5% off" for every publisher-sourced title.
 // That held for the bulk import and stopped holding the moment the badge could
@@ -286,7 +286,7 @@ function applySettings(product, settings) {
 function productHtml(product, aplusContent = null) {
   const slug = esc(product.slug);
   const title = esc(product.title);
-  const author = esc(product.author || 'Ink & Chai');
+  const author = esc(knownAuthor(product.author));
   const category = esc(product.category || 'Books');
   // Admin copy supports markdown-lite (**bold**, *italic*, ## heading, - list).
   // richText escapes first and only then adds the tags it generates itself, so
@@ -353,7 +353,7 @@ function productHtml(product, aplusContent = null) {
     '@context': 'https://schema.org',
     '@type': 'Book',
     name: product.title,
-    author: { '@type': 'Person', name: product.author || 'Various' },
+    author: knownAuthor(product.author) ? { '@type': 'Person', name: knownAuthor(product.author) } : undefined,
     image,
     description: plainDesc,
     isbn: product.isbn || undefined,
@@ -474,7 +474,7 @@ nav{width:min(1180px,calc(100% - 28px));margin:.75rem auto 0;display:flex;align-
   <section>
     <div class="crumb"><a href="/">Home</a> / <a href="/category/?name=${encodeURIComponent(product.category || 'Books')}">${category}</a></div>
     <h1>${esc(product.full_title || product.title)}</h1>
-    <div class="author">by ${author}</div>
+    ${author ? `<div class="author">by ${author}</div>` : ''}
     <div class="product-price-row" data-sale-anchor><span class="price" data-product-price="${saleNum}">${esc(price)}</span>${mrp ? `<span class="orig" data-product-original-price="${mrpNum}">${esc(mrp)}</span>` : ''}${savePct ? `<span class="save-badge" data-save-badge>${savePct}% off</span>` : '<span class="save-badge" data-save-badge hidden></span>'}</div>
     <span class="stock">In Stock</span>
     <div id="shipBy"></div>
@@ -833,3 +833,5 @@ exports.handler = async (event) => {
     return unavailable(err?.message || 'render failed');
   }
 };
+
+exports._test = { productHtml };
