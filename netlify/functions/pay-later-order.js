@@ -8,6 +8,8 @@
  * pay_later_review, so no courier path will touch it until it is approved.
  * Every rule is enforced here, whatever the browser showed: feature on, every
  * book selected, MIN_DELIVERED delivered orders on this phone, valid KYC.
+ * A personal offer to someone who left checkout (utils/pay-later-offer) stands
+ * in for the book and delivered-orders rules, for the offered books only.
  *
  * The PAN photo and bank details go ONLY to the private R2 bucket under
  * pay-later-kyc/<order id>/. The order row carries just the R2 prefix.
@@ -15,6 +17,7 @@
 const { createClient } = require('@supabase/supabase-js');
 const PL = require('./utils/pay-later');
 const notify = require('./utils/pay-later-notify');
+const O = require('./utils/pay-later-offer');
 const { resolveCartPrices, makeOrderId } = require('./utils/pricing');
 const { pincodeRejection } = require('./utils/pincode-valid');
 const { findShippingRestriction } = require('./utils/shipping-restrictions');
@@ -76,16 +79,29 @@ exports.handler = async (event) => {
   const priced = await resolveCartPrices(rawCart, supabase, { discountGrants: body.discount_grants });
   if (!priced.cart.length) return json(400, { error: 'No catalogue items in cart.' });
   const cart = priced.cart;
-  if (PL.cartCoverage(cart, cfg) !== 'all') {
+  const ticked = PL.cartCoverage(cart, cfg) === 'all';
+  const offer = await O.activeOffer(customer.phone);
+  const offered = O.matchCart(offer, cart) === 'all';
+  if (!ticked && !offered) {
     return json(400, { error: 'Pay Later works only when every book in your cart is a Pay Later title.', code: 'pay_later_cart' });
   }
   const restriction = findShippingRestriction(cart, customer);
   if (restriction.blocked) return json(400, restriction);
 
-  let elig;
-  try { elig = await PL.eligibility(supabase, cfg, customer.phone); }
+  let elig = { eligible: false };
+  try { if (ticked) elig = await PL.eligibility(supabase, cfg, customer.phone); }
   catch (e) { console.error('[pay-later-order] eligibility', e.message); return json(503, { error: 'We could not check Pay Later right now. Please try again in a minute.' }); }
-  if (!elig.eligible) return json(403, { error: PL.NOT_ELIGIBLE, code: 'pay_later_not_eligible' });
+  const byOffer = !elig.eligible && offered;
+  if (!elig.eligible && !byOffer) return json(403, { error: PL.NOT_ELIGIBLE, code: 'pay_later_not_eligible' });
+  if (byOffer) {
+    // Checked when the offer was made, and again now: a refused parcel, the
+    // owner's blocklist or the same book already on order since then.
+    const gate = await require('./utils/cod-risk').codGate(supabase, { cart, phone: customer.phone, email: customer.email, ip: require('./utils/order-ip').clientIp(event.headers), mode: 'partial' });
+    if (gate.blocked) return json(403, { error: 'Pay Later is not available for this order. Please pay online instead.', code: 'pay_later_not_eligible' });
+    let delivered = null;
+    try { delivered = await PL.deliveredCount(supabase, customer.phone); } catch { /* only shown to the owner */ }
+    elig = { eligible: true, allowed: false, delivered };
+  }
   const delivered = elig.delivered;
 
   // One open request per phone at a time; a double tap returns the first one.
@@ -142,6 +158,7 @@ exports.handler = async (event) => {
     mandate_key_hash: M.hashKey(mandateKey),
     mode: 'pay_later', state: 'review', applied_at: now, due_days: PL.DUE_DAYS,
     kyc: prefix, pan_name: kyc.pan_name, account_last4: kyc.account.slice(-4), delivered_orders: delivered, allowed_by_owner: elig.allowed, open_to_all: !!elig.everyone,
+    ...(byOffer ? { offer: { left_at: offer.left_at, offered_at: offer.offered_at } } : {}),
   };
   const row = {
     razorpay_order_id: orderId,
@@ -168,7 +185,8 @@ exports.handler = async (event) => {
     return json(500, { error: 'We could not place your Pay Later request just now. Please try again in a minute.' });
   }
 
+  if (offered) await O.markUsed(customer.phone, orderId);
   await notify.requestReceived(row);
-  await notify.ownerAlert(`💳 New Pay Later request ${orderId}\n${customer.name || ''} · ${customer.phone}\n₹${total.toLocaleString('en-IN')} · ${elig.allowed ? 'on your Pay Later customer list' : `${delivered == null ? '?' : delivered} delivered orders before${elig.everyone ? ' (open to all)' : ''}`}\nName on PAN: ${kyc.pan_name}\nReview it in admin → 💳 Pay Later.`);
+  await notify.ownerAlert(`💳 New Pay Later request ${orderId}\n${customer.name || ''} · ${customer.phone}\n₹${total.toLocaleString('en-IN')} · ${elig.allowed ? 'on your Pay Later customer list' : `${delivered == null ? '?' : delivered} delivered orders before${byOffer ? ' (left checkout, got a Pay Later offer)' : elig.everyone ? ' (open to all)' : ''}`}\nName on PAN: ${kyc.pan_name}\nReview it in admin → 💳 Pay Later.`);
   return json(200, { success: true, order_id: orderId, amount: total, mandate_key: mandateKey });
 };

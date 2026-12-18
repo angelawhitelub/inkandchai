@@ -80,9 +80,37 @@ function paymentLink(order, url, dueAt) {
     ${NO_OTP}`);
 }
 
+/**
+ * The offer to someone who left checkout 48 h ago (utils/pay-later-offer).
+ * Marketing, so it carries an unsubscribe link.
+ */
+async function offer({ to, name, phone, offer: o, unsubscribe }) {
+  const O = require('./pay-later-offer');
+  const url = esc(O.offerUrl(o.token, 'email'));
+  const until = esc(O.dateIST(o.expires_at));
+  const who = O.firstName(name);
+  const lines = o.lines.map((l) => `<li>${esc(l.title)}${l.qty > 1 ? ` × ${l.qty}` : ''}</li>`).join('');
+  const html = emailBase(`
+    <h2 style="color:#f0e8d8;font-size:20px;font-weight:400;">Hi ${esc(who)}, take your books now and pay after delivery</h2>
+    ${p('The books you left at checkout are still saved for you:')}
+    <ul style="color:#f0e8d8;font-size:14px;line-height:1.8;padding-left:18px;">${lines}</ul>
+    ${p(`Total with delivery: <strong style="color:#c9a84c;">₹${o.amount.toLocaleString('en-IN')}</strong>`)}
+    ${p(`You can now order them with <strong style="color:#f0e8d8;">Pay Later</strong>. We send the books first and you pay within ${PL.DUE_DAYS} days of delivery. Nothing is charged now.`)}
+    <p style="margin:24px 0;"><a href="${url}" style="background:#c9a84c;color:#0d0b08;padding:12px 22px;border-radius:6px;text-decoration:none;font-family:Arial,sans-serif;font-weight:700;">Order with Pay Later</a></p>
+    ${p(`<strong style="color:#f0e8d8;">What you need:</strong> a photo of your PAN card, your PAN number, and a bank account number and IFSC in the same name. We use them only to check your credit score, confirm your identity and set up AutoPay for this order. Please use the mobile number ending ${esc(String(phone || '').slice(-4))} at checkout.`)}
+    ${p('We check every request before we confirm it, usually within 24 hours, and we may have to decline some.')}
+    ${p(`This offer is open until <strong>${until}</strong>.`)}
+    ${p('<strong style="color:#f0e8d8;">Stay safe:</strong> enter these details only on inkandchai.in. Please do not send them by email, phone or WhatsApp, and never share an OTP. We do not ask for one.')}
+    ${unsubscribe ? `<p style="color:#7a6330;font-size:11px;">Don't want offers like this? <a href="${esc(unsubscribe)}" style="color:#7a6330;">Unsubscribe</a>. You will still get emails about your orders.</p>` : ''}`);
+  try {
+    const r = await sendEmail({ to, subject: `Pay after delivery for ${O.booksLabel(o.lines)}`, html });
+    return { sent: !!(r && r.ok) };
+  } catch (e) { console.warn('[pay-later] offer email failed', e.message); return { sent: false, reason: e.message }; }
+}
+
 async function ownerAlert(text) {
   const phone = process.env.STORE_OWNER_PHONE;
   if (phone) { try { await sendText(phone, text); } catch (_) { /* best effort */ } }
 }
 
-module.exports = { requestReceived, approved, rejected, paymentLink, ownerAlert, emailBase };
+module.exports = { requestReceived, approved, rejected, paymentLink, offer, ownerAlert, emailBase };

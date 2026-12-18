@@ -6,7 +6,9 @@
  *   GET  ?slug=…                         → { slug, on }
  *   GET  ?action=orders&view=review|open|all → { orders: [...] }
  *   GET  ?action=kyc&order=IC-…          → { kyc, pan_image: { type, data } }  (full details)
+ *   GET  ?action=offers                  → { rows, orders }  (offers sent to people who left checkout)
  *   POST { action:'enabled', on }
+ *   POST { action:'abandoned', on?, max_rs? } → offers to people who left checkout 48 h ago
  *   POST { action:'everyone', on }      → every customer eligible (no 5-delivered-orders rule)
  *   POST { action:'book', slug, on, title? }
  *   POST { action:'allow', phone, on, name?, note? } → customer may use Pay Later without 5 delivered orders
@@ -50,7 +52,7 @@ function summary(o) {
     paid: !PL.isUnpaidPayLater(o), payment_id: o.razorpay_payment_id || '',
     state: m.state || '', pan_name: m.pan_name || '', account_last4: m.account_last4 || '', delivered_orders: m.delivered_orders,
     due_at: m.due_at || null, link_url: m.link_url || '', link_sent_at: m.link_sent_at || null, paid_at: m.paid_at || null,
-    reject_reason: m.reject_reason || '', allowed_by_owner: !!m.allowed_by_owner,
+    reject_reason: m.reject_reason || '', allowed_by_owner: !!m.allowed_by_owner, from_offer: !!m.offer,
     autopay: m.mandate ? { method: m.mandate.method || '', status: m.mandate.status || '', charge_status: m.mandate.charge_status || '',
       charged_at: m.mandate.charged_at || null, charge_error: m.mandate.charge_error || m.mandate.charge_last_error || '' } : null,
     books: PL.cartItems(o).filter((i) => i && (i.title || i.name)).map((i) => ({ title: i.title || i.name, qty: Number(i.qty) || 1, slug: i.slug || '' })),
@@ -96,8 +98,20 @@ exports.handler = async (event) => {
           pan_image: img.ok ? { type: img.contentType, data: Buffer.from(img.body).toString('base64') } : null,
         });
       }
+      if (q.action === 'offers') {
+        const O = require('./utils/pay-later-offer');
+        const { data, error } = await supabase.from('orders').select('razorpay_order_id, customer_phone, status, amount_paise')
+          .eq('cart_items->0->_payment->>mode', 'pay_later').not('cart_items->0->_payment->offer', 'is', null)
+          .order('created_at', { ascending: false }).limit(500);
+        if (error) throw new Error(error.message);
+        return json(200, {
+          rows: await O.readLog(),
+          orders: (data || []).map((o) => ({ order_id: o.razorpay_order_id, phone: PL.phone10(o.customer_phone), status: o.status, amount: Math.round(o.amount_paise / 100) })),
+          template: { name: process.env.WHATSAPP_PAY_LATER_TEMPLATE || O.TEMPLATE, body: O.TEMPLATE_TEXT, button: O.TEMPLATE_BUTTON },
+        });
+      }
       const cfg = await PL.readConfig();
-      return json(200, { enabled: cfg.enabled, everyone: cfg.everyone, items: cfg.items, allow: cfg.allow, updated_at: cfg.updated_at, min_orders: PL.MIN_DELIVERED, due_days: PL.DUE_DAYS });
+      return json(200, { abandoned: cfg.abandoned, enabled: cfg.enabled, everyone: cfg.everyone, items: cfg.items, allow: cfg.allow, updated_at: cfg.updated_at, min_orders: PL.MIN_DELIVERED, due_days: PL.DUE_DAYS });
     }
 
     if (event.httpMethod !== 'POST') return json(405, { error: 'Method Not Allowed' });
@@ -114,6 +128,11 @@ exports.handler = async (event) => {
         const doc = await PL.setEveryone(body.on === true);
         console.log(`[admin-pay-later] open to every customer ${doc.everyone ? 'ON' : 'OFF'}`);
         return json(200, { enabled: doc.enabled, everyone: doc.everyone });
+      }
+      case 'abandoned': {
+        const doc = await PL.setAbandoned({ ...(typeof body.on === 'boolean' ? { on: body.on } : {}), ...(body.max_rs !== undefined ? { max_rs: body.max_rs } : {}) });
+        console.log(`[admin-pay-later] left-checkout offers ${doc.abandoned.on ? 'ON' : 'OFF'}, up to ₹${doc.abandoned.max_rs}`);
+        return json(200, { enabled: doc.enabled, abandoned: doc.abandoned });
       }
       case 'book': {
         const slug = normSlug(body.slug);

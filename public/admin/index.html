@@ -3247,6 +3247,19 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
         <label style="display:flex;align-items:center;gap:.5rem;font-size:.85rem;cursor:pointer;"><input type="checkbox" id="plEveryone" onchange="setPayLaterEveryone(this)" style="accent-color:var(--gold);width:18px;height:18px;"/> <strong>Open to every customer</strong> <span class="hint" style="margin:0;">(no 5-delivered-orders rule; you still approve each order)</span></label>
       </div>
       <div id="plBooks" class="hint" style="margin-bottom:1rem;"></div>
+      <div style="margin:0 0 1rem;padding:.9rem 1rem;border:1px solid var(--border);border-radius:12px;">
+        <label style="display:flex;align-items:center;gap:.5rem;font-size:.85rem;cursor:pointer;"><input type="checkbox" id="plOfferOn" onchange="setPayLaterOffers(this)" style="accent-color:var(--gold);width:18px;height:18px;"/> <strong>Offer Pay Later to people who left checkout</strong></label>
+        <p class="hint" style="margin:.5rem 0;">48 hours after someone leaves checkout without ordering, they get one WhatsApp and one email offering Pay Later for the books they left. It is open for 7 days, for that mobile number and those books only. They still give their PAN card and bank details, and every order still waits here for your approval. No offer goes to anyone who refused a COD parcel, is on your COD blocklist, asked us to stop messages, or has ordered since.</p>
+        <div style="display:flex;gap:.6rem;flex-wrap:wrap;align-items:center;">
+          <label for="plOfferMax" class="hint" style="margin:0;">Largest order to offer it on: ₹</label>
+          <input id="plOfferMax" type="number" min="100" max="20000" step="50" style="max-width:110px;"/>
+          <button class="btn-outline" type="button" onclick="savePayLaterOfferMax()">Save</button>
+          <button class="btn-outline" type="button" onclick="previewPayLaterOffers(this)">Who would get it now?</button>
+        </div>
+        <p class="hint" id="plOfferMsg" role="status" style="margin:.6rem 0 0;"></p>
+        <div id="plOfferList" class="hint" style="margin-top:.5rem;"></div>
+        <details style="margin-top:.7rem;"><summary style="cursor:pointer;font-size:.78rem;">WhatsApp template to add in Meta</summary><div id="plOfferTemplate" class="hint" style="margin-top:.5rem;"></div></details>
+      </div>
       <details id="plAllowBox" style="margin:0 0 1rem;padding:.8rem 1rem;border:1px solid var(--border);border-radius:12px;">
         <summary style="cursor:pointer;font-weight:700;font-size:.8rem;">👤 Customers you allow without 5 delivered orders <span id="plAllowCount" class="hint"></span></summary>
         <p class="hint" style="margin:.6rem 0 .5rem;">Add a customer's mobile number to let them use Pay Later even though they have fewer than 5 delivered orders. They still need Pay Later switched on, only Pay Later books in the cart, and the PAN + bank details, and every order still waits for your approval here.</p>
@@ -16516,6 +16529,7 @@ async function loadPayLater(view) {
       ? `<strong>${cfg.items.length} Pay Later title${cfg.items.length === 1 ? '' : 's'}</strong> (tick or untick in the product editor):<br>` + cfg.items.map(i => `<a href="/product/${esc(i.slug)}/" target="_blank" rel="noopener" style="color:var(--gold-dim);">${esc(i.title || i.slug)}</a>`).join(' · ')
       : 'No Pay Later titles yet. Tick "💳 Pay Later title" in a book\'s product editor.';
     renderPayLaterAllow(cfg.allow || []);
+    renderPayLaterOffers(cfg);
     const d = await plCall({ query: '?action=orders&view=' + encodeURIComponent(_plView) });
     const rows = d.orders || [];
     const badge = document.getElementById('plBadge');
@@ -16529,7 +16543,7 @@ async function loadPayLater(view) {
       return `<div class="product-panel" style="margin:0 0 .8rem;padding:.9rem 1rem;border:1px solid var(--border);border-radius:12px;">
         <div style="display:flex;justify-content:space-between;gap:1rem;flex-wrap:wrap;">
           <div><strong style="color:var(--gold);">${id}</strong> · ${plMoney(r.amount)} · <span>${esc(r.status)}</span> · ${state}${due}<br>
-            <span class="hint">${esc(r.customer_name)} · ${esc(r.customer_phone)} · ${esc(r.customer_email)} · ${r.allowed_by_owner ? '👤 on your allowed list' : (r.delivered_orders != null ? esc(r.delivered_orders) + ' delivered orders before' : '')} · placed ${esc(plDate(r.created_at))}</span><br>
+            <span class="hint">${esc(r.customer_name)} · ${esc(r.customer_phone)} · ${esc(r.customer_email)} · ${r.from_offer ? '🛒 left checkout, got an offer · ' : ''}${r.allowed_by_owner ? '👤 on your allowed list' : (r.delivered_orders != null ? esc(r.delivered_orders) + ' delivered orders before' : '')} · placed ${esc(plDate(r.created_at))}</span><br>
             <span class="hint">${esc(r.customer_address)}</span><br>
             <span class="hint">Books: ${r.books.map(b => esc(b.title) + (b.qty > 1 ? ' ×' + b.qty : '')).join(', ')}</span><br>
             <span class="hint">Name on PAN: <strong>${esc(r.pan_name)}</strong> · bank account ending ${esc(r.account_last4)}${r.awb ? ' · AWB ' + esc(r.awb) : ''}${r.link_url ? ` · <a href="${esc(r.link_url)}" target="_blank" rel="noopener" style="color:var(--gold-dim);">payment link</a> sent ${esc(plDate(r.link_sent_at))}` : ''}${r.reject_reason ? ' · declined: ' + esc(r.reject_reason) : ''}</span><br>
@@ -16546,6 +16560,63 @@ async function loadPayLater(view) {
       </div>`;
     }).join('');
   } catch (e) { if (list) list.textContent = 'Could not load: ' + e.message; }
+}
+
+// Offers to people who left checkout (utils/pay-later-offer).
+function plOfferRows(rows, sent) {
+  return rows.map(r => `<div style="padding:.35rem 0;border-bottom:1px solid var(--border);"><strong>${esc(r.name || 'No name')}</strong> · ${esc(r.phone)} · ${plMoney(r.amount)} · ${esc(r.books)}<br>${sent ? 'sent ' + esc(plDate(r.at)) : 'left ' + esc(plDate(r.left_at))} · ${[r.whatsapp && 'WhatsApp', r.email && 'email'].filter(Boolean).join(' + ') || 'no way to reach them'}${r.order ? ` · <strong style="color:var(--gold-dim);">ordered: ${esc(r.order.order_id)} (${esc(r.order.status)})</strong>` : ''}</div>`).join('');
+}
+async function renderPayLaterOffers(cfg) {
+  const a = cfg.abandoned || {};
+  const on = document.getElementById('plOfferOn'); if (on) on.checked = !!a.on;
+  const max = document.getElementById('plOfferMax'); if (max && document.activeElement !== max) max.value = a.max_rs || '';
+  const msg = document.getElementById('plOfferMsg');
+  const list = document.getElementById('plOfferList');
+  try {
+    const d = await plCall({ query: '?action=offers' });
+    const week = Date.now() - 7 * 86400000;
+    const recent = (d.rows || []).filter(r => Date.parse(r.at) > week);
+    if (msg) {
+      msg.style.color = '';
+      msg.textContent = (a.on ? (cfg.enabled ? 'On. ' : 'On, but nothing is sent while Pay Later itself is off. ') : 'Off: nobody is messaged. ')
+        + ((d.rows || []).length ? `${recent.length} sent in the last 7 days. ${(d.orders || []).length} Pay Later orders came from offers so far.` : 'No offers sent yet.');
+    }
+    if (list) {
+      const rows = (d.rows || []).slice(0, 10).map(r => ({ ...r, order: (d.orders || []).find(o => o.phone === r.phone) }));
+      list.innerHTML = rows.length ? '<strong>Last offers sent</strong>' + plOfferRows(rows, true) : '';
+    }
+    const t = document.getElementById('plOfferTemplate');
+    if (t && d.template) t.innerHTML = `In Meta, open WhatsApp Manager → Message templates → Create template.<br>Name: <code>${esc(d.template.name)}</code> · Category: Marketing · Language: English<br><br><strong>Body</strong><pre style="white-space:pre-wrap;font:inherit;padding:.6rem .8rem;border:1px solid var(--border);border-radius:8px;margin:.3rem 0;">${esc(d.template.body)}</pre><strong>Button</strong>: Visit website · text <code>${esc(d.template.button.text)}</code> · type Dynamic · URL <code>${esc(d.template.button.url)}</code><br>WhatsApp starts by itself once Meta approves it. Until then only the email goes out.`;
+  } catch (e) { if (msg) { msg.style.color = '#c96a6a'; msg.textContent = 'Could not load the offers: ' + e.message; } }
+}
+async function setPayLaterOffers(box) {
+  const on = !!box.checked;
+  if (!confirm(on ? 'Start offering Pay Later to people who left checkout?\n\nFrom now on, each person gets one WhatsApp and one email 48 hours after they leave. The first day also covers people who left up to 78 hours ago.' : 'Stop sending new Pay Later offers? Offers already sent stay open until their date.')) { box.checked = !on; return; }
+  box.disabled = true;
+  try { await plCall({ body: { action: 'abandoned', on } }); await loadPayLater(_plView); }
+  catch (e) { box.checked = !on; alert('Could not change it: ' + e.message); }
+  finally { box.disabled = false; }
+}
+async function savePayLaterOfferMax() {
+  const msg = document.getElementById('plOfferMsg');
+  try {
+    const d = await plCall({ body: { action: 'abandoned', max_rs: Number(document.getElementById('plOfferMax').value) } });
+    if (msg) { msg.style.color = ''; msg.textContent = `Saved: offers go out on orders up to ${plMoney(d.abandoned.max_rs)}.`; }
+  } catch (e) { if (msg) { msg.style.color = '#c96a6a'; msg.textContent = 'Could not save: ' + e.message; } }
+}
+async function previewPayLaterOffers(btn) {
+  const list = document.getElementById('plOfferList');
+  btn.disabled = true; list.textContent = 'Checking who left checkout…';
+  try {
+    const res = await adminFetch('/.netlify/functions/pay-later-offer-scheduled');
+    const d = await res.json();
+    if (!res.ok || !d.ok) throw new Error(d.error || `HTTP ${res.status}`);
+    const n = d.offered.length;
+    const why = Object.entries(d.skipped || {}).map(([k, v]) => `${esc(k)}: ${v}`).join(' · ');
+    list.innerHTML = `<strong>${n || d.waiting ? `${n}${d.waiting ? ` now, about ${d.waiting} more to check in the next hours` : ''} would get an offer` : 'Nobody would get an offer right now'}</strong> (this is only a preview, nothing was sent)`
+      + plOfferRows(d.offered, false) + (why ? `<div style="margin-top:.5rem;">Left out: ${why}</div>` : '');
+  } catch (e) { list.textContent = 'Could not check: ' + e.message; }
+  finally { btn.disabled = false; }
 }
 
 function renderPayLaterAllow(list) {

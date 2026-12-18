@@ -1311,13 +1311,24 @@ async function callOpenAIChat(messages, { tools = false, model = null, noFallbac
 // ── Admin-editable extra instructions / FAQ (from the admin panel) ───────────
 // Cached for 60s so we don't hit Supabase on every message.
 let _botExtraCache = { text: '', at: 0 };
+// While the owner offers Pay Later to people who left checkout, the bot must
+// confirm the message is ours and never take a PAN or bank detail in the chat.
+async function payLaterOfferInstructions() {
+  try {
+    const cfg = await require('./utils/pay-later').config();
+    if (!cfg.enabled || !cfg.abandoned.on) return '';
+    return 'PAY LATER OFFER: People who left our checkout without ordering may get a WhatsApp or email from us offering Pay Later for those books (we send the books, they pay within 7 days of delivery). It is genuine when the link starts with https://inkandchai.in/checkout/. '
+      + 'How it works: open the link, use the same mobile number, choose Pay Later at the payment step, and give a PAN card photo, PAN number and bank account details there. Our team checks each request, usually within 24 hours, and may decline it. '
+      + 'You cannot give anyone this offer, extend it or approve it. NEVER ask for or accept a PAN, bank details or an OTP in this chat: tell them to enter the details only on the website.';
+  } catch { return ''; }
+}
 async function getBotExtraInstructions() {
   if (Date.now() - _botExtraCache.at < 30_000) return _botExtraCache.text;
   try {
     const db = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
     const { data } = await db.from('bot_settings')
       .select('extra_instructions').eq('id', 1).maybeSingle();
-    _botExtraCache = { text: (data?.extra_instructions || '').trim(), at: Date.now() };
+    _botExtraCache = { text: [(data?.extra_instructions || '').trim(), await payLaterOfferInstructions()].filter(Boolean).join('\n\n'), at: Date.now() };
   } catch (e) {
     console.warn('getBotExtraInstructions:', e.message);
     _botExtraCache = { text: _botExtraCache.text, at: Date.now() };

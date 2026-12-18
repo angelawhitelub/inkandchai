@@ -7,12 +7,19 @@
  * that takes the PAN photo + bank details with the reasons we ask for them,
  * and places an order that waits for the owner's confirmation.
  * Every rule is enforced again by pay-later-order; this only explains it.
+ *
+ * ?pl=<token> is the link in an offer to someone who left checkout
+ * (netlify/functions/utils/pay-later-offer): it puts those books back in a
+ * Buy Now cart, so whatever is in the shopper's own cart stays untouched.
  * Uses the checkout page's own getCart(), collectAddr(), clearCart().
  */
 (function () {
   'use strict';
   var slot = document.getElementById('payLaterSlot');
   if (!slot) return;
+
+  var query = new URLSearchParams(location.search);
+  var offerToken = /^[A-Za-z0-9_-]{20,40}$/.test(query.get('pl') || '') ? query.get('pl') : '';
 
   var state = { status: null, open: false, busy: false };
   var timer = null;
@@ -26,7 +33,7 @@
     if (!c.length) { slot.innerHTML = ''; return; }
     fetch('/.netlify/functions/pay-later-status', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ phone: phone(), items: c.filter(Boolean).map(function (i) { return { slug: i.slug || '', id: i.id || '', url: i.url || '' }; }) }),
+      body: JSON.stringify({ phone: phone(), offer: offerToken || undefined, items: c.filter(Boolean).map(function (i) { return { slug: i.slug || '', id: i.id || '', url: i.url || '', qty: i.qty || i.quantity || 1 }; }) }),
     }).then(function (r) { return r.json(); }).then(function (d) {
       var keep = state.open && d && d.enabled && d.eligible && d.cart === 'all';
       state.status = d;
@@ -47,7 +54,7 @@
     }
     if (!state.open) {
       slot.innerHTML = '<button type="button" id="plOpenBtn" style="' + BTN + 'border:1px solid #7b55c7;background:#f1eafb;color:#4b2a8c;cursor:pointer;">🕒 Pay Later · pay after delivery</button>'
-        + '<div style="font-size:.66rem;line-height:1.6;text-align:center;margin-top:.4rem;color:var(--cream-dim);">You are eligible. Your order is placed after we confirm it.</div>';
+        + '<div style="font-size:.66rem;line-height:1.6;text-align:center;margin-top:.4rem;color:var(--cream-dim);">' + (d.offer_until ? 'Open for you until ' + esc(d.offer_until) + '. ' : 'You are eligible. ') + 'Your order is placed after we confirm it.</div>';
       document.getElementById('plOpenBtn').onclick = function () {
         if (typeof collectAddr === 'function' && !collectAddr()) return;
         state.open = true; render();
@@ -195,6 +202,30 @@
     }).catch(function (e) { apMsg(e.message); });
   }
 
+  function offerNote(html) {
+    var after = document.getElementById('coSteps') || document.getElementById('coTitle');
+    if (!after) return;
+    var n = document.createElement('div');
+    n.id = 'plOfferNote'; n.setAttribute('role', 'status');
+    n.style.cssText = 'margin:0 0 1.4rem;padding:.9rem 1.1rem;border:1px solid #7b55c7;border-radius:14px;background:#f6f1fb;color:#2f1b5c;font-size:.82rem;line-height:1.6;';
+    n.innerHTML = html;
+    after.parentNode.insertBefore(n, after.nextSibling);
+  }
+  function openOffer() {
+    if (!offerToken) return;
+    fetch('/.netlify/functions/pay-later-offer?t=' + encodeURIComponent(offerToken)).then(function (r) { return r.json(); }).then(function (d) {
+      if (!d || !d.ok) { offerNote(esc((d && d.error) || 'This link is not valid any more.')); return; }
+      if (d.items.length && query.get('buynow') !== '1') {
+        localStorage.setItem('iac_buy_now_cart', JSON.stringify(d.items));
+        location.replace('/checkout/?buynow=1&pl=' + encodeURIComponent(offerToken));
+        return;
+      }
+      if (!d.active || !d.items.length) { offerNote('This Pay Later offer has ended. You can still order these books and choose another way to pay.'); return; }
+      offerNote('<strong>🕒 Pay Later is open for these books until ' + esc(d.until) + '.</strong><br>1. Enter your delivery details with the mobile number ending <strong>' + esc(d.phone_end) + '</strong>.<br>2. At the payment step, choose <strong>Pay Later</strong>.<br>Keep your PAN card and bank account details ready.');
+    }).catch(function () { /* the normal checkout still works */ });
+  }
+
+  openOffer();
   var ph = document.getElementById('ch-phone');
   if (ph) { ph.addEventListener('input', soon); ph.addEventListener('change', check); }
   window.addEventListener('storage', soon);

@@ -66,9 +66,19 @@ async function readConfig() {
     items: items.map((i) => ({ ...i, slug: normSlug(i && i.slug) })).filter((i) => i.slug),
     // Customers the owner let in without MIN_DELIVERED delivered orders.
     allow: (doc && Array.isArray(doc.allow) ? doc.allow : []).filter((a) => a && /^\d{10}$/.test(a.phone)),
+    // Offers to people who left checkout (utils/pay-later-offer). Off until the
+    // owner switches it on; the switch stops new offers, not those already sent.
+    abandoned: abandonedOf(doc),
     updated_at: (doc && doc.updated_at) || null,
   };
 }
+
+const ABANDONED_MAX_RS = 1500;
+const abandonedOf = (doc) => {
+  const a = (doc && doc.abandoned) || {};
+  const max = Math.floor(Number(a.max_rs));
+  return { on: a.on === true, max_rs: max >= 100 && max <= 20000 ? max : ABANDONED_MAX_RS, since: a.since || null };
+};
 
 let cache = null;
 let at = 0;
@@ -76,14 +86,14 @@ let at = 0;
 async function config() {
   if (cache && Date.now() - at < 60000) return cache;
   try { cache = await readConfig(); }
-  catch (e) { console.warn('[pay-later] read failed:', e.message); cache = cache || { enabled: false, everyone: false, items: [], allow: [] }; }
+  catch (e) { console.warn('[pay-later] read failed:', e.message); cache = cache || { enabled: false, everyone: false, items: [], allow: [], abandoned: abandonedOf(null) }; }
   at = Date.now();
   return cache;
 }
 
 async function writeConfig(next) {
   const now = new Date().toISOString();
-  const doc = { enabled: !!next.enabled, everyone: !!next.everyone, items: next.items, allow: next.allow || [], updated_at: now };
+  const doc = { enabled: !!next.enabled, everyone: !!next.everyone, items: next.items, allow: next.allow || [], abandoned: abandonedOf(next), updated_at: now };
   await getStore(STORE).setJSON(KEY, doc);
   cache = doc; at = Date.now();
   return doc;
@@ -97,6 +107,19 @@ async function setEnabled(on) {
 async function setEveryone(on) {
   const cur = await readConfig();
   return writeConfig({ ...cur, everyone: on === true });
+}
+
+/** Offers to people who left checkout: on/off and the largest order offered. */
+async function setAbandoned({ on, max_rs } = {}) {
+  const cur = await readConfig();
+  const next = { ...cur.abandoned };
+  if (typeof on === 'boolean') { next.on = on; if (on && !cur.abandoned.on) next.since = new Date().toISOString(); }
+  if (max_rs !== undefined) {
+    const max = Math.floor(Number(max_rs));
+    if (!(max >= 100 && max <= 20000)) throw new Error('The largest order must be between ₹100 and ₹20,000.');
+    next.max_rs = max;
+  }
+  return writeConfig({ ...cur, abandoned: next });
 }
 
 async function setBook(slug, on, { title = '' } = {}) {
@@ -254,7 +277,7 @@ function _reset() { cache = null; at = 0; }
 
 module.exports = {
   KEY, MIN_DELIVERED, DUE_DAYS, REVIEW_STATUS, NOT_ELIGIBLE, WHY_TEXT, CONSENT_TEXT,
-  readConfig, config, setEnabled, setEveryone, setBook, setAllowed, isAllowed, eligibility, cartCoverage, cartItems, payLaterMeta, isPayLater,
+  readConfig, config, setEnabled, setEveryone, setAbandoned, setBook, setAllowed, isAllowed, eligibility, cartCoverage, cartItems, payLaterMeta, isPayLater,
   isUnpaidPayLater, withMeta, phone10, deliveredCount, cleanKyc, kycProblem, decodeImage,
   maskAccount, kycPrefix, dueDate, _reset,
 };
