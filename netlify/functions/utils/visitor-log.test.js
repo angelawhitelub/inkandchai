@@ -42,6 +42,8 @@ test('a real visitor abroad counts; India, robots, unknown countries and private
 test('data centres and VPN servers are set apart; iPhone Private Relay is not', () => {
   assert.equal(describe({ ...GB, asn: 16509, asOrganization: 'Amazon.com' }).row.net, 1);
   assert.equal(describe({ ...GB, asn: 1, asOrganization: 'Some Cloud Hosting Ltd' }).row.net, 1);
+  // Tencent Cloud's Singapore arm: seen live on 18 Dec running the page's scripts as "Windows Chrome".
+  assert.equal(describe({ ...GB, country: 'SG', asn: 2, asOrganization: 'ACEVILLE PTE.LTD.' }).row.net, 1);
   assert.equal(describe({ ...GB, asn: 13335, asOrganization: 'Cloudflare, Inc.' }).row.net, 0);
   assert.equal(describe({ ...GB, asn: 54113, asOrganization: 'Fastly, Inc.' }).row.net, 0);
 });

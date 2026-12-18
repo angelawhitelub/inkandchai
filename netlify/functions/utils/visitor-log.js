@@ -19,11 +19,11 @@
 const bindings = require('../../../worker/shims/runtime-bindings');
 const { isCrawler, cleanCountry } = require('./currency');
 
-const HOSTING_ASN = new Set([16509, 14618, 14061, 16276, 24940, 63949, 20473, 31898, 45102, 37963, 132203, 45090, 51167, 136907, 55990,
+const HOSTING_ASN = new Set([16509, 14618, 14061, 16276, 24940, 63949, 20473, 31898, 45102, 37963, 132203, 139341, 45090, 51167, 136907, 55990,
   9009, 60068, 212238, 60781, 28753, 12876, 8560, 36352, 62240, 141995, 40021, 202425, 46606]);
 // Cloudflare, Fastly and Akamai stay out of both lists: iPhones on iCloud
 // Private Relay come through them, with their own country kept.
-const HOSTING_ORG = /hosting|\bhost\b|cloud(?!flare)|data ?cent(?:er|re)|datacamp|\bserver|\bvpn\b|\bvps\b|colo(?:cation|\b)|amazon|digitalocean|hetzner|\bovh|linode|leaseweb|contabo|vultr|alibaba|tencent/i;
+const HOSTING_ORG = /hosting|\bhost\b|cloud(?!flare)|data ?cent(?:er|re)|datacamp|\bserver|\bvpn\b|\bvps\b|colo(?:cation|\b)|amazon|digitalocean|hetzner|\bovh|linode|leaseweb|contabo|vultr|alibaba|tencent|aceville|zenlayer|byteplus/i;
 const EVENTS = new Set(['view', 'cart', 'checkout', 'ordered']);
 const IST = 5.5 * 3600000;
 const istDay = (t) => new Date(t + IST).toISOString().slice(0, 10);
