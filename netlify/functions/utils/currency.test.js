@@ -58,5 +58,6 @@ test('a broken rate file never reaches a price', () => {
 
 test('every country we deliver to has its own currency', () => {
   const { COUNTRIES } = require('./international');
-  for (const c of COUNTRIES) assert.ok(C.COUNTRY_CURRENCY[c.code] && C.COUNTRY_CURRENCY[c.code] !== 'INR', c.code);
+  // Not listed -> US dollars; Bhutan's ngultrum is worth a rupee, and rupees are taken there.
+  for (const c of COUNTRIES) assert.ok(c.code === 'BT' ? C.currencyFor('BT') === 'INR' : C.currencyFor(c.code) !== 'INR', c.code);
 });

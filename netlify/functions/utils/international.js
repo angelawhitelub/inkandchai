@@ -2,7 +2,8 @@
 /**
  * International delivery (owner, 4 Dec 2026).
  *
- *   - Countries: the main diaspora list below. Checkout offers only these.
+ *   - Countries: worldwide since 18 Dec 2026 (owner), utils/intl-rates: every country
+ *     with an India Post rate, 150 of them; it was 12. Checkout offers only these.
  *   - Shipping (owner, 7 Dec 2026): India Post International Tracked Packet
  *     (ITPS) rate for the country at the CART'S WEIGHT + ₹500 (HANDLING_FEE),
  *     once per order. Weight = each book's weight_grams from admin (custom
@@ -21,7 +22,8 @@
  * The order is marked two ways, so every path can tell:
  *   - the delivery address ends with the country's name ("…, United Arab Emirates");
  *   - cart_items[0]._ship_country carries the ISO code.
- * The checkout page keeps its own copy of COUNTRIES; keep the two in step.
+ * Pages read the list from public/js/intl-countries.js, built from this file by
+ * scripts/build-intl-countries.js; a test keeps the two in step.
  */
 
 const SLAB_GRAMS = 660;          // one book's worth, packed: the bots' "about" figure
@@ -35,43 +37,39 @@ const DEFAULT_BOOK_GRAMS = 600;
 const COVER_GRAMS = 100;
 const PACKING_GRAMS = 60;
 
-/**
- * India Post ITPS tariff, INR: first 50 g, each further 50 g, max kg.
- * DOP CF-71/38-2024 (w.e.f. 1 Apr 2025) and CF-71/17/2025 (w.e.f. 29 Oct 2025),
- * read from third-party copies of the OMs. GB is not in either OM: its figure
- * is from a shipping guide (Nov 2026) -- confirm at the counter.
- */
-const ITPS = {
-  AE: { first: 185, step: 15, maxKg: 5 }, SA: { first: 280, step: 25, maxKg: 2 },
-  QA: { first: 385, step: 25, maxKg: 2 }, KW: { first: 230, step: 25, maxKg: 2 },
-  OM: { first: 200, step: 15, maxKg: 5 }, BH: { first: 290, step: 20, maxKg: 2 },
-  US: { first: 400, step: 35, maxKg: 2 }, GB: { first: 200, step: 25, maxKg: 5 },
-  CA: { first: 360, step: 40, maxKg: 2 }, AU: { first: 370, step: 40, maxKg: 2 },
-  SG: { first: 185, step: 15, maxKg: 5 }, NP: { first: 220, step: 15, maxKg: 2 },
-};
+const { TRACKED, SPEED_POST, NOT_SERVED, FIRST_12, POSTAL } = require('./intl-rates');
+
+// code -> { first, step, unit (grams a step covers), maxKg }
+const ITPS = {};
+for (const [code, [, , first, step, maxKg]] of Object.entries(TRACKED)) ITPS[code] = { first, step, unit: ITPS_STEP_GRAMS, maxKg };
+for (const [code, [, , first, step]] of Object.entries(SPEED_POST)) ITPS[code] = { first, step, unit: 250, maxKg: 20, speedPost: true };
 
 /** India Post's own charge for this weight, or null for a country without a rate. */
 function itpsCost(code, grams) {
   const r = ITPS[String(code || '').trim().toUpperCase()];
   if (!r) return null;
-  const steps = Math.max(1, Math.ceil((Number(grams) || 0) / ITPS_STEP_GRAMS));
+  const steps = Math.max(1, Math.ceil((Number(grams) || 0) / r.unit));
   return r.first + r.step * (steps - 1);
 }
 
-const COUNTRIES = [
-  { code: 'AE', name: 'United Arab Emirates', dial: '971' },
-  { code: 'SA', name: 'Saudi Arabia', dial: '966' },
-  { code: 'QA', name: 'Qatar', dial: '974' },
-  { code: 'KW', name: 'Kuwait', dial: '965' },
-  { code: 'OM', name: 'Oman', dial: '968' },
-  { code: 'BH', name: 'Bahrain', dial: '973' },
-  { code: 'US', name: 'United States', dial: '1' },
-  { code: 'GB', name: 'United Kingdom', dial: '44' },
-  { code: 'CA', name: 'Canada', dial: '1' },
-  { code: 'AU', name: 'Australia', dial: '61' },
-  { code: 'SG', name: 'Singapore', dial: '65' },
-  { code: 'NP', name: 'Nepal', dial: '977' },
-];
+// The first 12 in the owner's order, then everyone else by name.
+const COUNTRIES = [...Object.entries(TRACKED), ...Object.entries(SPEED_POST)]
+  .map(([code, [name, dial]]) => ({ code, name, dial, ...(POSTAL[code] ? { postal: POSTAL[code] } : {}) }))
+  .sort((a, b) => {
+    const i = FIRST_12.indexOf(a.code), j = FIRST_12.indexOf(b.code);
+    return i >= 0 || j >= 0 ? (i < 0 ? 99 : i) - (j < 0 ? 99 : j) : a.name.localeCompare(b.name);
+  });
+
+/**
+ * What we promise there. The first 12 keep the owner's figures (12 Dec 2026).
+ * Post to the rest of the world is slower and less even, so they get longer:
+ * a 30-day refund promise to Brazil or Kenya would be paid out on parcels that
+ * are merely on their way.
+ */
+function promise(code) {
+  return FIRST_12.includes(code) ? { days: '10\u201320 days', refund: 30 } : { days: '15\u201330 days', refund: 45 };
+}
+
 const BY_CODE = new Map(COUNTRIES.map((c) => [c.code, c]));
 
 function countryByCode(code) {
@@ -187,6 +185,19 @@ async function quoteShipping(supabase, cart, code) {
   return { shipping: feeForWeight(grams, code), grams };
 }
 
+/**
+ * What both bots say about where we deliver (whatsapp-bot, ink-ai). "About"
+ * figures are for one book; the list is kept short because it goes with every
+ * reply. Never a rate, a weight or the surcharge (owner, 7 Dec 2026).
+ */
+const BOT_FIGURES = [...FIRST_12, 'DE', 'FR', 'NL', 'IE', 'ES', 'SE', 'CH', 'NZ', 'MY', 'JP', 'TH', 'BD', 'LK', 'MV', 'ZA', 'KE', 'MU'];
+function botWhere() {
+  return `- We deliver WORLDWIDE, to ${COUNTRIES.length} countries: checkout lists them under "Deliver to country". We do NOT deliver to Pakistan or Italy. If a country is missing from the checkout list, say politely that we do not deliver there yet.`;
+}
+function botFigures() {
+  return BOT_FIGURES.map((c) => `${c === 'AE' ? 'UAE' : countryByCode(c).name} ₹${internationalShipping(c).toLocaleString('en-IN')}`).join(', ');
+}
+
 /** Every country's checkout shipping, { AE: 820, ... } -- what the checkout page shows. */
 function checkoutShippingTable() {
   return Object.fromEntries(COUNTRIES.map((c) => [c.code, internationalShipping(c.code)]));
@@ -204,15 +215,17 @@ function intlPhone(dial, raw) {
   if (!d) return '';
   if (String(raw || '').trim().startsWith('+') && n.startsWith(d)) n = n.slice(d.length);
   else if (n.startsWith('00' + d)) n = n.slice(2 + d.length);
-  else if (n.length > 12 && n.startsWith(d)) n = n.slice(d.length);
-  n = n.replace(/^0+/, '');
+  // Typed with the code but no +: "971501234567", "33612345678". Brazil's 55 is also an area code.
+  else if (n.startsWith(d) && (n.length > 12 || (n.length > 10 && n.length - d.length >= 8 && d !== '55'))) n = n.slice(d.length);
+  else if (d === '7' && n.length === 11 && n[0] === '8') n = n.slice(1);      // Russia, Kazakhstan: 8 is the trunk prefix
+  if (d !== '225' && d !== '229') n = n.replace(/^0+/, '');                    // Ivory Coast and Benin keep their 0
   if (n.length < 6 || n.length > 12) return '';
   return '+' + d + n;
 }
 
 module.exports = {
-  COUNTRIES, SLAB_GRAMS, HANDLING_FEE, ITPS, DEFAULT_BOOK_GRAMS, PACKING_GRAMS,
+  COUNTRIES, NOT_SERVED, FIRST_12, promise, SLAB_GRAMS, HANDLING_FEE, ITPS, DEFAULT_BOOK_GRAMS, PACKING_GRAMS,
   countryByCode, countryFromAddress, shipCountry, isInternational,
-  internationalShipping, feeForWeight, itpsCost, itpsCostSplit, checkoutShippingTable, intlPhone,
+  botWhere, botFigures, internationalShipping, feeForWeight, itpsCost, itpsCostSplit, checkoutShippingTable, intlPhone,
   copiesInTitle, estimateGrams, cartGrams, loadWeights, quoteShipping,
 };

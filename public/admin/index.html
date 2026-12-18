@@ -902,6 +902,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
 <link rel="stylesheet" href="/admin/table-sizing.css?v=20261002"/>
 <script src="/admin/table-sizing.js?v=20261002" defer></script>
 <script src="/js/claim-evidence.js?v=20261002" defer></script>
+<script src="/js/intl-countries.js?v=20261218"></script>
 <!-- Dark mode (owner, 3 Dec 2026): dark.css is loaded last; the theme is set
      here in <head> so a dark page never flashes white first. Saved per browser. -->
 <link rel="stylesheet" href="/admin/order-panel.css?v=1"/>
@@ -1020,6 +1021,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
       <div class="admin-nav-menu" id="admin-menu-orders" hidden><p class="admin-menu-title">Orders & reporting</p>
         <a class="admin-tab" data-tab="orders" href="/admin/#orders" onclick="return adminTabClick(event,'orders')">📦 Orders</a>
         <a class="admin-tab owner-only" data-tab="tools" href="/admin/#tools" onclick="return adminTabClick(event,'tools')">🛠 Tools</a>
+        <a class="admin-tab owner-only" data-tab="ordersources" href="/admin/#ordersources" onclick="return adminTabClick(event,'ordersources')" title="Which orders came from Instagram, Google, WhatsApp and so on">📣 Order Sources</a>
         <a class="admin-tab" data-tab="reports" href="/admin/#reports" onclick="return adminTabClick(event,'reports')">📊 Reports</a>
         <a class="admin-tab owner-only" data-tab="profit" href="/admin/#profit" onclick="return adminTabClick(event,'profit')">💰 Profit</a>
       </div>
@@ -3889,40 +3891,42 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
 
   <!-- ═══ VISITORS ABROAD TAB (admin-visitors, utils/visitor-log, worker/visitor-log.js) ═══ -->
   <style>
-  #tab-abroad{--geo-bar:#8f6a10;--geo-track:rgba(143,106,16,.13)}
-  html[data-theme="dark"] #tab-abroad{--geo-bar:#c2963a;--geo-track:rgba(194,150,58,.16)}
-  #tab-abroad .ab-head{display:flex;align-items:flex-start;justify-content:space-between;gap:1rem;flex-wrap:wrap;margin-bottom:1rem}
-  #tab-abroad .ab-sub{font-size:.74rem;color:var(--cream-dim);margin-top:.3rem;max-width:680px;line-height:1.6}
-  #tab-abroad select{background:var(--bg3);border:1px solid var(--border);color:var(--cream);padding:.5rem .7rem;font:inherit;font-size:.76rem;border-radius:6px}
-  #tab-abroad .ab-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.7rem;margin-bottom:1rem}
-  #tab-abroad .ab-tile,#tab-abroad .ab-box{background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:.85rem 1rem}
-  #tab-abroad .ab-tile span{display:block;font-size:.7rem;color:var(--cream-dim)}
-  #tab-abroad .ab-tile b{display:block;font-size:1.5rem;font-weight:600;line-height:1.3;color:var(--cream)}
-  #tab-abroad .ab-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:.8rem;margin-top:.8rem;align-items:start}
-  #tab-abroad .ab-box{min-width:0}
-  #tab-abroad .ab-box h3{margin:0 0 .6rem;font-size:.82rem;font-weight:600;color:var(--cream)}
-  #tab-abroad .ab-chart{position:relative;display:flex;align-items:flex-end;gap:2px;height:120px;border-bottom:1px solid var(--border)}
-  #tab-abroad .ab-col{flex:1 1 0;min-width:0;height:100%;display:flex;align-items:flex-end;justify-content:center;background:none;border:0;padding:0;cursor:default}
-  #tab-abroad .ab-col i{display:block;width:100%;max-width:24px;background:var(--geo-bar);border-radius:4px 4px 0 0}
-  #tab-abroad .ab-col:hover,#tab-abroad .ab-col:focus-visible{background:var(--geo-track);outline:0}
-  #tab-abroad .ab-axis{display:flex;justify-content:space-between;font-size:.68rem;color:var(--cream-dim);margin-top:.35rem}
-  #tab-abroad .ab-tip{position:absolute;top:-4px;transform:translate(-50%,-100%);background:var(--cream);color:var(--bg2);font-size:.7rem;padding:.3rem .55rem;border-radius:5px;white-space:nowrap;pointer-events:none}
-  #tab-abroad .ab-scroll{overflow-x:auto}
-  #tab-abroad table{width:100%;border-collapse:collapse;font-size:.76rem}
-  #tab-abroad th{font-weight:500;font-size:.68rem;color:var(--cream-dim);text-align:right;padding:.4rem .6rem;border-bottom:1px solid var(--border);white-space:nowrap;text-transform:none;letter-spacing:0}
-  #tab-abroad td{padding:.5rem .6rem;border-bottom:1px solid var(--border);text-align:right;font-variant-numeric:tabular-nums;color:var(--cream);white-space:nowrap}
-  #tab-abroad th:first-child,#tab-abroad td:first-child,#tab-abroad .ab-l{text-align:left}
-  #tab-abroad .ab-country{background:none;border:0;padding:0;font:inherit;color:var(--cream);cursor:pointer;text-align:left;font-weight:600}
-  #tab-abroad .ab-country:hover,#tab-abroad .ab-country:focus-visible{text-decoration:underline;text-underline-offset:3px}
-  #tab-abroad .ab-bar{display:block;height:6px;border-radius:0 4px 4px 0;background:var(--geo-bar);margin-top:.3rem;min-width:2px}
-  #tab-abroad .ab-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.1rem .8rem;font-size:.76rem;padding:.3rem 0;color:var(--cream)}
-  #tab-abroad .ab-row>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  #tab-abroad .ab-row .ab-bar{grid-column:1/-1;margin-top:.1rem}
-  #tab-abroad .ab-dim{color:var(--cream-dim)}
-  #tab-abroad .ab-box a{color:inherit;text-underline-offset:3px}
-  #tab-abroad .ab-advice{margin:0;padding-left:1.1rem;font-size:.8rem;line-height:1.65;color:var(--cream)}
-  #tab-abroad .ab-visit{padding:.55rem 0;border-bottom:1px solid var(--border);font-size:.76rem;line-height:1.55;color:var(--cream)}
-  #tab-abroad .ab-visit:last-child{border-bottom:0}
+  :is(#tab-abroad,#tab-ordersources){--geo-bar:#8f6a10;--geo-track:rgba(143,106,16,.13)}
+  html[data-theme="dark"] :is(#tab-abroad,#tab-ordersources){--geo-bar:#c2963a;--geo-track:rgba(194,150,58,.16)}
+  :is(#tab-abroad,#tab-ordersources) .ab-head{display:flex;align-items:flex-start;justify-content:space-between;gap:1rem;flex-wrap:wrap;margin-bottom:1rem}
+  :is(#tab-abroad,#tab-ordersources) .ab-sub{font-size:.74rem;color:var(--cream-dim);margin-top:.3rem;max-width:680px;line-height:1.6}
+  :is(#tab-abroad,#tab-ordersources) select{background:var(--bg3);border:1px solid var(--border);color:var(--cream);padding:.5rem .7rem;font:inherit;font-size:.76rem;border-radius:6px}
+  :is(#tab-abroad,#tab-ordersources) .ab-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.7rem;margin-bottom:1rem}
+  :is(#tab-abroad,#tab-ordersources) .ab-tile,:is(#tab-abroad,#tab-ordersources) .ab-box{background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:.85rem 1rem}
+  :is(#tab-abroad,#tab-ordersources) .ab-tile span{display:block;font-size:.7rem;color:var(--cream-dim)}
+  :is(#tab-abroad,#tab-ordersources) .ab-tile b{display:block;font-size:1.5rem;font-weight:600;line-height:1.3;color:var(--cream)}
+  :is(#tab-abroad,#tab-ordersources) .ab-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:.8rem;margin-top:.8rem;align-items:start}
+  :is(#tab-abroad,#tab-ordersources) .ab-box{min-width:0}
+  :is(#tab-abroad,#tab-ordersources) .ab-box h3{margin:0 0 .6rem;font-size:.82rem;font-weight:600;color:var(--cream)}
+  :is(#tab-abroad,#tab-ordersources) .ab-chart{position:relative;display:flex;align-items:flex-end;gap:2px;height:120px;border-bottom:1px solid var(--border)}
+  :is(#tab-abroad,#tab-ordersources) .ab-col{flex:1 1 0;min-width:0;height:100%;display:flex;align-items:flex-end;justify-content:center;background:none;border:0;padding:0;cursor:default}
+  :is(#tab-abroad,#tab-ordersources) .ab-col i{display:block;width:100%;max-width:24px;background:var(--geo-bar);border-radius:4px 4px 0 0}
+  :is(#tab-abroad,#tab-ordersources) .ab-col:hover,:is(#tab-abroad,#tab-ordersources) .ab-col:focus-visible{background:var(--geo-track);outline:0}
+  :is(#tab-abroad,#tab-ordersources) .ab-axis{display:flex;justify-content:space-between;font-size:.68rem;color:var(--cream-dim);margin-top:.35rem}
+  :is(#tab-abroad,#tab-ordersources) .ab-tip{position:absolute;top:-4px;transform:translate(-50%,-100%);background:var(--cream);color:var(--bg2);font-size:.7rem;padding:.3rem .55rem;border-radius:5px;white-space:nowrap;pointer-events:none}
+  :is(#tab-abroad,#tab-ordersources) .ab-scroll{overflow-x:auto}
+  :is(#tab-abroad,#tab-ordersources) table{width:100%;border-collapse:collapse;font-size:.76rem}
+  :is(#tab-abroad,#tab-ordersources) th{font-weight:500;font-size:.68rem;color:var(--cream-dim);text-align:right;padding:.4rem .6rem;border-bottom:1px solid var(--border);white-space:nowrap;text-transform:none;letter-spacing:0}
+  :is(#tab-abroad,#tab-ordersources) td{padding:.5rem .6rem;border-bottom:1px solid var(--border);text-align:right;font-variant-numeric:tabular-nums;color:var(--cream);white-space:nowrap}
+  :is(#tab-abroad,#tab-ordersources) th:first-child,:is(#tab-abroad,#tab-ordersources) td:first-child,:is(#tab-abroad,#tab-ordersources) .ab-l{text-align:left}
+  :is(#tab-abroad,#tab-ordersources) .ab-country{background:none;border:0;padding:0;font:inherit;color:var(--cream);cursor:pointer;text-align:left;font-weight:600}
+  :is(#tab-abroad,#tab-ordersources) .ab-country:hover,:is(#tab-abroad,#tab-ordersources) .ab-country:focus-visible{text-decoration:underline;text-underline-offset:3px}
+  :is(#tab-abroad,#tab-ordersources) .ab-bar{display:block;height:6px;border-radius:0 4px 4px 0;background:var(--geo-bar);margin-top:.3rem;min-width:2px}
+  :is(#tab-abroad,#tab-ordersources) .ab-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.1rem .8rem;font-size:.76rem;padding:.3rem 0;color:var(--cream)}
+  :is(#tab-abroad,#tab-ordersources) .ab-row>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  :is(#tab-abroad,#tab-ordersources) .ab-row .ab-bar{grid-column:1/-1;margin-top:.1rem}
+  :is(#tab-abroad,#tab-ordersources) .ab-dim{color:var(--cream-dim)}
+  :is(#tab-abroad,#tab-ordersources) .ab-box a{color:inherit;text-underline-offset:3px}
+  :is(#tab-abroad,#tab-ordersources) .ab-advice{margin:0;padding-left:1.1rem;font-size:.8rem;line-height:1.65;color:var(--cream)}
+  :is(#tab-abroad,#tab-ordersources) .ab-visit{padding:.55rem 0;border-bottom:1px solid var(--border);font-size:.76rem;line-height:1.55;color:var(--cream)}
+  :is(#tab-abroad,#tab-ordersources) .ab-visit:last-child{border-bottom:0}
+  #tab-ordersources tr.on td{background:var(--geo-track)}
+  .src-chip{display:inline-block;margin-top:.3rem;font-size:.72rem;color:var(--cream-dim)}
   </style>
   <div class="admin-section" id="tab-abroad">
     <div class="ab-head">
@@ -3942,6 +3946,26 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
     </div>
     <div id="abOut" aria-live="polite"></div>
     <p class="ab-sub">One visitor = one person on one day; nobody is identified and no IP address is kept. Google, Meta and other robots are left out, so these numbers are far lower than Cloudflare's. Browsers that refuse tracking are not counted. Likely VPN visits on ordinary networks are also counted under the country their connection shows; those on VPN networks are only in the Likely VPN section. Kept for 180 days.</p>
+  </div>
+
+  <!-- ═══ ORDER SOURCES TAB (admin-order-sources, utils/order-source) ═══ -->
+  <div class="admin-section" id="tab-ordersources">
+    <div class="ab-head">
+      <div>
+        <h2 style="margin:0;font-size:1.1rem;">📣 Order Sources</h2>
+        <div class="ab-sub">Where the customer came from before ordering: Instagram, Google, WhatsApp and so on. Click a source to see its orders.</div>
+      </div>
+      <div style="display:flex;gap:.6rem;align-items:center;">
+        <select id="osDays" aria-label="Period" onchange="_osSrc='';loadOrderSources()">
+          <option value="1">Today</option>
+          <option value="7" selected>Last 7 days</option>
+          <option value="30">Last 30 days</option>
+        </select>
+        <button class="btn-outline" type="button" onclick="loadOrderSources()">↻ Refresh</button>
+      </div>
+    </div>
+    <div id="osOut" aria-live="polite"></div>
+    <p class="ab-sub">The last place a customer came from in the 30 days before ordering; coming back later by typing the address does not change it. "Ads" is shown for Instagram and Facebook only when the ad's link carries a utm_medium or utm_id tag; without one it counts as plain Instagram or Facebook. Unpaid attempts, replacements and split parcels are left out.</p>
   </div>
 
   <!-- ═══ INSIGHTS TAB ═══ -->
@@ -4791,7 +4815,7 @@ async function dupAllow(id, btn) {
 // Google Maps address check saved on the order (cod-order, 1 Dec 2026).
 // International orders (netlify/functions/utils/international.js; keep the
 // country names in step). Booked by hand: no courier button takes them.
-const INTL_COUNTRIES = { AE: 'United Arab Emirates', SA: 'Saudi Arabia', QA: 'Qatar', KW: 'Kuwait', OM: 'Oman', BH: 'Bahrain', US: 'United States', GB: 'United Kingdom', CA: 'Canada', AU: 'Australia', SG: 'Singapore', NP: 'Nepal' };
+const INTL_COUNTRIES = Object.fromEntries(Object.entries(window.IAC_COUNTRIES || {}).map(([code, c]) => [code, c.name]));   // js/intl-countries.js
 function intlCountry(o) {
   const items = Array.isArray(o && o.cart_items) ? o.cart_items : [];
   const tag = items[0] && items[0]._ship_country;
@@ -9689,7 +9713,7 @@ function waToggle(id) {
 let _waTimer = null;
 function loadWaStatus() {
   clearTimeout(_waTimer);
-  _waTimer = setTimeout(() => { if (filtered.length) fetchWaStatus(visiblePageOrders()); }, 150);
+  _waTimer = setTimeout(() => { if (filtered.length) { fetchWaStatus(visiblePageOrders()); fetchOrderSrc(visiblePageOrders()); } }, 150);
 }
 async function fetchWaStatus(orders) {
   const now = Date.now();
@@ -9849,6 +9873,7 @@ function _drawTable() {
         <div class="cust-sub">${esc(o.customer_phone || '')}</div>
         <div class="cust-sub">${esc(o.customer_email || '')}</div>
         <div data-wa="${esc(o.id)}">${waStatusHtml(o.id)}</div>
+        <div data-osrc="${esc(String(o.razorpay_order_id || '').toUpperCase())}">${srcHtml(o)}</div>
       </td>
       <td class="items-cell" data-label="Items">
         ${items.slice(0,4).map(itemLineHtml).join('')}
@@ -13638,6 +13663,57 @@ function abOne(d) {
     + `<div class="ab-box"><h3>Device</h3>${abRows(d.devices, r => esc(r.k), 'Nothing yet.')}${busy && c.visitors >= 10 ? `<p class="ab-sub" style="margin-top:.8rem;">Busiest time there: <strong style="color:var(--cream);">${busy}</strong> (their local time)</p>` : ''}</div></div>`
     + (d.vpn && d.vpn.groups.length ? abVpn(d) : '')
     + `<div class="ab-box" style="margin-top:.8rem;"><h3>Latest visits</h3>${abVisits(d.recent.slice(0, 20), false)}</div>`;
+}
+
+// ═══ Order sources ═══
+let _osSrc = '', _osRun = 0;
+function osPick(src) { _osSrc = _osSrc === src ? '' : src; loadOrderSources(); }
+async function loadOrderSources() {
+  const out = document.getElementById('osOut');
+  if (!out) return;
+  const run = ++_osRun, days = document.getElementById('osDays').value;
+  out.style.opacity = '.55';
+  if (!out.innerHTML) out.innerHTML = '<div class="ab-dim">Loading…</div>';
+  try {
+    const res = await adminFetch('/.netlify/functions/admin-order-sources?days=' + days + (_osSrc ? '&src=' + encodeURIComponent(_osSrc) : ''));
+    const d = await res.json().catch(() => ({}));
+    if (run !== _osRun) return;
+    if (!res.ok) throw new Error(d.error || ('HTTP ' + res.status));
+    out.innerHTML = osHtml(d);
+    out.querySelectorAll('[data-os-src]').forEach(b => b.addEventListener('click', () => osPick(b.dataset.osSrc)));
+  } catch (e) { if (run === _osRun) out.innerHTML = `<div class="ab-box">Could not load: ${esc(e.message)}</div>`; }
+  finally { if (run === _osRun) out.style.opacity = ''; }
+}
+function osHtml(d) {
+  const note = !d.since || d.since >= d.from
+    ? `<p class="ab-sub" style="margin:0 0 .8rem;">Full sources are recorded from ${d.since ? abDay(d.since) : 'now'}. Earlier orders only say whether they came from a Google ad.</p>` : '';
+  if (!d.total) return note + '<div class="ab-box">No orders in this period.</div>';
+  const top = Math.max(...d.sources.map(s => s.orders)), pct = (a, b) => b ? Math.round(a / b * 100) + '%' : '–';
+  return note + `<div class="ab-box"><h3>${abNum(d.total)} orders</h3><div class="ab-scroll"><table><thead><tr><th>Source</th><th>Orders</th><th>Share</th><th>Order value</th><th>Average order</th><th>Paid online</th><th>Cancelled or returned</th></tr></thead><tbody>`
+    + d.sources.map(s => `<tr class="${s.src === _osSrc ? 'on' : ''}"><td style="min-width:200px;"><button type="button" class="ab-country" data-os-src="${esc(s.src)}" aria-pressed="${s.src === _osSrc}">${esc(s.src)}</button><i class="ab-bar" style="width:${s.orders / top * 100}%"></i></td>`
+      + `<td>${abNum(s.orders)}</td><td>${pct(s.orders, d.total)}</td><td>₹${abNum(s.rs)}</td><td>₹${abNum(Math.round(s.rs / s.orders))}</td><td>${pct(s.online, s.orders)}</td><td>${pct(s.orders - s.standing, s.orders)}</td></tr>`).join('')
+    + '</tbody></table></div></div>'
+    + `<div class="ab-box" style="margin-top:.8rem;"><h3>${_osSrc ? 'Orders from ' + esc(_osSrc) : 'Latest orders'}${d.orders.length === 500 ? ' · newest 500' : ''}</h3><div class="ab-scroll"><table><thead><tr><th>Order</th><th class="ab-l">Date</th><th class="ab-l">Customer</th><th>Amount</th><th class="ab-l">Status</th><th class="ab-l">Source</th><th class="ab-l">First page opened</th></tr></thead><tbody>`
+    + d.orders.map(o => `<tr><td><a class="oid" href="/admin/#orders">${esc(o.id)}</a></td><td class="ab-l">${new Date(o.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' })}</td><td class="ab-l">${esc(o.name)}</td><td>₹${abNum(o.rs)}</td><td class="ab-l">${esc(String(o.status || '').replace(/_/g, ' '))}</td>`
+      + `<td class="ab-l">${esc(o.src)}${o.campaign ? ` <span class="ab-dim">· ${esc(o.campaign)}</span>` : ''}${o.first && o.first !== o.src ? `<br><span class="ab-dim">first found you on ${esc(o.first)}</span>` : ''}</td><td class="ab-l" style="max-width:260px;overflow:hidden;text-overflow:ellipsis;">${o.landing ? abLink(o.landing) : '<span class="ab-dim">–</span>'}</td></tr>`).join('')
+    + '</tbody></table></div></div>';
+}
+// The source on each order row, for the rows on screen only.
+const orderSrc = new Map();   // order number -> source ('' = none recorded)
+const srcHtml = o => { const v = orderSrc.get(String(o.razorpay_order_id || '').toUpperCase()); return v ? `<span class="src-chip">📣 ${esc(v)}</span>` : ''; };
+async function fetchOrderSrc(orders) {
+  if (adminRole !== 'owner') return;
+  const ids = orders.map(o => String(o.razorpay_order_id || '').toUpperCase()).filter(id => id && !orderSrc.has(id));
+  for (let i = 0; i < ids.length; i += 200) {
+    const part = ids.slice(i, i + 200);
+    try {
+      const res = await adminFetch('/.netlify/functions/admin-order-sources', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: part }) });
+      if (!res.ok) return;
+      const map = (await res.json()).map || {};
+      part.forEach(id => orderSrc.set(id, map[id] || ''));
+      document.querySelectorAll('#ordersBody [data-osrc], #orderPanel [data-osrc]').forEach(el => { const v = map[el.dataset.osrc]; if (v) el.innerHTML = `<span class="src-chip">📣 ${esc(v)}</span>`; });
+    } catch (e) { console.warn('Order source:', e.message); return; }
+  }
 }
 
 async function loadCashback() {
@@ -21977,7 +22053,7 @@ async function savePromotionAdmin() {
 async function promotionAction(id,action){if(action==='end'&&!confirm('End this promotion now?'))return;const r=await adminFetch('/.netlify/functions/admin-promotions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,action})});const d=await r.json().catch(()=>({}));if(!r.ok)return alert(d.error||'Could not update');promotionRows=d.promotions||[];renderPromotionsAdmin();}
 async function deletePromotionAdmin(id){if(!confirm('Permanently delete this promotion? Use End if you want to preserve its history.'))return;const r=await adminFetch('/.netlify/functions/admin-promotions?id='+encodeURIComponent(id),{method:'DELETE'});const d=await r.json().catch(()=>({}));if(!r.ok)return alert(d.error||'Could not delete');promotionRows=d.promotions||[];renderPromotionsAdmin();}
 
-const TABS = ['orders','tools','create','products','deleted','inventory','ebooks','bundles','coupons','titlealerts','paylater','copyright','promotions','reels','banners','abandoned','reviews','replacements','missingbooks','returns','tickets','notpicked','ndr','npcancelled','rtorefunds','botinbox','bookreq','bestsellers','readinglists','insights','abroad','feedback','bugs','inkai','bot','recover','reports','profit','adminaccess'];
+const TABS = ['orders','tools','create','products','deleted','inventory','ebooks','bundles','coupons','titlealerts','paylater','copyright','promotions','reels','banners','abandoned','reviews','replacements','missingbooks','returns','tickets','notpicked','ndr','npcancelled','rtorefunds','botinbox','bookreq','bestsellers','readinglists','insights','abroad','feedback','bugs','inkai','bot','recover','reports','ordersources','profit','adminaccess'];
 let adminTabInitialized = false;
 
 function activeAdminTabName() {
@@ -23204,6 +23280,7 @@ function switchTab(tab, pushState = true) {
   if (tab === 'readinglists' && _authed && adminRole === 'owner') loadReadingLists();
   if (tab === 'bot' && _authed) { loadBotSettings(); loadInkAiQuestions(false); }
   if (tab === 'abroad' && _authed && adminRole === 'owner') loadAbroad();
+  if (tab === 'ordersources' && _authed && adminRole === 'owner') loadOrderSources();
   if (tab === 'feedback' && _authed) loadSiteFeedback();
   if (tab === 'bugs' && _authed) loadBugReports();
   if (tab === 'reports') initReports();

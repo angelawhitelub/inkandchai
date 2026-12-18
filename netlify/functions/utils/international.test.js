@@ -33,9 +33,13 @@ test('shipping = India Post ITPS rate for the weight + ₹500 once', () => {
   assert.strictEqual(intl.internationalShipping('GB'), 1025);              // one book, the bots' "about"
   assert.strictEqual(intl.feeForWeight(501, 'GB'), 200 + 25 * 10 + 500);
   assert.strictEqual(intl.feeForWeight(1, 'AE'), 185 + 500);
-  // US limit 2 kg: 4.5 kg = 2 full packets + 500 g, ₹500 once
-  assert.strictEqual(intl.feeForWeight(4500, 'US'), 2 * (400 + 35 * 39) + (400 + 35 * 9) + 500);
-  assert.throws(() => intl.feeForWeight(500, 'FR'));
+  // Nepal's limit 2 kg: 4.5 kg = 2 full packets + 500 g, ₹500 once. The US limit is 5 kg since 1 Jan 2026.
+  assert.strictEqual(intl.feeForWeight(4500, 'NP'), 2 * (220 + 15 * 39) + (220 + 15 * 9) + 500);
+  assert.strictEqual(intl.feeForWeight(4500, 'US'), 400 + 35 * 89 + 500);
+  assert.strictEqual(intl.internationalShipping('AU'), 395 + 45 * 13 + 500);   // rate raised 1 Jan 2026
+  // No tracked packet to France: Speed Post, 250 g steps.
+  assert.strictEqual(intl.feeForWeight(660, 'FR'), 1275 + 105 * 2 + 500);
+  assert.throws(() => intl.feeForWeight(500, 'PK'));
   for (const c of intl.COUNTRIES) assert.ok(intl.ITPS[c.code], `rate for ${c.code}`);
 });
 
@@ -79,7 +83,7 @@ test('intl-shipping-quote returns only the total', async () => {
   });
   assert.strictEqual(res.statusCode, 200);
   assert.deepStrictEqual(JSON.parse(res.body), { shipping: 1025, country: 'GB' });
-  const bad = await _test.handle({ httpMethod: 'POST', body: JSON.stringify({ country: 'FR', cart: [{ slug: 'x' }] }) });
+  const bad = await _test.handle({ httpMethod: 'POST', body: JSON.stringify({ country: 'PK', cart: [{ slug: 'x' }] }) });
   assert.strictEqual(bad.statusCode, 400);
 });
 
@@ -113,4 +117,45 @@ test('weight wins over pages, and the custom listing over the catalogue', async 
   const rows = { custom_products: [{ slug: 'A', weight_grams: null, pages: 500 }], catalog_content: [{ slug: 'a', weight_grams: 650, pages: 10 }, { slug: 'b', weight_grams: null, pages: 300 }] };
   const supabase = { from: (t) => { const b = { select: () => b, or: async () => ({ data: rows[t] }), in: async () => ({ data: rows[t] }) }; return b; } };
   assert.deepStrictEqual(await intl.loadWeights(supabase, ['a', 'b']), { a: { pages: 500, weight: 650 }, b: { pages: 300 } });
+});
+
+// ── Worldwide (owner, 18 Dec 2026: "offer worldwide delivery") ──────────────
+test('150 countries, each with a name, a code, a dialling code and a price; Italy and Pakistan left out', () => {
+  const codes = intl.COUNTRIES.map((c) => c.code);
+  assert.strictEqual(codes.length, 150);
+  assert.strictEqual(new Set(codes).size, 150);
+  assert.strictEqual(new Set(intl.COUNTRIES.map((c) => c.name)).size, 150);
+  assert.deepStrictEqual(codes.slice(0, 12), intl.FIRST_12);
+  for (const c of intl.COUNTRIES) {
+    assert.match(c.code, /^[A-Z]{2}$/); assert.match(c.dial, /^\d{1,3}$/);
+    const fee = intl.internationalShipping(c.code);
+    assert.ok(fee >= 800 && fee <= 3000, `${c.name} ${fee}`);
+    assert.strictEqual(intl.countryFromAddress(`1 High Street, Somewhere, 1234, ${c.name}`).code, c.code, c.name);
+  }
+  for (const c of ['IT', 'PK', 'IN']) assert.strictEqual(intl.countryByCode(c), null, c);
+});
+
+test('the promise: the first 12 keep 10–20 days and 30; the rest get longer', () => {
+  assert.deepStrictEqual(intl.promise('GB'), { days: '10\u201320 days', refund: 30 });
+  assert.deepStrictEqual(intl.promise('BR'), { days: '15\u201330 days', refund: 45 });
+});
+
+test('phones: typed with the code but no +, trunk 8 in Russia, kept zero in Ivory Coast', () => {
+  assert.strictEqual(intl.intlPhone('971', '971501234567'), '+971501234567');
+  assert.strictEqual(intl.intlPhone('33', '06 12 34 56 78'), '+33612345678');
+  assert.strictEqual(intl.intlPhone('7', '8 912 123-45-67'), '+79121234567');
+  assert.strictEqual(intl.intlPhone('7', '7011234567'), '+77011234567');
+  assert.strictEqual(intl.intlPhone('225', '07 12 34 56 78'), '+2250712345678');
+  assert.strictEqual(intl.intlPhone('55', '55991234567'), '+5555991234567');
+  assert.strictEqual(intl.intlPhone('65', '81234567'), '+6581234567');
+});
+
+test('pages read the built list, and it is up to date', () => {
+  const fs = require('fs'), path = require('path');
+  const read = (f) => fs.readFileSync(path.join(__dirname, '../../..', f), 'utf8');
+  assert.strictEqual(read('public/js/intl-countries.js'), require('../../../scripts/build-intl-countries').build(), 'run: node scripts/build-intl-countries.js');
+  assert.doesNotMatch(read('public/js/intl-countries.js'), /India Post|\b(first|step|maxKg)\b/);
+  for (const f of ['public/checkout/index.html', 'public/admin/index.html']) assert.match(read(f), /\/js\/intl-countries\.js\?v=/, f);
+  for (const f of ['netlify/functions/whatsapp-bot.js', 'netlify/functions/ink-ai.js']) assert.ok(read(f).includes('botWhere()') && read(f).includes('botFigures()'), f);
+  assert.doesNotMatch(intl.botWhere() + intl.botFigures(), /India Post|ITPS|Speed Post|surcharge|gram/i);
 });

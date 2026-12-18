@@ -75,9 +75,8 @@
       // .eta-pin-result is a muted grey; this is the answer, so the box's ink.
       try { out.style.color = getComputedStyle(box).color; } catch (e) {}
       out.innerHTML = '<div style="margin:0 0 4px;font-size:13px;line-height:1.45;color:inherit">\uD83C\uDF0D <strong style="color:inherit;font-weight:700">That looks like a postcode outside India.</strong></div>'
-        + '<div ' + soft + '>We deliver to ' + Object.keys(SHIP_TO).map(function (k) { return SHIP_TO[k].replace(/^the /, ''); }).join(', ')
-        + ' in about <strong style="color:inherit">' + INTL_DAYS + '</strong> after it ships. Choose your country at checkout to see the shipping charge.</div>'
-        + '<div ' + soft + '><strong style="color:inherit">30-day refund:</strong> not delivered within 30 days of dispatch? We refund everything you paid. '
+        + '<div ' + soft + '>We deliver to 150 countries, usually in <strong style="color:inherit">10\u201330 days</strong> after it ships. Choose your country at checkout to see the shipping charge.</div>'
+        + '<div ' + soft + '><strong style="color:inherit">If it does not arrive,</strong> we refund everything you paid. '
         + '<a href="/refund-policy/#international" style="color:inherit;text-decoration:underline">How it works</a></div>'
         + '<div ' + soft + '>In India? Enter your 6-digit pincode.</div>';
       return;
@@ -109,20 +108,28 @@
   // typed. Visitors whose IP is abroad (the same /currency.json the prices
   // use; owner rule: country by IP only) see their country instead. Shipping
   // itself is quoted at checkout, as a total only: never the India Post rate,
-  // the weight or the Rs 500 here. Keep the list in step with
-  // netlify/functions/utils/international.js.
+  // the weight or the Rs 500 here. /currency.json also says whether we deliver
+  // there and what we promise (d.ship: { days, refund }), from the server's list
+  // in utils/intl-rates: worldwide since 18 Dec 2026. SHIP_TO is only for an
+  // answer saved before that, and for names that need "the".
   var SHIP_TO = { AE: 'the United Arab Emirates', SA: 'Saudi Arabia', QA: 'Qatar', KW: 'Kuwait', OM: 'Oman', BH: 'Bahrain', US: 'the United States', GB: 'the United Kingdom', CA: 'Canada', AU: 'Australia', SG: 'Singapore', NP: 'Nepal' };
-  var INTL_DAYS = '10\u201320 days';
-  var countryAsk = null;
+  var THE = { NL: 1, PH: 1, MV: 1, GM: 1, KY: 1, SB: 1, DO: 1, AE: 1, US: 1, GB: 1 };
+  var OLD_PROMISE = { days: '10\u201320 days', refund: 30 };
+  var countryAsk = null, shipInfo = null;
+  function keep(d) {
+    var cc = String((d && d.country) || 'IN').toUpperCase();
+    shipInfo = d && d.ship !== undefined ? d.ship : (SHIP_TO[cc] ? OLD_PROMISE : null);
+    return cc;
+  }
   function visitorCountry() {
     if (countryAsk) return countryAsk;
     try {
       var c = JSON.parse(sessionStorage.getItem('iac_currency') || 'null');
-      if (c && c.d && c.d.country && Date.now() - c.t < 3600e3) return (countryAsk = Promise.resolve(String(c.d.country).toUpperCase()));
+      if (c && c.d && c.d.country && Date.now() - c.t < 3600e3) return (countryAsk = Promise.resolve(keep(c.d)));
     } catch (e) {}
     countryAsk = fetch('/currency.json', { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
-      .then(function (d) { return String((d && d.country) || 'IN').toUpperCase(); })
+      .then(keep)
       .catch(function () { return 'IN'; });
     return countryAsk;
   }
@@ -130,20 +137,20 @@
     try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(cc) || cc; } catch (e) { return cc; }
   }
   function abroadHtml(cc) {
-    var to = SHIP_TO[cc];
+    var to = shipInfo ? (SHIP_TO[cc] || (THE[cc] ? 'the ' : '') + countryName(cc)) : '';
     // Own inline styles: .eta-pin-date strong is an old dark-theme cream that
     // vanishes on the light page. Colours follow the box's own text colour.
     var line = 'style="margin:0 0 4px;font-size:13px;line-height:1.45;color:inherit"';
     var soft = 'style="margin:0 0 4px;font-size:12.5px;line-height:1.45;color:inherit;opacity:.8"';
     var body = to
       ? '<div ' + line + '>\uD83C\uDF0D Delivering to <strong style="color:inherit;font-weight:700">' + esc(to) + '</strong></div>'
-        + '<div ' + soft + '>Usually arrives in <strong style="color:inherit">' + INTL_DAYS + '</strong> after it ships. Shipping is added at checkout.</div>'
+        + '<div ' + soft + '>Usually arrives in <strong style="color:inherit">' + esc(shipInfo.days) + '</strong> after it ships. Shipping is added at checkout.</div>'
         + '<div ' + soft + '>Pay online by card or UPI (no cash on delivery abroad).</div>'
-        + '<div class="eta-head" style="margin-top:10px">30-day refund</div>'
-        + '<div ' + soft + '>Not delivered within <strong style="color:inherit">30 days of dispatch</strong>? We refund everything you paid, books and shipping. '
+        + '<div class="eta-head" style="margin-top:10px">' + shipInfo.refund + '-day refund</div>'
+        + '<div ' + soft + '>Not delivered within <strong style="color:inherit">' + shipInfo.refund + ' days of dispatch</strong>? We refund everything you paid, books and shipping. '
         +   '<a href="/refund-policy/#international" style="color:inherit;text-decoration:underline">How it works</a></div>'
       : '<div ' + line + '>\uD83C\uDF0D We do not deliver to <strong style="color:inherit;font-weight:700">' + esc(countryName(cc)) + '</strong> yet.</div>'
-        + '<div ' + soft + '>We deliver across India and to ' + Object.keys(SHIP_TO).map(function (k) { return SHIP_TO[k].replace(/^the /, ''); }).join(', ') + '.</div>';
+        + '<div ' + soft + '>We deliver across India and to 150 other countries. You can still order for an address in one of them.</div>';
     return '<div class="eta-head">Estimated delivery</div>'
       + '<div class="eta-intl" role="status" style="margin-top:6px">' + body + '</div>'
       + '<button type="button" class="eta-india" style="all:unset;cursor:pointer;margin-top:4px;font-size:12.5px;text-decoration:underline;color:inherit;opacity:.85">Delivering in India? Check a pincode</button>';
@@ -162,7 +169,7 @@
     }
   }
   function fixTiles(cc) {
-    var to = SHIP_TO[cc];
+    var to = shipInfo;
     var rows = document.querySelectorAll('.trust');
     for (var r = 0; r < rows.length; r++) {
       if (rows[r].dataset.etaAbroad === '1') continue;
@@ -171,11 +178,11 @@
       for (var k = 0; k < tiles.length; k++) {
         var b = ((tiles[k].querySelector('.tt b') || {}).textContent || '').toLowerCase();
         if (/cash on delivery|\bcod\b/.test(b)) {
-          if (to) tileText(tiles[k], '30-day refund', 'If it has not arrived', '/refund-policy/#international');
+          if (to) tileText(tiles[k], to.refund + '-day refund', 'If it has not arrived', '/refund-policy/#international');
           else tiles[k].style.display = 'none';
         } else if (/deliver/.test(b)) {
-          if (to) tileText(tiles[k], 'Delivery in 10\u201320 days', 'Tracked post from India');
-          else tileText(tiles[k], 'India + 12 countries', 'Not to ' + countryName(cc) + ' yet');
+          if (to) tileText(tiles[k], 'Delivery in ' + to.days, 'Tracked post from India');
+          else tileText(tiles[k], 'India + 150 countries', 'Not to ' + countryName(cc) + ' yet');
         }
       }
     }

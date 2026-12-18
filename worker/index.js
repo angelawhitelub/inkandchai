@@ -47,6 +47,7 @@ import noReturns from '../netlify/functions/utils/no-returns.js';
 import productIdUtil from '../netlify/functions/utils/product-id.js';
 import weeklyPriceUtil from '../netlify/functions/utils/weekly-price.js';
 import currencyUtil from '../netlify/functions/utils/currency.js';
+import intlUtil from '../netlify/functions/utils/international.js';
 import visitorLog from '../netlify/functions/utils/visitor-log.js';
 import readingLists from '../netlify/functions/utils/reading-lists.js';
 import staffSessions from '../netlify/functions/utils/staff-sessions.js';
@@ -1387,6 +1388,8 @@ export default {
         fetchFn: (u, o) => fetch(u, o),
         later: (p) => ctx.waitUntil(p),
       }).catch((e) => { console.error('[currency]', e.message); return { currency: 'INR', rate: 1, country: 'IN' }; });
+      // Do we deliver there, and what do we promise (the book page's delivery box)?
+      if (body.country && body.country !== 'IN') body.ship = intlUtil.countryByCode(body.country) ? intlUtil.promise(body.country) : null;
       return new Response(JSON.stringify(body), {
         headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' },
       });

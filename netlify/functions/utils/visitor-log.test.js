@@ -130,9 +130,9 @@ test('without the store (the other shop) nothing breaks', async () => {
 });
 
 test('advice: few visits say so, undelivered countries and lost checkouts are named', () => {
-  const c = (o) => ({ name: 'Germany', visitors: 40, views: 120, one_page: 10, cart: 6, checkout: 2, ordered: 0, orders: 0, before: 0, delivers: false, ship_rs: null, ...o });
+  const c = (o) => ({ name: 'Pakistan', visitors: 40, views: 120, one_page: 10, cart: 6, checkout: 2, ordered: 0, orders: 0, before: 0, delivers: false, ship_rs: null, ...o });
   assert.match(A.adviceFor(c({ visitors: 3 }))[0], /Only 3 people so far/);
-  assert.match(A.adviceFor(c()).join(' '), /don't deliver to Germany\. 40 people visited, 6 put a book in the cart/);
+  assert.match(A.adviceFor(c()).join(' '), /don't deliver to Pakistan\. 40 people visited, 6 put a book in the cart/);
   assert.match(A.adviceFor(c({ delivers: true, ship_rs: 1325, checkout: 4 })).join(' '), /4 people reached checkout and nobody ordered.*₹1325/);
   assert.match(A.adviceFor(c(), [{ q: 'namal', n: 2, none: 2 }]).join(' '), /found nothing: “namal”/);
 });
@@ -140,7 +140,7 @@ test('advice: few visits say so, undelivered countries and lost checkouts are na
 test('orders sent abroad: by country, cancelled ones left out', () => {
   const o = (cc, status, rs) => ({ status, amount_paise: rs * 100, cart_items: [{ _ship_country: cc }] });
   assert.deepEqual(A.ordersByCountry([o('GB', 'shipped', 2000), o('GB', 'paid', 500), o('US', 'refunded', 900), { status: 'paid', amount_paise: 100, cart_items: [], customer_address: 'Delhi' }]), { GB: { n: 2, rs: 2500 } });
-  assert.deepEqual([A.dress({ cc: 'GB' }, {}).delivers, A.dress({ cc: 'DE' }, {}).delivers, A.countryName('DE')], [true, false, 'Germany']);
+  assert.deepEqual([A.dress({ cc: 'GB' }, {}).delivers, A.dress({ cc: 'PK' }, {}).delivers, A.countryName('PK')], [true, false, 'Pakistan']);
 });
 
 test('wired up: route, binding, export and page script', () => {

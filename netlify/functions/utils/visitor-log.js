@@ -56,7 +56,7 @@ function sourceOf(ref, tags) {
   const t = String(tags || '');
   if (/\b(gclid|gbraid|wbraid|gad_source)\b/.test(t)) return 'Google ads';
   const utm = (/utm_source=([a-z0-9_.-]{1,30})/i.exec(t) || [])[1];
-  if (utm) return /^(ig|insta)/i.test(utm) ? 'Instagram' : /^(fb|facebook|meta)/i.test(utm) ? 'Facebook' : /whatsapp|^wa$/i.test(utm) ? 'WhatsApp' : `Link tagged "${utm.toLowerCase()}"`;
+  if (utm) return /^(ig|insta)/i.test(utm) ? 'Instagram' : /^(fb|facebook|meta)/i.test(utm) ? 'Facebook' : /whatsapp|^wa$/i.test(utm) ? 'WhatsApp' : /chatgpt|openai/i.test(utm) ? 'ChatGPT' : /^email$|newsletter/i.test(utm) ? 'Email' : `Link tagged "${utm.toLowerCase()}"`;
   const host = String(ref || '').toLowerCase().replace(/^www\./, '').slice(0, 80);
   if (/\bfbclid\b/.test(t) && !/instagram/.test(host)) return 'Facebook';
   if (!host || /(^|\.)inkandchai\.in$/.test(host)) return 'Typed the address / unknown';
@@ -116,6 +116,7 @@ function describeVisit({ cf = {}, headers, body, now = Date.now() }) {
   };
 }
 
+/** The same store keeps where each order came from (utils/order-source). */
 async function call(body, ms = 4000) {
   const ns = bindings.get('VISITOR_LOG');
   if (!ns) return null;
@@ -161,4 +162,4 @@ async function report(days, cc, now = Date.now()) {
   return { ...r, from, to };
 }
 
-module.exports = { describeVisit, clockCountry, handle, noteSearch, report, cleanPath, sourceOf, deviceOf, whoOf, istDay, HOSTING_ASN };
+module.exports = { call, describeVisit, clockCountry, handle, noteSearch, report, cleanPath, sourceOf, deviceOf, whoOf, istDay, HOSTING_ASN };

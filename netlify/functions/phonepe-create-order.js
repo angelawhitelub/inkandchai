@@ -310,6 +310,7 @@ exports.handler = async (event) => {
     const { error: dbErr } = await supabase.from('orders').insert(orderRow);
     // Google Ads click or not, for the retraction feed. Never affects the order.
     if (!dbErr) await recordAdClick(supabase, orderRow.razorpay_order_id, body.ad_click);
+    if (!dbErr) await require('./utils/order-source').recordOrderSource(orderRow.razorpay_order_id, event, body);
     // The shopper's IP, for the owner's COD IP block (utils/order-ip).
     if (!dbErr) await require('./utils/order-ip').recordOrderIp(orderRow.razorpay_order_id, event, { phone: (customer || {}).phone });
     // Marketing consent, if the customer ticked the box. Never blocks the order.

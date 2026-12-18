@@ -806,6 +806,7 @@ window.SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXB
      the server re-verifies before pricing. Without it the grants array is always
      empty and a Google-discounted price silently reverts to full price. -->
 <script src="/js/google-discount.js"></script>
+<script src="/js/intl-countries.js?v=20261218"></script>
 <script src="/js/policy-sheet.js" defer></script><script src="/js/pay-later.js?v=20261124b" defer></script>
 
 <script>
@@ -905,7 +906,7 @@ function freeByAmount(subtotal, method) {
   return method === 'online' ? subtotal > PREPAID_FREE_ABOVE : subtotal >= FREE_SHIPPING_THRESHOLD;
 }
 // ── International delivery ───────────────────────────────────────────────
-// Owner, 4 Dec 2026: these countries only. Shipping (7 Dec 2026) is worked
+// Owner, 4 Dec 2026: these countries only (worldwide since 18 Dec, see INTL_COUNTRIES). Shipping (7 Dec 2026) is worked
 // out server side from the cart's weight (utils/international.js quoteShipping),
 // Razorpay only (foreign cards, charged in INR), no COD / partial / PhonePe /
 // Pay Later. Server side: netlify/functions/utils/international.js (keep the
@@ -939,22 +940,29 @@ async function refreshIntlQuote(key) {
   if (isIntl()) renderSummary();
 }
 const intlShippingReady = () => _intlQuote.key === intlQuoteKey();
-const INTL_COUNTRIES = {
-  AE: { name: 'United Arab Emirates', dial: '971' }, SA: { name: 'Saudi Arabia', dial: '966' },
-  QA: { name: 'Qatar', dial: '974' }, KW: { name: 'Kuwait', dial: '965' }, OM: { name: 'Oman', dial: '968' },
-  BH: { name: 'Bahrain', dial: '973' }, US: { name: 'United States', dial: '1', postal: 'ZIP code' },
-  GB: { name: 'United Kingdom', dial: '44', postal: 'Postcode' }, CA: { name: 'Canada', dial: '1', postal: 'Postal code' },
-  AU: { name: 'Australia', dial: '61', postal: 'Postcode' }, SG: { name: 'Singapore', dial: '65', postal: 'Postal code' },
-  NP: { name: 'Nepal', dial: '977' },
-};
+// Built from the server's list (utils/intl-rates): worldwide since 18 Dec 2026.
+const INTL_COUNTRIES = window.IAC_COUNTRIES || {};
+// The page carries the first 12; the rest join them here, by name.
+(function () {
+  const sel = document.getElementById('ch-country');
+  if (!sel) return;
+  const have = new Set([...sel.options].map(o => o.value));
+  [...sel.options].forEach(o => { if (o.value !== 'IN' && !INTL_COUNTRIES[o.value]) o.remove(); });
+  const group = document.createElement('optgroup');
+  group.label = 'More countries';
+  Object.keys(INTL_COUNTRIES).filter(c => !have.has(c)).forEach(c => group.appendChild(new Option(INTL_COUNTRIES[c].name, c)));
+  if (group.children.length) sel.appendChild(group);
+})();
 function shipCountryCode() { const v = document.getElementById('ch-country')?.value || 'IN'; return INTL_COUNTRIES[v] ? v : 'IN'; }
 function isIntl() { return shipCountryCode() !== 'IN'; }
 function intlPhone(dial, raw) {
   let n = String(raw || '').replace(/\D/g, '');
   if (String(raw || '').trim().startsWith('+') && n.startsWith(dial)) n = n.slice(dial.length);
   else if (n.startsWith('00' + dial)) n = n.slice(2 + dial.length);
-  else if (n.length > 12 && n.startsWith(dial)) n = n.slice(dial.length);
-  n = n.replace(/^0+/, '');
+  // The same rules as utils/international intlPhone.
+  else if (n.startsWith(dial) && (n.length > 12 || (n.length > 10 && n.length - dial.length >= 8 && dial !== '55'))) n = n.slice(dial.length);
+  else if (dial === '7' && n.length === 11 && n[0] === '8') n = n.slice(1);
+  if (dial !== '225' && dial !== '229') n = n.replace(/^0+/, '');
   return n.length >= 6 && n.length <= 12 ? '+' + dial + n : '';
 }
 // Owner, 7 Dec 2026: once the postal code is in, put the country's calling
@@ -2788,7 +2796,7 @@ async function doPhonePe(addr, paymentMode = 'online') {
         payment_mode: isPartial ? 'partial_cod' : 'online',
         coupon: isPartial ? partial.couponCode : (totals.discount > 0 ? totals.couponCode : ''),
         discount_grants: (window.iacDiscountGrants ? window.iacDiscountGrants() : []),
-        ad_click: (window.iacAdClick ? window.iacAdClick() : null),
+        ad_click: (window.iacAdClick ? window.iacAdClick() : null), order_src: (window.iacOrderSource ? window.iacOrderSource() : null),
       }),
     });
     const data = await res.json();
@@ -2883,7 +2891,7 @@ async function doRazorpay(addr, paymentMode = 'online') {
               discount: isPartial ? 0 : totals.discount,
               discount_grants: (window.iacDiscountGrants ? window.iacDiscountGrants() : []),
               payment_mode: isPartial ? 'partial_cod' : 'online',
-              ad_click: (window.iacAdClick ? window.iacAdClick() : null),
+              ad_click: (window.iacAdClick ? window.iacAdClick() : null), order_src: (window.iacOrderSource ? window.iacOrderSource() : null),
             }),
           });
           const verifiedOrder = await vRes.json().catch(() => ({}));
@@ -2949,7 +2957,7 @@ async function doCOD(addr) {
         amount: totals.total, shipping: totals.shipping,
         coupon: totals.discount > 0 ? totals.couponCode : '',
         discount_grants: (window.iacDiscountGrants ? window.iacDiscountGrants() : []),
-        ad_click: (window.iacAdClick ? window.iacAdClick() : null),
+        ad_click: (window.iacAdClick ? window.iacAdClick() : null), order_src: (window.iacOrderSource ? window.iacOrderSource() : null),
         dup_ack: _dupAck,
       }),
     });

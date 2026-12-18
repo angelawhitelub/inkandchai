@@ -258,6 +258,7 @@ exports.handler = async (event, context) => {
   const finishDeduped = async (supabase, orderId) => {
     await markBrowserReturned(razorpay_payment_id);
     await recordAdClick(supabase, orderId, body.ad_click);
+    await require('./utils/order-source').recordOrderSource(orderId, event, body);
     if (coupon) {
       await redeemScratchCardForOrder(supabase, coupon, orderId)
         .catch(e => console.error('[ScratchCard] redeem failed (non-fatal):', e.message));
@@ -312,6 +313,7 @@ exports.handler = async (event, context) => {
     const { error } = await supabase.from('orders').insert(orderRow);
     // Google Ads click or not, for the retraction feed. Never affects the order.
     if (!error) await recordAdClick(supabase, orderRow.razorpay_order_id, body.ad_click);
+    if (!error) await require('./utils/order-source').recordOrderSource(orderRow.razorpay_order_id, event, body);
     // The shopper's IP (this is the browser's own callback), for the owner's COD IP block.
     if (!error) await require('./utils/order-ip').recordOrderIp(orderRow.razorpay_order_id, event, { phone: orderRow.customer_phone });
 

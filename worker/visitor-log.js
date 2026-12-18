@@ -11,7 +11,10 @@
 // POST { op:'visit', who, row }       row from utils/visitor-log describeVisit
 // POST { op:'search', who, day, cc, q, none }
 // POST { op:'report', from, to, prev, cc? }  -> see report()
+// POST { op:'origin', row }            where an order came from (utils/order-source)
+// POST { op:'origins', from, to } or { op:'origins', ids }  -> { rows, since }
 const KEEP_DAYS = 180;
+const KEEP_ORIGIN_DAYS = 800;    // order sources: last year against this one
 const MAX_NEW_PER_DAY = 20000;   // a flood of fake visits stops here
 const MAX_VIEWS = 300;           // one visitor, one day
 const TRAIL = 15;
@@ -40,6 +43,9 @@ export class VisitorLog {
       day TEXT NOT NULL, cc TEXT NOT NULL, path TEXT NOT NULL, views INTEGER NOT NULL, PRIMARY KEY (day, cc, path))`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS term (
       day TEXT NOT NULL, cc TEXT NOT NULL, q TEXT NOT NULL, n INTEGER NOT NULL, none INTEGER NOT NULL, PRIMARY KEY (day, cc, q))`);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS origin (
+      order_id TEXT PRIMARY KEY, day TEXT NOT NULL, at INTEGER NOT NULL, src TEXT NOT NULL, campaign TEXT, landing TEXT, first_src TEXT, device TEXT)`);
+    this.sql.exec('CREATE INDEX IF NOT EXISTS origin_day ON origin (day)');
     this.sql.exec('CREATE TABLE IF NOT EXISTS salt (day TEXT PRIMARY KEY, v TEXT NOT NULL)');
   }
 
@@ -48,7 +54,9 @@ export class VisitorLog {
     if (b.op === 'visit') return Response.json({ ok: await this.visit(b.who, b.row) });
     if (b.op === 'search') { this.search(b); return Response.json({ ok: true }); }
     if (b.op === 'report') return Response.json(this.report(b));
-    return Response.json({ error: 'op must be visit, search or report' }, { status: 400 });
+    if (b.op === 'origin') { this.origin(b.row); return Response.json({ ok: true }); }
+    if (b.op === 'origins') return Response.json(this.origins(b));
+    return Response.json({ error: 'unknown op' }, { status: 400 });
   }
 
   all(q, ...a) { return this.sql.exec(q, ...a).toArray(); }
@@ -96,6 +104,26 @@ export class VisitorLog {
     this.open(day);
     this.sql.exec(`INSERT INTO term (day, cc, q, n, none) VALUES (?,?,?,1,?)
       ON CONFLICT (day, cc, q) DO UPDATE SET n = n + 1, none = none + excluded.none`, day, cc, q, none ? 1 : 0);
+  }
+
+  /** Once per order: the browser's first report stands. */
+  origin(r) {
+    this.sql.exec('INSERT OR IGNORE INTO origin (order_id, day, at, src, campaign, landing, first_src, device) VALUES (?,?,?,?,?,?,?,?)',
+      r.order_id, r.day, r.at, r.src, r.campaign || '', r.landing || '', r.first_src || '', r.device || '');
+    this.sql.exec('DELETE FROM origin WHERE day < ?', addDays(r.day, -KEEP_ORIGIN_DAYS));
+  }
+
+  origins({ from, to, ids }) {
+    const cols = 'SELECT order_id, src, campaign, landing, first_src, device FROM origin';
+    const first = this.all('SELECT MIN(day) AS d FROM origin')[0];
+    const since = (first && first.d) || null;
+    if (!ids) return { since, rows: this.all(`${cols} WHERE day >= ? AND day <= ?`, from, to) };
+    const rows = [];
+    for (let i = 0; i < ids.length; i += 50) {
+      const part = ids.slice(i, i + 50);
+      rows.push(...this.all(`${cols} WHERE order_id IN (${part.map(() => '?').join(',')})`, ...part));
+    }
+    return { since, rows };
   }
 
   /**
