@@ -11977,8 +11977,17 @@ function productImageSrc(url) {
   return '/' + s;
 }
 
+function isCustomListing(row) {
+  return String(row?.shopify_id || '').startsWith('CUSTOM:');
+}
+
 function mergedProduct(row) {
   const o = row.override || {};
+  // A listing made in admin keeps its pictures in custom_products: that is what
+  // its page and the Google feed show. The override's copy of the cover is only
+  // an echo for the shop cards. Reading the echo first made the ★ button spring
+  // back to the old cover and fill the gallery with copies of it (20 Dec 2026).
+  const own = isCustomListing(row);
   return {
     ...row,
     title: o.title || row.title || '',
@@ -11986,8 +11995,8 @@ function mergedProduct(row) {
     category: o.category || row.category || '',
     price_inr: o.price_inr ?? row.price_inr ?? '',
     original_price_inr: o.original_price_inr ?? row.original_price_inr ?? '',
-    image_url: o.image_url || row.image_url || '',
-    gallery_images: Array.isArray(o.gallery_images) ? o.gallery_images : (Array.isArray(row.gallery_images) ? row.gallery_images : []),
+    image_url: (own ? row.image_url || o.image_url : o.image_url || row.image_url) || '',
+    gallery_images: !own && Array.isArray(o.gallery_images) ? o.gallery_images : (Array.isArray(row.gallery_images) ? row.gallery_images : []),
     publisher: row.publisher || '',
     isbn: row.isbn || '',
     format: row.format || '',
@@ -13159,7 +13168,7 @@ function customProductGallery(row = selectedProduct) {
   // storefront reads the gallery off custom_products and ignores the override's
   // copy entirely, so an EMPTY override array must mean "not overriding" or the
   // admin disagrees with the page it is meant to be editing.
-  const ovr = row?.override?.gallery_images;
+  const ovr = isCustomListing(row) ? null : row?.override?.gallery_images;
   const value = Array.isArray(ovr) && ovr.length ? ovr : row?.gallery_images;
   if (Array.isArray(value)) return value.filter(Boolean).slice(0, 8);
   if (typeof value === 'string') {
@@ -13171,6 +13180,12 @@ function customProductGallery(row = selectedProduct) {
   return [];
 }
 
+// The picture strip: main cover first, then the gallery, each picture once.
+// Showing, moving and removing all count positions in THIS list.
+function productImageStrip(row = selectedProduct) {
+  return [...new Set([mergedProduct(row).image_url, ...customProductGallery(row)].filter(Boolean))];
+}
+
 // A gallery entry pointing at a video file (hosted on R2) renders as a playable
 // "quality proof" slide on the product page instead of an <img>. Same test the
 // storefront uses — see netlify/functions/product-page.js.
@@ -13179,8 +13194,7 @@ window.iacIsVideoUrl = (url) => /\.(mp4|webm|mov|m4v)(?=$|[?#])/i.test(String(ur
 function renderCurrentProductImages(row = selectedProduct) {
   const host = document.getElementById('prodCurrentImages');
   if (!host || !row) return;
-  const gallery = customProductGallery(row);
-  const images = [mergedProduct(row).image_url, ...gallery].filter(Boolean);
+  const images = productImageStrip(row);
   host.innerHTML = images.map((url, index) => {
     const isVideo = window.iacIsVideoUrl(url);
     // Videos need a <video> preview — an <img> pointed at an .mp4 just shows a
@@ -15958,6 +15972,8 @@ async function saveProductGallery(row, gallery, mainUrl) {
   if (isCustom) {
     row.image_url = product?.image_url || row.image_url || '';
     row.gallery_images = product?.gallery_images || [];
+    // The server moved the override's copy of the cover too; keep ours in step.
+    if (row.override?.image_url) row.override.image_url = row.image_url;
   } else {
     row.override = { ...(row.override || {}), ...(product || {}) };
   }
@@ -15995,8 +16011,7 @@ function prodImgDrop(e, to) {
 }
 async function moveProductImage(from, to, row = selectedProduct) {
   if (!row || prodImgMoving) return;
-  const gallery = customProductGallery(row);
-  const images = [mergedProduct(row).image_url, ...gallery].filter(Boolean);
+  const images = productImageStrip(row);
   if (to < 0 || to >= images.length || from === to || !images[from]) return;
   const next = images.slice();
   const [moved] = next.splice(from, 1);
@@ -16040,7 +16055,7 @@ async function moveProductImage(from, to, row = selectedProduct) {
  */
 async function removeProductGalleryEntry(index, row = selectedProduct) {
   if (!row) return;
-  const gallery = customProductGallery(row);
+  const gallery = productImageStrip(row).slice(1);
   const galleryIndex = Number(index) - 1;
   const url = gallery[galleryIndex];
   if (!url) return;

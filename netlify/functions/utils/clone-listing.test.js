@@ -16,6 +16,7 @@ function from(name) {
   let hit = (r) => true; let write = null; let max = Infinity;
   const run = async () => {
     if (broken.has(name)) return { data: null, error: { message: `${name} is down` } };
+    if (write?.op === 'update') { rows.filter(hit).forEach((r) => Object.assign(r, write.row)); return { data: null, error: null }; }
     if (write) {
       if (write.op === 'insert' && beforeInsert) { const f = beforeInsert; beforeInsert = null; f(); }
       const at = rows.findIndex((r) => r.slug === write.row.slug);
@@ -32,6 +33,7 @@ function from(name) {
     eq: (c, v) => { hit = (r) => r[c] === v; return q; },
     insert: (row) => { write = { op: 'insert', row }; return q; },
     upsert: (row) => { write = { op: 'upsert', row }; return q; },
+    update: (row) => { write = { op: 'update', row }; return q; }, not: () => q, neq: () => q,
     single: async () => { const r = await run(); return { data: r.data && r.data[0], error: r.error }; },
     maybeSingle: async () => { const r = await run(); return { data: (r.data && r.data[0]) || null, error: r.error }; },
     then: (ok, no) => run().then(ok, no),

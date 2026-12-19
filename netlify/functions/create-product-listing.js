@@ -250,6 +250,17 @@ exports.handler = async (event) => {
     // "Copy Listing": the original's selling rules and A+ content come along.
     const settings = createOnly && body.copy_settings_from
       ? await copySettings(supabase, body.copy_settings_from, data.slug, { title }) : undefined;
+    // Once the price has been saved, the override row holds a copy of the cover,
+    // and the shop cards read that copy. Changing the cover here (★ in the
+    // product editor) has to move it as well, or the cards keep the old one.
+    if (!createOnly && data.image_url) {
+      const { error: coverError } = await supabase.from('product_overrides')
+        .update({ image_url: data.image_url })
+        .eq('slug', data.slug.toLowerCase())
+        .not('image_url', 'is', null)
+        .neq('image_url', data.image_url);
+      if (coverError) throw new Error(`The product page was saved, but the shop cards still show the old cover. Please save again. (${coverError.message})`);
+    }
     // A custom listing is part of the same edge-cached storefront feed, so its
     // saves have to invalidate it too — otherwise the panel shows the new price
     // and the shop shows the old one.
