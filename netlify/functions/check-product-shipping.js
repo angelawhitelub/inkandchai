@@ -1,6 +1,7 @@
 const { createClient } = require('@supabase/supabase-js');
 const { resolveCartPrices } = require('./utils/pricing');
 const { findShippingRestriction, findSoldOut } = require('./utils/shipping-restrictions');
+const { findCountryBlock } = require('./utils/country-blocks');
 const { isFakePincode } = require('./utils/pincode-valid');
 
 const CORS = {
@@ -32,6 +33,9 @@ exports.handler = async (event) => {
     // A sold-out book blocks checkout whatever the address.
     const soldOut = findSoldOut(priced.cart);
     if (soldOut.blocked) return { statusCode: 200, headers: CORS, body: JSON.stringify({ allowed: false, ...soldOut }) };
+    // So does one the owner blocked in the visitor's country.
+    const countryBlock = await findCountryBlock(priced.cart, { headers: event.headers });
+    if (countryBlock.blocked) return { statusCode: 200, headers: CORS, body: JSON.stringify({ allowed: false, ...countryBlock }) };
     if (pincode.length !== 6 || isFakePincode(pincode)) {
       return { statusCode: 200, headers: CORS, body: JSON.stringify({ allowed: true }) };
     }

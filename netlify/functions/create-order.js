@@ -21,6 +21,7 @@ const { resolveCartPrices } = require('./utils/pricing');
 const { claimScratchCardForOrder, rewardCardBlock, freeIfAbandoned } = require('./utils/scratch-cards');
 const { pincodeRejection } = require('./utils/pincode-valid');
 const { findShippingRestriction } = require('./utils/shipping-restrictions');
+const { findCountryBlock } = require('./utils/country-blocks');
 const { orderShipping } = require('./utils/free-delivery');
 const { resolveProductCoupon } = require('./utils/product-coupons');
 const { siteSaleDiscount, betterOfSale } = require('./utils/site-sale');
@@ -147,6 +148,12 @@ exports.handler = async (event) => {
         error: 'No catalogue items in cart',
         dropped,
       }) };
+    }
+
+    // A book the owner blocked where the buyer is, or where it would go.
+    const countryBlock = await findCountryBlock(cart, { headers: event.headers, deliverTo: abroad ? abroad.code : '' });
+    if (countryBlock.blocked) {
+      return { statusCode: 400, headers: CORS, body: JSON.stringify(countryBlock) };
     }
 
     const shippingRestriction = abroad ? { blocked: false } : findShippingRestriction(cart, customer || {});

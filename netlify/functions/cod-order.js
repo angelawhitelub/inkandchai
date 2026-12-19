@@ -19,6 +19,7 @@ const { resolveCartPrices, makeOrderId, cartHasNoCod } = require('./utils/pricin
 const { codGate } = require('./utils/cod-risk');
 const { pincodeRejection } = require('./utils/pincode-valid');
 const { findShippingRestriction } = require('./utils/shipping-restrictions');
+const { findCountryBlock } = require('./utils/country-blocks');
 const { orderShipping } = require('./utils/free-delivery');
 const { siteSaleDiscount } = require('./utils/site-sale');
 const { storeCreditCheck, claimScratchCardForOrder } = require('./utils/scratch-cards');
@@ -154,6 +155,10 @@ exports.handler = async (event, context) => {
     }) };
   }
 
+  const countryBlock = await findCountryBlock(cart, { headers: event.headers });
+  if (countryBlock.blocked) {
+    return { statusCode: 400, headers: CORS, body: JSON.stringify(countryBlock) };
+  }
   const shippingRestriction = findShippingRestriction(cart, customer || {});
   if (shippingRestriction.blocked) {
     return { statusCode: 400, headers: CORS, body: JSON.stringify(shippingRestriction) };

@@ -11,6 +11,7 @@
 const { createClient } = require('@supabase/supabase-js');
 const { resolveCartPrices } = require('./utils/pricing');
 const intl = require('./utils/international');
+const { findCountryBlock } = require('./utils/country-blocks');
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -34,6 +35,9 @@ async function handle(event = {}, deps = {}) {
     const supabase = deps.supabase || createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
     const { cart } = await (deps.resolveCartPrices || resolveCartPrices)(raw, supabase);
     if (!cart.length) return json(400, { error: 'No catalogue items in cart' });
+    // A book the owner blocked there, or where the visitor is: no quote, checkout shows why.
+    const countryBlock = await findCountryBlock(cart, { headers: event.headers, deliverTo: country.code });
+    if (countryBlock.blocked) return json(409, countryBlock);
     const { shipping } = await intl.quoteShipping(supabase, cart, country.code);
     return json(200, { shipping, country: country.code });
   } catch (e) {

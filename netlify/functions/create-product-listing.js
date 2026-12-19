@@ -2,6 +2,9 @@ const { createClient } = require('@supabase/supabase-js');
 const { purgeCacheTags } = require('./utils/purge-cache');
 const { requireAdmin } = require('./utils/admin-auth');
 const { cleanSalesSlug } = require('./utils/lifetime-sales');
+const { productId } = require('./utils/product-id');
+const { copySettings } = require('./utils/clone-settings');
+const redirected = require('./utils/redirected-slugs');
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -69,17 +72,26 @@ function slugWithSuffix(baseSlug, sequence) {
 // the price, description and images of a live product. Creation now takes the
 // next free -2/-3 slug instead; edits still address their listing directly.
 async function nextAvailableSlug(supabase, baseSlug) {
-  const { data, error } = await supabase
-    .from('custom_products')
-    .select('slug')
-    .like('slug', `${baseSlug}%`)
-    .limit(1000);
+  // Search by the start every candidate shares. A long title's -2 is cut to fit
+  // 80 characters ("…-stor-2"), so searching by the whole base never found it
+  // and a third copy was saved over the second (19 Dec 2026).
+  const start = `${baseSlug.slice(0, 74).replace(/-+$/g, '')}%`;
+  const [{ data, error }, gone] = await Promise.all([
+    supabase.from('custom_products').select('slug').like('slug', start).limit(1000),
+    supabase.from('deleted_products').select('slug').ilike('slug', start).limit(1000),
+  ]);
   if (error) throw error;
 
   const occupied = new Set((data || []).map(row => String(row.slug || '').toLowerCase()));
+  // A catalogue book's baked page would be shown instead of the new listing, and
+  // a page deleted in the admin answers 410 whatever is saved under its address.
+  const catalogue = require('./utils/pricing').getCatalogIndex() || {};
+  // Asked from the table: the published copy can miss a page deleted a minute ago.
+  const D = require('./utils/deleted-products');
+  const deleted = gone.error ? await D.deletedSlugSet() : new Set((gone.data || []).map((r) => D.normSlug(r.slug)));
   for (let sequence = 1; sequence <= 1001; sequence += 1) {
     const candidate = slugWithSuffix(baseSlug, sequence);
-    if (!occupied.has(candidate)) return candidate;
+    if (!occupied.has(candidate) && !Object.hasOwn(catalogue, candidate) && !deleted.has(candidate) && !redirected.has(candidate)) return candidate;
   }
   throw new Error('Could not allocate a unique product URL. Please use a more specific title.');
 }
@@ -198,11 +210,12 @@ exports.handler = async (event) => {
     // Supplying an explicit array (including []) still replaces/clears it.
     if (galleryImages !== undefined) payload.gallery_images = galleryImages;
 
-    let { data, error } = await supabase
-      .from('custom_products')
-      .upsert(payload, { onConflict: 'slug' })
-      .select()
-      .single();
+    // A new listing is only ever inserted: if two creates pick the same slug at
+    // the same moment, the second fails instead of replacing the first.
+    const save = (row) => (createOnly
+      ? supabase.from('custom_products').insert(row)
+      : supabase.from('custom_products').upsert(row, { onConflict: 'slug' })).select().single();
+    let { data, error } = await save(payload);
     // Resilience: these columns were added after the table shipped, so a
     // database that hasn't had the migration run yet rejects the whole upsert.
     // Rather than fail the save — losing the price and description edits with
@@ -228,13 +241,13 @@ exports.handler = async (event) => {
       const { [missing.key]: _drop, ...without } = retryPayload;
       retryPayload = without;
       dropped.push(missing);
-      ({ data, error } = await supabase
-        .from('custom_products')
-        .upsert(retryPayload, { onConflict: 'slug' })
-        .select()
-        .single());
+      ({ data, error } = await save(retryPayload));
     }
+    if (error && createOnly && error.code === '23505') throw new Error('Another listing just took that page address. Nothing was saved, please try again.');
     if (error) throw error;
+    // "Copy Listing": the original's selling rules and A+ content come along.
+    const settings = createOnly && body.copy_settings_from
+      ? await copySettings(supabase, body.copy_settings_from, data.slug, { title }) : undefined;
     // A custom listing is part of the same edge-cached storefront feed, so its
     // saves have to invalidate it too — otherwise the panel shows the new price
     // and the shop shows the old one.
@@ -248,6 +261,8 @@ exports.handler = async (event) => {
           success: true,
           product: data,
           url: `/product/${data.slug}/`,
+          product_id: productId(data.slug),
+          settings,
           warning: `Saved, but ${dropped.map(d => d.key).join(', ')} ${dropped.length > 1 ? 'were' : 'was'} ignored — ${fixes} to enable ${dropped.length > 1 ? 'them' : 'it'}.`,
         }),
       };
@@ -260,6 +275,8 @@ exports.handler = async (event) => {
         success: true,
         product: data,
         url: `/product/${data.slug}/`,
+        product_id: productId(data.slug),
+        settings,
       }),
     };
   } catch (err) {

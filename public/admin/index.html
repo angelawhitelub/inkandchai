@@ -2353,6 +2353,22 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
             </div>
             <p class="hint" id="prodNoReturnsMsg" style="margin-top:.65rem;"></p>
             <div id="prodNoReturnsList" class="hint" style="margin-top:.4rem;"></div>
+            <p class="hint" id="prodCountriesCurrent" style="margin:.85rem 0 0;padding-top:.75rem;border-top:1px solid var(--border);color:var(--cream-dim);"></p>
+            <div style="margin:.75rem 0 0;font-size:.8rem;">🌍 Block this book in some countries</div>
+            <p class="hint" style="margin:.35rem 0 0;">Someone in a blocked country cannot open this book's link: they get a page that says "This product does not exist". It is also hidden from them in search and listings, and checkout refuses it, for a buyer there or a delivery there. Visitors in India and Google still see it. To stop selling it in India, use Remove From Sale.</p>
+            <label style="display:flex;align-items:center;gap:.5rem;margin:.75rem 0 0;font-size:.8rem;cursor:pointer;">
+              <input type="checkbox" id="prodCountriesAll" style="accent-color:var(--gold);" onchange="renderCountryBlocks()"/> Every country outside India
+            </label>
+            <div id="prodCountriesPick" style="margin-top:.6rem;">
+              <select id="prodCountriesAdd" aria-label="Add a country to block" onchange="addCountryBlock(this.value)" style="width:100%;max-width:20rem;padding:.45rem .5rem;"></select>
+              <div id="prodCountriesChips" style="display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.55rem;"></div>
+            </div>
+            <div style="display:flex;gap:.6rem;flex-wrap:wrap;margin-top:.8rem;align-items:center;">
+              <button class="btn-green" type="button" id="prodCountriesSaveBtn" onclick="saveCountryBlocks()">Save Countries</button>
+              <button class="btn-outline" type="button" onclick="listCountryBlocks()">List blocked books</button>
+            </div>
+            <p class="hint" id="prodCountriesMsg" style="margin-top:.65rem;"></p>
+            <div id="prodCountriesList" class="hint" style="margin-top:.4rem;"></div>
             <p class="hint" id="prodPayLaterCurrent" style="margin:.85rem 0 0;padding-top:.75rem;border-top:1px solid var(--border);color:var(--cream-dim);"></p>
             <label style="display:flex;align-items:center;gap:.5rem;margin:.75rem 0 0;font-size:.8rem;cursor:pointer;">
               <input type="checkbox" id="prodPayLater" style="accent-color:var(--gold);"/> 💳 Pay Later title (pay within 7 days of delivery)
@@ -2443,7 +2459,9 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
           <div class="product-editor-actions">
             <button class="btn-green" onclick="saveProductOverride()">Save Product Override</button>
             <button class="btn-outline" onclick="openSelectedProduct()">Open Product Page</button>
+            <button class="btn-outline" id="prodCloneBtn" onclick="cloneSelectedProduct(this)" title="Makes an exact copy right away, with its own product ID and page.">📑 Copy Listing</button>
             <button class="btn-outline" onclick="duplicateSelectedProduct()" title="Opens Create Listing pre-filled with this product's details. Nothing is saved until you press Create.">📋 Duplicate as New Listing</button>
+            <button class="btn-outline" type="button" id="prodIndiaOnlyBtn" onclick="toggleIndiaOnly()" disabled title="Blocks this book's page in every country outside India. Saved at once; press again to undo.">🇮🇳 India Only</button>
             <button id="prodRemoveBtn" class="btn-outline" onclick="toggleProductRemoved(this)" style="border-color:rgba(224,80,80,0.35);color:#c93636;">Remove From Sale</button>
             <button class="btn-outline" onclick="clearProductOverride()" style="border-color:rgba(224,80,80,0.35);color:#c93636;">Disable Override</button>
             <button id="prodDeleteBtn" onclick="deleteProductPage()" style="display:none;background:transparent;border:1px solid rgba(224,80,80,0.55);color:#e05050;padding:0.65rem 1.4rem;font-family:'Manrope',sans-serif;font-size:0.72rem;letter-spacing:0.16em;text-transform:uppercase;cursor:pointer;">🗑 Delete Product Page</button>
@@ -11408,9 +11426,8 @@ async function fillFromAmazon() {
   }
 }
 
-/** Products & Prices → "Duplicate as New Listing": copies what the editor shows, unsaved edits included. */
-function duplicateSelectedProduct() {
-  if (!selectedProduct) return;
+/** The open listing as the editor shows it, unsaved edits included. */
+function listingFromEditor() {
   const src = listingFromRow(selectedProduct);
   const val = id => document.getElementById(id)?.value ?? '';
   Object.assign(src, {
@@ -11424,7 +11441,70 @@ function duplicateSelectedProduct() {
     image_url: val('prodImageUrl') || src.image_url,
     publisher_sourced: !!document.getElementById('prodPublisherSourced')?.checked,
   });
-  fillCreateFormFromListing(src);
+  return src;
+}
+
+/** Products & Prices → "Duplicate as New Listing": opens the create form, pre-filled, to change before creating. */
+function duplicateSelectedProduct() {
+  if (selectedProduct) fillCreateFormFromListing(listingFromEditor());
+}
+
+// Products & Prices → "Copy Listing" (owner, 19 Dec 2026): makes the clone at once,
+// with its own page address and so its own product ID, then opens it here.
+// utils/clone-settings copies the settings kept outside the listing itself.
+async function cloneSelectedProduct(btn) {
+  const row = selectedProduct;
+  const msg = document.getElementById('productSaveMsg');
+  if (!row || btn?.disabled) return;
+  const isCustom = String(row.shopify_id || '').startsWith('CUSTOM:');
+  // A catalogue book's description arrives a moment after the editor opens.
+  if (!isCustom && !row._catalogCopy) { msg.textContent = 'The book\'s details are still loading. Press Copy Listing again in a few seconds.'; return; }
+  const src = listingFromEditor();
+  if (!String(src.title || '').trim() || !(Number(src.price_inr) > 0)) { msg.textContent = 'This listing needs a title and a price before it can be copied.'; return; }
+  const stock = (document.getElementById('prodStock')?.value ?? '').trim();
+  if (!confirm('Make a copy of "' + src.title + '"?\n\n'
+    + 'The copy goes on sale straight away as a separate listing, with its own product ID, page and Google item ID. The original is not changed.\n\n'
+    + 'Not copied: ISBN, stock count, coupons, reviews and the sample PDF.'
+    + (stock ? '\n\nThe original has a stock quantity of ' + stock + '. The copy starts as "not counted", which means always in stock. Set its stock after copying if you need it.' : ''))) return;
+
+  const old = btn ? btn.innerHTML : '';
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>Copying…'; }
+  msg.textContent = 'Copying the listing…';
+  try {
+    const res = await adminFetch('/.netlify/functions/create-product-listing', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...src, mode: 'create', slug: undefined, from_title: undefined, isbn: '', is_active: true,
+        author: formatAuthorName(src.author),
+        // Older listings keep delivery exclusions as tags, which the tag box leaves out.
+        tags: [productTagsWithShippingRules(), ...String(mergedProduct(row).tags || '').split(',').map(t => t.trim()).filter(t => /^shipping-exclude-/i.test(t))].filter(Boolean).join(', '),
+        sales_from_slug: src.slug, copy_settings_from: src.slug,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.product?.slug) throw new Error(data.error || ('HTTP ' + res.status));
+    const slug = data.product.slug;
+
+    // Load the copy the way the search does, so A+ and delivery rules are there.
+    let found = {};
+    try { const r = await adminFetch('/.netlify/functions/get-products-admin?q=' + encodeURIComponent(data.product_id)); if (r.ok) found = await r.json(); } catch {}
+    const of = (list) => (list || []).find(x => x.slug === slug) || null;
+    productRows.unshift({
+      ...(of(found.products) || { ...data.product, shopify_id: 'CUSTOM:' + slug, is_custom: true }),
+      override: of(found.overrides), aplus: of(found.aplus_content), shippingRule: of(found.shipping_rules),
+    });
+    if (selectedProduct?.slug === row.slug) selectProduct(slug);
+    const s = data.settings || { copied: [], failed: [] };
+    msg.innerHTML = '✓ Copied. The new listing is open here now. Product ID <strong>' + esc(data.product_id) + '</strong> · <a href="' + esc(data.url) + '" target="_blank" rel="noopener" style="color:var(--gold);">' + esc(data.url) + '</a>'
+      + (s.copied.length ? '<br>Settings copied too: ' + esc(s.copied.join(', ')) + '.' : '')
+      + (s.failed.length ? '<br><span style="color:#e06060;">Could not copy: ' + esc(s.failed.join(', ')) + '. Set ' + (s.failed.length === 1 ? 'it' : 'them') + ' on the new listing yourself.</span>' : '')
+      + (data.warning ? '<br><span style="color:#e8a030;">' + esc(data.warning) + '</span>' : '');
+  } catch (e) {
+    msg.textContent = 'Could not copy: ' + e.message;
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = old; }
+  }
 }
 
 /** Create Listing → "Copy from an existing listing" search. */
@@ -12452,6 +12532,7 @@ function selectProduct(slug) {
   loadSoldHiddenEditor(row);
   loadQtyLimitEditor(row);
   loadNoReturnsEditor(row);
+  loadCountryBlocksEditor(row);
   loadPayLaterEditor(row);
   resetNewTitleAlert();
   loadProductCouponsForAdmin(row.slug);
@@ -16449,6 +16530,150 @@ async function listNoReturns() {
     box.innerHTML = items.length
       ? `<strong>${items.length} book${items.length === 1 ? '' : 's'} with no returns:</strong><br>` + items.map(i => `<a href="/product/${esc(i.slug)}/" target="_blank" rel="noopener" style="color:var(--gold-dim);">${esc(i.title || i.slug)}</a> · since ${esc(String(i.since || '').slice(0, 10))}`).join('<br>')
       : 'No book is marked no-returns.';
+  } catch (e) { box.textContent = 'Could not load: ' + e.message; }
+}
+
+// ── Blocked countries per book (admin-country-blocks) ──────────────────────
+let _cbCodes = [];        // every country that can be blocked, from the server
+let _cbPicked = [];       // the codes shown as chips, saved only by Save
+let _cbSaved = { outside_india: false, countries: [] };   // the open book's saved setting
+const cbName = (() => {
+  let names;
+  return (cc) => { try { names = names || new Intl.DisplayNames(['en'], { type: 'region' }); return names.of(cc) || cc; } catch { return cc; } };
+})();
+const cbSummary = (d) => d.outside_india ? 'every country outside India' : (d.countries || []).map(cbName).join(', ');
+
+function renderCountryBlocks() {
+  const all = !!document.getElementById('prodCountriesAll')?.checked;
+  const pick = document.getElementById('prodCountriesPick');
+  if (pick) pick.style.display = all ? 'none' : '';
+  const sel = document.getElementById('prodCountriesAdd');
+  if (sel) {
+    sel.innerHTML = '<option value="">Add a country…</option>' + _cbCodes.filter(c => !_cbPicked.includes(c))
+      .map(c => [cbName(c), c]).sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([n, c]) => `<option value="${esc(c)}">${esc(n)}</option>`).join('');
+  }
+  const chips = document.getElementById('prodCountriesChips');
+  if (chips) {
+    chips.innerHTML = _cbPicked.length
+      ? _cbPicked.map(c => `<button type="button" class="btn-outline" style="padding:.3rem .6rem;font-size:.72rem;" aria-label="Remove ${esc(cbName(c))}" onclick="removeCountryBlock('${esc(c)}')">${esc(cbName(c))} ✕</button>`).join('')
+      : '<span class="hint">No country picked.</span>';
+  }
+}
+function cbUnsaved() {
+  const msg = document.getElementById('prodCountriesMsg');
+  if (msg) { msg.textContent = 'Not saved yet. Press Save Countries.'; msg.style.color = ''; }
+}
+function addCountryBlock(code) {
+  if (!code || _cbPicked.includes(code)) return;
+  _cbPicked.push(code);
+  _cbPicked.sort((a, b) => cbName(a).localeCompare(cbName(b)));
+  renderCountryBlocks();
+  cbUnsaved();
+}
+function removeCountryBlock(code) {
+  _cbPicked = _cbPicked.filter(c => c !== code);
+  renderCountryBlocks();
+  cbUnsaved();
+}
+function setCountryBlocksUi(data, note) {
+  _cbPicked = [...(data.countries || [])].sort((a, b) => cbName(a).localeCompare(cbName(b)));
+  const all = document.getElementById('prodCountriesAll');
+  if (all) all.checked = !!data.outside_india;
+  const cur = document.getElementById('prodCountriesCurrent');
+  if (cur) cur.textContent = note || (data.outside_india || _cbPicked.length ? `Blocked in ${cbSummary(data)}.` : 'Opens in every country.');
+  _cbSaved = { outside_india: !!data.outside_india, countries: data.countries || [] };
+  const only = document.getElementById('prodIndiaOnlyBtn');
+  if (only) {
+    only.textContent = data.outside_india ? '🌍 Undo India Only' : '🇮🇳 India Only';
+    only.setAttribute('aria-pressed', data.outside_india ? 'true' : 'false');
+    only.style.borderColor = data.outside_india ? 'var(--gold)' : '';
+  }
+  renderCountryBlocks();
+}
+// Both Save buttons off while a book's own list is loading or a save is running:
+// saving an empty editor would open a blocked book again.
+function cbBusy(busy) {
+  ['prodCountriesSaveBtn', 'prodIndiaOnlyBtn'].forEach(id => { const b = document.getElementById(id); if (b) b.disabled = busy; });
+}
+async function postCountryBlocks(row, outsideIndia, countries) {
+  const res = await adminFetch('/.netlify/functions/admin-country-blocks', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ slug: row.slug, outside_india: outsideIndia, countries, title: mergedProduct(row).title || row.slug }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+  return data;
+}
+// One click (owner, 19 Dec 2026): the book opens in India only. Works from what
+// is saved, not from unsaved country chips, and keeps saved countries for the undo.
+async function toggleIndiaOnly() {
+  const row = selectedProduct;
+  if (!row) return;
+  const msg = document.getElementById('productSaveMsg');
+  const on = !_cbSaved.outside_india;
+  cbBusy(true);
+  msg.textContent = on ? 'Blocking this book outside India…' : 'Opening this book outside India…';
+  try {
+    const data = await postCountryBlocks(row, on, _cbSaved.countries);
+    if (selectedProduct?.slug !== row.slug) return;
+    setCountryBlocksUi(data);
+    const note = document.getElementById('prodCountriesMsg');
+    if (note) note.textContent = '';
+    msg.textContent = on
+      ? '🇮🇳 India only. Outside India the page stops opening within about 2 minutes.'
+      : 'This book opens outside India again within about 2 minutes' + (data.countries.length ? `, except in ${cbSummary(data)}.` : '.');
+  } catch (e) {
+    if (selectedProduct?.slug === row.slug) msg.textContent = 'Could not save: ' + e.message;
+  } finally { if (selectedProduct?.slug === row.slug) cbBusy(false); }
+}
+async function loadCountryBlocksEditor(row) {
+  const msg = document.getElementById('prodCountriesMsg');
+  const list = document.getElementById('prodCountriesList');
+  if (msg) msg.textContent = '';
+  if (list) list.innerHTML = '';
+  if (!row?.slug) return;
+  cbBusy(true);
+  setCountryBlocksUi({}, 'Checking…');
+  try {
+    const res = await adminFetch('/.netlify/functions/admin-country-blocks?slug=' + encodeURIComponent(row.slug));
+    const data = await res.json().catch(() => ({}));
+    if (selectedProduct?.slug !== row.slug) return;
+    if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+    _cbCodes = data.codes || [];
+    setCountryBlocksUi(data);
+    cbBusy(false);
+  } catch (e) {
+    if (selectedProduct?.slug === row.slug) setCountryBlocksUi({}, 'Could not load: ' + e.message + '. Open the book again to change this.');
+  }
+}
+async function saveCountryBlocks() {
+  const row = selectedProduct;
+  if (!row) return;
+  const msg = document.getElementById('prodCountriesMsg');
+  cbBusy(true);
+  try {
+    const data = await postCountryBlocks(row, !!document.getElementById('prodCountriesAll')?.checked, _cbPicked);
+    if (selectedProduct?.slug !== row.slug) return;
+    setCountryBlocksUi(data);
+    const on = data.outside_india || data.countries.length;
+    if (msg) { msg.textContent = on ? 'Saved. The link stops opening there within about 2 minutes.' : 'Saved. The book opens in every country again within about 2 minutes.'; msg.style.color = ''; }
+  } catch (e) {
+    if (msg) { msg.textContent = 'Could not save: ' + e.message; msg.style.color = '#c96a6a'; }
+  } finally { if (selectedProduct?.slug === row.slug) cbBusy(false); }
+}
+async function listCountryBlocks() {
+  const box = document.getElementById('prodCountriesList');
+  if (!box) return;
+  box.textContent = 'Loading…';
+  try {
+    const res = await adminFetch('/.netlify/functions/admin-country-blocks');
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+    const items = data.items || [];
+    box.innerHTML = items.length
+      ? `<strong>${items.length} book${items.length === 1 ? '' : 's'} blocked somewhere:</strong><br>` + items.map(i => `<a href="/product/${esc(i.slug)}/" target="_blank" rel="noopener" style="color:var(--gold-dim);">${esc(i.title || i.slug)}</a> · ${esc(cbSummary(i))}`).join('<br>')
+      : 'No book is blocked in any country.';
   } catch (e) { box.textContent = 'Could not load: ' + e.message; }
 }
 

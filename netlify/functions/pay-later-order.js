@@ -21,6 +21,7 @@ const O = require('./utils/pay-later-offer');
 const { resolveCartPrices, makeOrderId } = require('./utils/pricing');
 const { pincodeRejection } = require('./utils/pincode-valid');
 const { findShippingRestriction } = require('./utils/shipping-restrictions');
+const { findCountryBlock } = require('./utils/country-blocks');
 const { orderShipping } = require('./utils/free-delivery');
 const { siteSaleDiscount } = require('./utils/site-sale');
 const { r2PutObject, r2EbookConfig, r2EbookConfigured } = require('./utils/r2-put');
@@ -85,6 +86,8 @@ exports.handler = async (event) => {
   if (!ticked && !offered) {
     return json(400, { error: 'Pay Later works only when every book in your cart is a Pay Later title.', code: 'pay_later_cart' });
   }
+  const countryBlock = await findCountryBlock(cart, { headers: event.headers });
+  if (countryBlock.blocked) return json(400, countryBlock);
   const restriction = findShippingRestriction(cart, customer);
   if (restriction.blocked) return json(400, restriction);
 

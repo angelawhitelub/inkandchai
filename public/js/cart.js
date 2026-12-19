@@ -18,6 +18,11 @@ window.IACBrowseHidden = (function () {
   var KEEP_PATHS = /^\/(cart|checkout|track|order-help|support|review|refund-upi|books)(\/|$)/;
   var LS_KEY = 'iac_browse_hidden';
   var hidden = new Set();
+  // Books that must not open in this visitor's country (admin, utils/country-blocks):
+  // hidden in search results and on /books/ too, kept only on cart and order pages.
+  var BLOCKED_KEY = 'iac_country_blocked';
+  var ORDER_PATHS = /^\/(cart|checkout|track|order-help|support|review|refund-upi)(\/|$)/;
+  var blocked = new Set();
 
   function slugOf(href) {
     var m = String(href || '').match(/\/product\/([^/?#]+)/i);
@@ -26,6 +31,7 @@ window.IACBrowseHidden = (function () {
   }
   var ownSlug = slugOf(location.pathname);
   var keepPage = KEEP_PATHS.test(location.pathname);
+  var orderPage = ORDER_PATHS.test(location.pathname);
 
   function isSearchResult(link) {
     if (link.closest(SEARCH_RESULTS)) return true;
@@ -34,7 +40,8 @@ window.IACBrowseHidden = (function () {
   }
   function hideLink(link) {
     var slug = slugOf(link.getAttribute('href'));
-    if (!slug || slug === ownSlug || !hidden.has(slug) || isSearchResult(link)) return;
+    if (!slug || slug === ownSlug) return;
+    if (!(blocked.has(slug) && !orderPage) && (keepPage || !hidden.has(slug) || isSearchResult(link))) return;
     var card = link.closest(CARDS);
     // A wrapper that also links to other books is not this book's card.
     if (card) {
@@ -51,9 +58,19 @@ window.IACBrowseHidden = (function () {
   }
 
   var observer = null;
-  function apply(slugs) {
-    hidden = new Set((slugs || []).map(function (s) { return String(s || '').toLowerCase(); }).filter(Boolean));
-    if (!hidden.size || keepPage) return;
+  function toSet(slugs) {
+    return new Set((Array.isArray(slugs) ? slugs : []).map(function (s) { return String(s || '').toLowerCase(); }).filter(Boolean));
+  }
+  function store(key, slugs) {
+    try {
+      if (slugs.length) localStorage.setItem(key, JSON.stringify(slugs));
+      else localStorage.removeItem(key);
+    } catch (e) {}
+  }
+  function apply(slugs, blockedSlugs) {
+    hidden = toSet(slugs);
+    blocked = toSet(blockedSlugs);
+    if ((!hidden.size || keepPage) && (!blocked.size || orderPage)) return;
     scan(document);
     if (observer) return;
     observer = new MutationObserver(function (records) {
@@ -66,14 +83,13 @@ window.IACBrowseHidden = (function () {
   }
 
   // Last known list first, so a card does not show while the fetch is running.
-  try { apply(JSON.parse(localStorage.getItem(LS_KEY) || '[]')); } catch (e) {}
+  try { apply(JSON.parse(localStorage.getItem(LS_KEY) || '[]'), JSON.parse(localStorage.getItem(BLOCKED_KEY) || '[]')); } catch (e) {}
   var ready = fetch('/browse-hidden.json').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
     if (!d || !Array.isArray(d.slugs)) return;
-    apply(d.slugs);
-    try {
-      if (d.slugs.length) localStorage.setItem(LS_KEY, JSON.stringify(d.slugs));
-      else localStorage.removeItem(LS_KEY);
-    } catch (e) {}
+    var abroad = Array.isArray(d.blocked) ? d.blocked : [];
+    apply(d.slugs, abroad);
+    store(LS_KEY, d.slugs);
+    store(BLOCKED_KEY, abroad);
   }).catch(function () {});
 
   return {

@@ -1779,6 +1779,9 @@ window.IACClaimEvidence = {
       </div>`;
   }
 
+  // Sold By carries the address on the GST certificate (owner, 19 Dec 2026), not the
+  // shop address on the rest of the site (6, Ansari Road) and never the
+  // owner's home, which is the courier pickup point.
   window.iacDownloadInvoice = function(order) {
     const o     = typeof order === 'string' ? JSON.parse(order) : order;
     // Guard: invoice only after delivery, even if this is called directly.
@@ -1891,9 +1894,9 @@ window.IACClaimEvidence = {
       <h4>Sold By</h4>
       <p>
         <strong>Ink &amp; Chai</strong><br/>
-        6, Ansari Road<br/>
-        Delhi – 110002<br/>
-        India<br/>
+        2379, Third Floor, Kucha Meer Hashim<br/>
+        Turkman Gate, Near Masjid<br/>
+        New Delhi, Delhi – 110006, India<br/>
         <span style="color:#8a6a1f;">support@inkandchai.in</span>
       </p>
     </div>

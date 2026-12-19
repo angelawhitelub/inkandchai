@@ -10,7 +10,8 @@ test('custom product rows carry every "Other details" field the editor re-saves 
   assert.deepEqual(fn._test.bookDetails(row), row);
   // Every field the editor sends back for a custom product must come from the list.
   const admin = fs.readFileSync(path.join(__dirname, '../../../public/admin/index.html'), 'utf8');
-  const block = admin.slice(admin.indexOf('const customPayload = {'), admin.indexOf("adminFetch('/.netlify/functions/create-product-listing'"));
+  const from = admin.indexOf('const customPayload = {');
+  const block = admin.slice(from, admin.indexOf("adminFetch('/.netlify/functions/create-product-listing'", from));
   for (const k of fn._test.DETAIL_KEYS) assert.ok(block.includes(`${k}:`), `${k} is saved by the editor`);
   const src = fs.readFileSync(path.join(__dirname, '../get-products-admin.js'), 'utf8');
   assert.equal((src.match(/\.\.\.bookDetails\(p\)/g) || []).length, 2, 'both the full list and ?q= search include the details');

@@ -25,6 +25,7 @@ const { resolveCartPrices, makeOrderId } = require('./utils/pricing');
 const { claimScratchCardForOrder, rewardCardBlock, freeIfAbandoned } = require('./utils/scratch-cards');
 const { pincodeRejection } = require('./utils/pincode-valid');
 const { findShippingRestriction } = require('./utils/shipping-restrictions');
+const { findCountryBlock } = require('./utils/country-blocks');
 const { orderShipping } = require('./utils/free-delivery');
 const { resolveProductCoupon } = require('./utils/product-coupons');
 const { siteSaleDiscount, betterOfSale } = require('./utils/site-sale');
@@ -200,6 +201,10 @@ exports.handler = async (event) => {
     return { statusCode: 400, headers: CORS, body: JSON.stringify({ error: 'No catalogue items in cart' }) };
   }
   const cart        = priced.cart;
+  const countryBlock = await findCountryBlock(cart, { headers: event.headers });
+  if (countryBlock.blocked) {
+    return { statusCode: 400, headers: CORS, body: JSON.stringify(countryBlock) };
+  }
   const shippingRestriction = findShippingRestriction(cart, customer || {});
   if (shippingRestriction.blocked) {
     return { statusCode: 400, headers: CORS, body: JSON.stringify(shippingRestriction) };

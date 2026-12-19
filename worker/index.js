@@ -44,6 +44,7 @@ import bestsellerRank from '../netlify/functions/utils/bestseller-rank.js';
 import codRules from '../netlify/functions/utils/cod-rules.js';
 import qtyLimits from '../netlify/functions/utils/qty-limits.js';
 import noReturns from '../netlify/functions/utils/no-returns.js';
+import countryBlocks from '../netlify/functions/utils/country-blocks.js';
 import productIdUtil from '../netlify/functions/utils/product-id.js';
 import weeklyPriceUtil from '../netlify/functions/utils/weekly-price.js';
 import currencyUtil from '../netlify/functions/utils/currency.js';
@@ -1279,21 +1280,59 @@ async function withSoldCount(response, slug) {
   return new Response(out.body, { status: out.status, statusText: out.statusText, headers });
 }
 
+// ── Books blocked by country (utils/country-blocks) ─────────────────────────
+function visitorOf(request) {
+  const cf = request.cf || {};
+  return { country: cf.country || request.headers.get('cf-ipcountry'), ua: request.headers.get('user-agent'), asn: cf.asn };
+}
+
+/** Is this the address of a book this visitor must not see? Visitors in India cost nothing here. */
+async function countryBlockedPage(request, url) {
+  const m = url.pathname.match(/^\/product\/([^/]+)/);
+  let slug = m ? m[1] : '';
+  // The page's own function, which would render an admin-added book directly.
+  if (!slug && /^\/\.netlify\/functions\/product-page(\/|$)/.test(url.pathname)) slug = url.searchParams.get('slug') || '';
+  if (!slug) return false;
+  const blocked = await countryBlocks.blockedSlugsFor(visitorOf(request));
+  if (!blocked.size) return false;
+  try { slug = decodeURIComponent(slug); } catch { /* as typed */ }
+  return blocked.has(productIdUtil.normSlug(slug));
+}
+
+// Owner, 19 Dec 2026: it says the product does not exist, nothing about countries
+// or which book it was. 404 to match, so the status does not tell either.
+function blockedPage() {
+  return noticePage({
+    status: 404,
+    title: 'This product does not exist',
+    text: 'Please check the address, or find your next book below.',
+  });
+}
+
 function gonePage(slug) {
+  return noticePage({
+    status: 410,
+    title: 'Page not found',
+    text: 'Looks like you have entered a wrong URL. Please check the address, or find your next book below.',
+    headers: { 'X-Deleted-Slug': slug },
+  });
+}
+
+function noticePage({ status, title, text, headers = {} }) {
   const body = `<!doctype html><html lang="en"><head><meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
 <meta name="robots" content="noindex,nofollow"/>
-<title>Page not found — Ink &amp; Chai</title>
+<title>${title} — Ink &amp; Chai</title>
 <style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#faf6ef;color:#2b2118;
 font-family:system-ui,-apple-system,'Segoe UI',sans-serif;padding:2rem;text-align:center;line-height:1.6}
 .w{max-width:30rem}h1{font-size:1.4rem;margin:0 0 .6rem}p{margin:0 0 1.4rem;color:#6b5b4a}
 a{display:inline-block;margin:0 .3rem;padding:.7rem 1.4rem;border:1px solid #2b2118;color:#2b2118;
 text-decoration:none;font-size:.72rem;letter-spacing:.16em;text-transform:uppercase}</style></head>
-<body><div class="w"><h1>Page not found</h1>
-<p>Looks like you have entered a wrong URL. Please check the address, or find your next book below.</p>
+<body><div class="w"><h1>${title}</h1>
+<p>${text}</p>
 <a href="/">Browse books</a><a href="/books/">Full catalogue</a></div></body></html>`;
   return new Response(body, {
-    status: 410,
+    status,
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
       // Never store a takedown at the edge: undo has to take effect at once,
@@ -1301,7 +1340,7 @@ text-decoration:none;font-size:.72rem;letter-spacing:.16em;text-transform:upperc
       // no-store rule below exists to prevent.
       'Cache-Control': 'no-store',
       'X-Robots-Tag': 'noindex, nofollow',
-      'X-Deleted-Slug': slug,
+      ...headers,
     },
   });
 }
@@ -1320,6 +1359,9 @@ export default {
     if (url.pathname === '/.netlify/images') {
       return runImageCdn(request, env, ctx);
     }
+    // Before anything else that could show the book: in a country the owner
+    // blocked it in, its address does not open (utils/country-blocks).
+    if (await countryBlockedPage(request, url)) return blockedPage();
     if (url.pathname.startsWith(FN_PREFIX)) {
       const name = url.pathname.slice(FN_PREFIX.length).replace(/\/+$/, '').split('/')[0];
       // Here and not in runHandler: cron and in-process self-calls never pass
@@ -1414,11 +1456,14 @@ export default {
       // Deleted books too: pages baked before a takedown still carry their
       // cards (Vol 2 System Design Interview, deleted 22 Oct, was still on a
       // category page and two related shelves on 18 Nov). cart.js hides them.
-      const slugs = [...new Set([...await browseHiddenSlugs(env), ...await deletedSlugs(env)])];
-      return new Response(JSON.stringify({ slugs }), {
+      // `blocked`: books that must not open in this visitor's country. cart.js
+      // hides those in search results too, so this answer is per visitor.
+      const blocked = [...await countryBlocks.blockedSlugsFor(visitorOf(request))];
+      const slugs = [...new Set([...await browseHiddenSlugs(env), ...await deletedSlugs(env), ...blocked])];
+      return new Response(JSON.stringify({ slugs, blocked }), {
         headers: {
           'Content-Type': 'application/json',
-          'Cache-Control': 'public, max-age=300, stale-while-revalidate=3600',
+          'Cache-Control': 'private, max-age=300, stale-while-revalidate=3600',
           'Access-Control-Allow-Origin': '*',
         },
       });

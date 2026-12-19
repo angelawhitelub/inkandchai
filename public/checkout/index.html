@@ -923,6 +923,7 @@ function intlShipping() {
   return _intlQuote.key === key ? _intlQuote.shipping : 0;
 }
 let _intlQuoteWant = '';
+let _intlBlocked = false;   // a book in the cart is not sold to the chosen country
 async function refreshIntlQuote(key) {
   if (_intlQuoteWant === key) return;
   _intlQuoteWant = key;
@@ -934,7 +935,18 @@ async function refreshIntlQuote(key) {
     });
     const d = await res.json().catch(() => ({}));
     if (_intlQuoteWant !== key) return;            // cart or country changed meanwhile
-    if (res.ok && Number(d.shipping) > 0) _intlQuote = { key, shipping: Number(d.shipping), loading: false };
+    if (res.ok && Number(d.shipping) > 0) {
+      _intlQuote = { key, shipping: Number(d.shipping), loading: false };
+      if (_intlBlocked) { _intlBlocked = false; clearShippingRestrictionUi(); }
+    } else if (d.code === 'product_country_blocked') {
+      // Not sold there (admin, utils/country-blocks). _intlQuoteWant stays, so
+      // it is asked again only when the cart or the country changes.
+      _intlQuote.loading = false;
+      _intlBlocked = true;
+      _shippingRestrictionBlocked = true;
+      _shippingRestrictionText = d.error || 'A book in your cart cannot be delivered to that country.';
+      applyShippingRestrictionUi();
+    }
     else { _intlQuote.loading = false; _intlQuoteWant = ''; }
   } catch { if (_intlQuoteWant === key) { _intlQuote.loading = false; _intlQuoteWant = ''; } }
   if (isIntl()) renderSummary();
@@ -986,6 +998,9 @@ function setCountry(code) {
 }
 function onCountryChange() {
   const intl = isIntl();
+  const wasBlocked = _intlBlocked;   // a book not sold to the country chosen before
+  _intlBlocked = false;
+  _intlQuoteWant = '';
   const c = INTL_COUNTRIES[shipCountryCode()];
   const pin = document.getElementById('ch-pin');
   const pinLabel = document.getElementById('ch-pin-label');
@@ -1011,7 +1026,7 @@ function onCountryChange() {
     const rz = document.querySelector('input[name="payMethod"][value="razorpay"]');
     if (rz && !rz.checked) { rz.checked = true; rz.dispatchEvent(new Event('change', { bubbles: true })); }
     applyDialCode();
-  }
+  } else if (wasBlocked) clearShippingRestrictionUi();   // back to India: the pincode check decides
   renderSummary();
 }
 // Runs at the end of every renderSummary: international orders show Razorpay only.
@@ -1023,7 +1038,7 @@ function applyCountryUi() {
   const note = document.getElementById('intlNote');
   if (note) {
     note.style.display = intl ? '' : 'none';
-    if (intl) note.innerHTML = `🌍 <strong>International delivery to ${esc(INTL_COUNTRIES[shipCountryCode()].name)}</strong>: ${intlShippingReady() ? `shipping <b>₹${intlShipping().toLocaleString('en-IN')}</b>, worked out from the weight of your books.` : 'working out shipping for your books…'} Pay online with Razorpay: cards from any country are accepted and charged in Indian rupees. Cash on Delivery is not available outside India. Customs duties in your country, if any, are paid by you on delivery.`;
+    if (intl) note.innerHTML = `🌍 <strong>International delivery to ${esc(INTL_COUNTRIES[shipCountryCode()].name)}</strong>: ${intlShippingReady() ? `shipping <b>₹${intlShipping().toLocaleString('en-IN')}</b>, worked out from the weight of your books.` : _intlBlocked ? 'a book in your cart cannot be sent there.' : 'working out shipping for your books…'} Pay online with Razorpay: cards from any country are accepted and charged in Indian rupees. Cash on Delivery is not available outside India. Customs duties in your country, if any, are paid by you on delivery.`;
   }
 }
 function calcShipping(subtotal, cart = getCart(), method = 'cod') {
@@ -1032,7 +1047,7 @@ function calcShipping(subtotal, cart = getCart(), method = 'cod') {
 }
 // The free-delivery line under the summary: what each way of paying costs.
 function shippingNoteHtml(cart, subtotal) {
-  if (isIntl()) return `<div style="font-size:0.62rem;letter-spacing:0.03em;line-height:1.5;padding:0 0 0.6rem;color:var(--gold);">🌍 Shipping to ${esc(INTL_COUNTRIES[shipCountryCode()].name)}: ${intlShipping() ? '₹' + intlShipping().toLocaleString('en-IN') + ' (by the weight of your books)' : 'working it out…'}</div>`;
+  if (isIntl()) return `<div style="font-size:0.62rem;letter-spacing:0.03em;line-height:1.5;padding:0 0 0.6rem;color:var(--gold);">🌍 Shipping to ${esc(INTL_COUNTRIES[shipCountryCode()].name)}: ${_intlBlocked ? 'a book in your cart cannot be sent there' : intlShipping() ? '₹' + intlShipping().toLocaleString('en-IN') + ' (by the weight of your books)' : 'working it out…'}</div>`;
   const bookFree = cart.some(i => i && i._free_delivery === true);
   const style = 'font-size:0.62rem;letter-spacing:0.03em;line-height:1.5;padding:0 0 0.6rem;';
   if (bookFree && !freeByAmount(subtotal, 'cod')) return `<div style="${style}color:#5d9b55;">🚚 Free delivery — a book in your order ships free</div>`;
@@ -1664,8 +1679,8 @@ function renderSummary() {
       <span class="summary-line-value">- ₹${discount.toLocaleString('en-IN')}</span>
     </div>` : ''}
     <div class="summary-line" style="padding-bottom:0.7rem;">
-      <span class="summary-line-label">Shipping${shipping === 0 && !freeByAmount(subtotal, 'cod') && !cart.some(i => i && i._free_delivery === true) ? ' (Pay Now)' : ''}</span>
-      <span class="summary-line-value" style="color:${shipping === 0 ? '#5d9b55' : 'var(--cream)'};">${shipping === 0 ? 'FREE' : '₹' + shipping}</span>
+      <span class="summary-line-label">Shipping${shipping === 0 && !isIntl() && !freeByAmount(subtotal, 'cod') && !cart.some(i => i && i._free_delivery === true) ? ' (Pay Now)' : ''}</span>
+      <span class="summary-line-value" style="color:${shipping === 0 && !isIntl() ? '#5d9b55' : 'var(--cream)'};">${shipping ? '₹' + shipping : isIntl() ? '—' : 'FREE'}</span>
     </div>
     ${shippingNoteHtml(cart, subtotal)}
     ${preorderNotice(cart)}`;
