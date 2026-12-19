@@ -2415,6 +2415,30 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
             <div id="ntaReport" class="hint" style="margin-top:.5rem;"></div>
             <p class="hint" style="margin-top:.7rem;">Sends the book's cover as the picture on top. Uses the WhatsApp template <code>new_title_alert_v1</code> (or <code>WHATSAPP_NEW_TITLE_TEMPLATE</code>), which must be approved in Meta as <em>Marketing</em> with an <em>Image</em> header first. About ₹0.91 a message. The email has the cover on top, an <em>Exclusive!</em> headline, the title, author, why they got it, the price and a button to the book, plus an unsubscribe link.</p>
           </details>
+          <details id="prodRedirectEditor" open style="margin-top:1rem;border:1px solid var(--border);padding:.85rem;border-radius:12px;background:rgba(122,110,98,.06);">
+            <summary style="cursor:pointer;color:var(--gold);font-weight:700;font-size:.72rem;letter-spacing:.12em;text-transform:uppercase;">↪️ Redirect this page</summary>
+            <p class="hint" style="margin:.65rem 0 0;">Everyone who opens this book's link lands on the page you choose instead: another book, a category, a collection or any other page of this website. While it is on, this book is also left out of search, listings, the Google feed and the sitemap. Nothing is deleted, and you can stop it at any time.</p>
+            <p class="hint" id="prodRedirectCurrent" style="margin:.6rem 0 0;color:var(--cream-dim);"></p>
+            <div class="form-row" style="margin-top:.75rem;">
+              <label for="prodRedirectTo">Send visitors to</label>
+              <input type="text" id="prodRedirectTo" autocomplete="off" spellcheck="false" placeholder="https://inkandchai.in/product/new-book/"/>
+            </div>
+            <div style="display:flex;gap:.6rem;flex-wrap:wrap;margin-top:.8rem;align-items:center;">
+              <button class="btn-green" type="button" id="prodRedirectSaveBtn" onclick="saveRedirect()">Save Redirect</button>
+              <button class="btn-outline" type="button" id="prodRedirectStopBtn" onclick="removeRedirect(selectedProduct?.slug)" style="display:none;">Stop Redirect</button>
+              <button class="btn-outline" type="button" onclick="listRedirects()">List all redirects</button>
+            </div>
+            <div class="form-row" style="margin-top:.95rem;padding-top:.85rem;border-top:1px solid var(--border);">
+              <label for="prodRedirectFrom">Old or wrong addresses that should open this book</label>
+              <input type="text" id="prodRedirectFrom" autocomplete="off" spellcheck="false" placeholder="https://inkandchai.in/product/old-name/"/>
+            </div>
+            <div style="display:flex;gap:.6rem;flex-wrap:wrap;margin-top:.8rem;align-items:center;">
+              <button class="btn-green" type="button" id="prodRedirectAddBtn" onclick="addRedirectAddress()">Add Address</button>
+            </div>
+            <div id="prodRedirectAliases" class="hint" style="margin-top:.5rem;"></div>
+            <p class="hint" id="prodRedirectMsg" role="status" style="margin-top:.65rem;"></p>
+            <div id="prodRedirectList" class="hint" style="margin-top:.4rem;"></div>
+          </details>
           <details id="prodSalesLineageEditor" style="display:none;margin-top:1rem;border:1px solid var(--border);padding:.85rem;border-radius:12px;background:rgba(232,160,48,.04);">
             <summary style="cursor:pointer;color:#e8a030;font-weight:700;font-size:.72rem;letter-spacing:.12em;text-transform:uppercase;">🔥 Sold count from the original listing</summary>
             <p class="hint" style="margin:.65rem 0 0;">For a duplicated listing: the product page's <strong>"🔥 N sold"</strong> line adds the original listing's sales to this page's own. Duplicates made with <em>Duplicate as New Listing</em> get this automatically; use this box for older copies. Shown from 10 sold; updates within the hour.</p>
@@ -12533,6 +12557,7 @@ function selectProduct(slug) {
   loadQtyLimitEditor(row);
   loadNoReturnsEditor(row);
   loadCountryBlocksEditor(row);
+  loadRedirectEditor(row);
   loadPayLaterEditor(row);
   resetNewTitleAlert();
   loadProductCouponsForAdmin(row.slug);
@@ -16677,6 +16702,123 @@ async function listCountryBlocks() {
   } catch (e) { box.textContent = 'Could not load: ' + e.message; }
 }
 
+// ── Redirects (admin-product-redirects; owner, 20 Dec 2026) ────────────────
+async function rdCall(body, query) {
+  const res = await adminFetch('/.netlify/functions/admin-product-redirects' + (query || ''), body
+    ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error || ('HTTP ' + res.status)), { data });
+  return data;
+}
+function rdMsg(text, bad) {
+  const m = document.getElementById('prodRedirectMsg');
+  if (m) { m.textContent = text; m.style.color = bad ? '#c96a6a' : ''; }
+}
+function rdBusy(busy) {
+  ['prodRedirectSaveBtn', 'prodRedirectStopBtn', 'prodRedirectAddBtn'].forEach(id => { const b = document.getElementById(id); if (b) b.disabled = busy; });
+}
+const rdLink = (path) => `<a href="${esc(path)}" target="_blank" rel="noopener" style="color:var(--gold);overflow-wrap:anywhere;">${esc(path)}</a>`;
+const rdRemove = (from) => `<button type="button" class="btn-outline" style="padding:.2rem .55rem;font-size:.7rem;" onclick="removeRedirect('${esc(from)}')">Remove</button>`;
+function setRedirectUi(d, note) {
+  const cur = document.getElementById('prodRedirectCurrent');
+  if (cur) {
+    cur.innerHTML = note ? esc(note) : d.to
+      ? '↪️ This page now leads to ' + rdLink(d.to) + (d.final && d.final !== d.to ? ', and from there to ' + rdLink(d.final) : '') + '.'
+      : 'Not redirected. The page opens normally.';
+  }
+  const to = document.getElementById('prodRedirectTo');
+  if (to) to.value = d.to || '';
+  const stop = document.getElementById('prodRedirectStopBtn');
+  if (stop) stop.style.display = d.to ? '' : 'none';
+  const box = document.getElementById('prodRedirectAliases');
+  if (box) box.innerHTML = (d.aliases || []).map(a => `<div style="display:flex;gap:.6rem;align-items:center;margin-top:.35rem;flex-wrap:wrap;">${rdLink('/product/' + a + '/')} ${rdRemove(a)}</div>`).join('');
+}
+async function loadRedirectEditor(row) {
+  rdMsg('');
+  const list = document.getElementById('prodRedirectList');
+  const from = document.getElementById('prodRedirectFrom');
+  if (list) list.innerHTML = '';
+  if (from) from.value = '';
+  if (!row?.slug) return;
+  rdBusy(true);
+  setRedirectUi({}, 'Checking…');
+  try {
+    const d = await rdCall(null, '?slug=' + encodeURIComponent(row.slug));
+    if (selectedProduct?.slug !== row.slug) return;
+    setRedirectUi(d);
+    rdBusy(false);
+  } catch (e) {
+    if (selectedProduct?.slug === row.slug) setRedirectUi({}, 'Could not load: ' + e.message + '. Open the book again to change this.');
+  }
+}
+// Checks, opens the page it would lead to, asks, then saves. Returns false when the admin said no.
+async function rdSave(from, to, title, ask) {
+  let question = ask;
+  const check = (confirmLive) => rdCall({ from, to, check_only: true, confirm_live: confirmLive });
+  let d;
+  try { d = await check(!!ask); } catch (e) {
+    if (!e.data?.needs_confirm) throw e;
+    question = `"${e.data.title}" is on sale at that address. Its page will stop opening and lead here instead. Continue?`;
+    d = await check(true);
+  }
+  const page = await fetch(d.to, { cache: 'no-store' }).catch(() => null);
+  if (!page || !page.ok) throw new Error('that page does not open (' + (page ? page.status : 'no answer') + '). Check the link.');
+  if (question && !confirm(question.replace('{to}', d.to))) return false;
+  await rdCall({ from, to, title, confirm_live: true });
+  return true;
+}
+async function rdRun(row, work, done) {
+  rdBusy(true);
+  rdMsg('Saving…');
+  try {
+    const ok = await work();
+    const d = await rdCall(null, '?slug=' + encodeURIComponent(row.slug));
+    if (selectedProduct?.slug !== row.slug) return;
+    setRedirectUi(d);
+    rdMsg(ok === false ? 'Nothing changed.' : done);
+    if (ok !== false && document.getElementById('prodRedirectList')?.innerHTML) listRedirects();
+  } catch (e) {
+    if (selectedProduct?.slug === row.slug) rdMsg('Not saved: ' + e.message, true);
+  } finally { if (selectedProduct?.slug === row.slug) rdBusy(false); }
+}
+function saveRedirect() {
+  const row = selectedProduct;
+  const to = document.getElementById('prodRedirectTo')?.value.trim();
+  if (!row) return;
+  if (!to) { rdMsg('Paste the link visitors should land on.', true); return; }
+  const title = mergedProduct(row).title || row.slug;
+  return rdRun(row, () => rdSave(row.slug, to, title, `Send everyone who opens "${title}" to {to}?\n\nThe book also leaves search, listings and the Google feed while this is on.`),
+    'Saved. The link leads there within about 2 minutes.');
+}
+function addRedirectAddress() {
+  const row = selectedProduct;
+  const box = document.getElementById('prodRedirectFrom');
+  const from = box?.value.trim();
+  if (!row) return;
+  if (!from) { rdMsg('Paste the old address first.', true); return; }
+  return rdRun(row, async () => {
+    const ok = await rdSave(from, '/product/' + row.slug + '/', '', '');
+    if (ok && box) box.value = '';
+    return ok;
+  }, 'Saved. That address opens this book within about 2 minutes.');
+}
+function removeRedirect(from) {
+  const row = selectedProduct;
+  if (!row || !from) return;
+  return rdRun(row, () => rdCall({ from, to: '' }), 'Removed. That address stops redirecting within about 2 minutes.');
+}
+async function listRedirects() {
+  const box = document.getElementById('prodRedirectList');
+  if (!box) return;
+  box.textContent = 'Loading…';
+  try {
+    const items = (await rdCall()).items || [];
+    box.innerHTML = items.length
+      ? `<strong>${items.length} redirect${items.length === 1 ? '' : 's'}:</strong>` + items.map(i => `<div style="display:flex;gap:.6rem;align-items:center;margin-top:.4rem;flex-wrap:wrap;"><span style="overflow-wrap:anywhere;">${i.title ? esc(i.title) + ' · ' : ''}${esc('/product/' + i.from + '/')} → ${rdLink(i.to)}</span> ${rdRemove(i.from)}</div>`).join('')
+      : 'No redirects yet.';
+  } catch (e) { box.textContent = 'Could not load: ' + e.message; }
+}
+
 // ── Pay Later (admin-pay-later; owner only) ────────────────────────────────
 let _plView = 'review';
 async function plCall(opts) {
@@ -17013,7 +17155,7 @@ const PRODUCT_EDITOR_TABS = [
   ['media', 'Images & A+', () => [peRowOf('prodImageUrl'), peById('prodGalleryUploadRow'), peById('prodAplusEditor'), peById('prodSampleEditor')]],
   ['delivery', 'Delivery & COD', () => [peRowOf('prodExcludedStates')?.parentElement?.parentElement, peById('prodCodEditor'), peById('prodFreeDeliveryEditor')]],
   ['promo', 'Coupons & marketing', () => [peById('prodCouponEditor'), peById('prodNewTitleAlert'), peById('prodMarketplaceEditor')]],
-  ['more', 'Visibility & sales', () => [peById('prodSearchHiddenEditor'), peById('prodSalesLineageEditor')]],
+  ['more', 'Visibility & sales', () => [peById('prodSearchHiddenEditor'), peById('prodRedirectEditor'), peById('prodSalesLineageEditor')]],
 ];
 const PRODUCT_TAB_KEY = 'iac_admin_product_tab';
 function peById(id) { return document.getElementById(id); }

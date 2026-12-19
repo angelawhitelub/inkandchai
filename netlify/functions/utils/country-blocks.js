@@ -3,10 +3,7 @@
 /**
  * Books that must not open in some countries (owner, 19 Dec 2026), switched per
  * book in the admin product editor (country chips, or the one-click India Only).
- * No SQL migration. The list lives in the DOC_STORE Durable Object, because
- * blocking several books in a row is the normal use and KV can read back a list
- * up to 60 s old: the second save would undo the first. Every save is mirrored to
- * KV (`catalog:country-blocks`), which the product pages and checkout read.
+ * Kept by utils/doc-list (KV `catalog:country-blocks`).
  *
  *   { slug, title, outside_india, countries: ['AE', 'GB'], updated_at }
  *
@@ -26,18 +23,11 @@
  * the United States, so blocking a book there would otherwise drop it from
  * Google and Google Shopping in India as well.
  */
-let blobs = null;
-try { blobs = require('@netlify/blobs'); } catch { blobs = null; }
-const getStore = (name) => {
-  if (!blobs || typeof blobs.getStore !== 'function') throw new Error('Blob store is not available');
-  return blobs.getStore(name);
-};
-const bindings = require('../../../worker/shims/runtime-bindings');
+const { docList } = require('./doc-list');
 const { normSlug } = require('./product-id');
 const { cleanCountry, isCrawler } = require('./currency');
 const { countryByCode } = require('./international');
 
-const STORE = 'catalog';
 const KEY = 'country-blocks';
 const MAX_ITEMS = 5000;
 const TTL_MS = 60000;
@@ -56,35 +46,14 @@ const KNOWN = new Set(CODES);
 const cleanCodes = (list) => [...new Set((Array.isArray(list) ? list : [])
   .map((c) => String(c || '').trim().toUpperCase()).filter((c) => KNOWN.has(c)))].sort();
 
-function docStub() {
-  const ns = bindings.get('DOC_STORE');
-  return ns ? ns.get(ns.idFromName(KEY)) : null;
-}
-async function stubCall(stub, body) {
-  const res = await stub.fetch('https://doc-store.internal/', { method: 'POST', body: JSON.stringify(body) });
-  const data = await res.json().catch(() => ({}));
-  if (res.status === 409) return { conflict: true };
-  if (!res.ok) throw new Error(`doc store: HTTP ${res.status}`);
-  return data;
-}
-
 function shape(doc) {
   const items = doc && Array.isArray(doc.items) ? doc.items : [];
   return items
     .map((i) => ({ ...i, slug: normSlug(i && i.slug), outside_india: !!(i && i.outside_india === true), countries: cleanCodes(i && i.countries) }))
     .filter((i) => i.slug && (i.outside_india || i.countries.length));
 }
-/** The copy product pages and checkout read. */
-const readMirror = async () => shape(await getStore(STORE).get(KEY, { type: 'json' }));
-
-/** The list as last saved, for the admin. Without the binding (tests) it is the KV copy. */
-async function readDoc() {
-  const stub = docStub();
-  if (!stub) return { items: await readMirror(), rev: null };
-  const { value, rev } = await stubCall(stub, { op: 'get' });
-  return { items: shape(value), rev };
-}
-const readList = async () => (await readDoc()).items;
+const list = docList(KEY, shape);
+const { readList } = list;
 
 const toMap = (items) => Object.fromEntries(items.map((i) => [i.slug, { outside_india: i.outside_india, countries: i.countries }]));
 let cache = null;
@@ -94,7 +63,7 @@ let at = 0;
 async function blockMap() {
   if (cache && Date.now() - at < TTL_MS) return cache;
   try {
-    cache = toMap(await readMirror());
+    cache = toMap(await list.readMirror());
   } catch (e) {
     console.warn('[country-blocks] read failed:', e.message);
     cache = cache || {};
@@ -108,30 +77,19 @@ async function setBlocks(slug, { countries, outsideIndia = false, title = '' } =
   const s = normSlug(slug);
   if (!s) throw new Error('Missing product slug');
   const codes = cleanCodes(countries);
-  // Someone else saved in between: do it again on the newer list.
-  for (let attempt = 1; ; attempt += 1) {
-    const { items: list, rev } = await readDoc();
-    const prev = list.find((i) => i.slug === s);
-    const items = list.filter((i) => i.slug !== s);
-    const now = new Date().toISOString();
+  const items = await list.update((all) => {
+    const prev = all.find((i) => i.slug === s);
+    const next = all.filter((i) => i.slug !== s);
     if (outsideIndia || codes.length) {
-      items.unshift({ slug: s, title: String(title || (prev && prev.title) || '').slice(0, 200),
-        outside_india: outsideIndia === true, countries: codes, updated_at: now });
+      next.unshift({ slug: s, title: String(title || (prev && prev.title) || '').slice(0, 200),
+        outside_india: outsideIndia === true, countries: codes, updated_at: new Date().toISOString() });
     }
-    if (items.length > MAX_ITEMS) throw new Error(`At most ${MAX_ITEMS} books can be blocked by country.`);
-    const doc = { items, updated_at: now };
-    if (rev !== null) {
-      const r = await stubCall(docStub(), { op: 'put', value: doc, ifRev: rev });
-      if (r.conflict) {
-        if (attempt >= 5) throw new Error('The list of blocked books changed while saving. Please try again.');
-        continue;
-      }
-    }
-    await getStore(STORE).setJSON(KEY, doc);
-    cache = toMap(items);
-    at = Date.now();
-    return items;
-  }
+    if (next.length > MAX_ITEMS) throw new Error(`At most ${MAX_ITEMS} books can be blocked by country.`);
+    return next;
+  });
+  cache = toMap(items);
+  at = Date.now();
+  return items;
 }
 
 /** Blocked in this country? India and an unknown country never are. */

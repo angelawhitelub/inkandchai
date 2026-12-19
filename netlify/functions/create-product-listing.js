@@ -89,9 +89,11 @@ async function nextAvailableSlug(supabase, baseSlug) {
   // Asked from the table: the published copy can miss a page deleted a minute ago.
   const D = require('./utils/deleted-products');
   const deleted = gone.error ? await D.deletedSlugSet() : new Set((gone.data || []).map((r) => D.normSlug(r.slug)));
+  // Addresses the admin sends elsewhere (utils/product-redirects).
+  const ownRedirects = new Set((await require('./utils/product-redirects').readList().catch(() => [])).map((i) => i.from));
   for (let sequence = 1; sequence <= 1001; sequence += 1) {
     const candidate = slugWithSuffix(baseSlug, sequence);
-    if (!occupied.has(candidate) && !Object.hasOwn(catalogue, candidate) && !deleted.has(candidate) && !redirected.has(candidate)) return candidate;
+    if (!occupied.has(candidate) && !Object.hasOwn(catalogue, candidate) && !deleted.has(candidate) && !redirected.has(candidate) && !ownRedirects.has(candidate)) return candidate;
   }
   throw new Error('Could not allocate a unique product URL. Please use a more specific title.');
 }

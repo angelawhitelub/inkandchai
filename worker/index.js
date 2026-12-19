@@ -45,6 +45,7 @@ import codRules from '../netlify/functions/utils/cod-rules.js';
 import qtyLimits from '../netlify/functions/utils/qty-limits.js';
 import noReturns from '../netlify/functions/utils/no-returns.js';
 import countryBlocks from '../netlify/functions/utils/country-blocks.js';
+import productRedirects from '../netlify/functions/utils/product-redirects.js';
 import productIdUtil from '../netlify/functions/utils/product-id.js';
 import weeklyPriceUtil from '../netlify/functions/utils/weekly-price.js';
 import currencyUtil from '../netlify/functions/utils/currency.js';
@@ -676,7 +677,7 @@ async function withWeeklyFeedPrice(response) {
   if (response.status !== 200) return response;
   let text;
   try { text = await response.text(); } catch { return response; }
-  const { xml, changed } = weeklyPriceUtil.patchFeedXml(text);
+  const { xml, changed } = weeklyPriceUtil.patchFeedXml(productRedirects.dropFromFeed(text, await redirectedSlugs()).xml);
   const headers = new Headers(response.headers);
   for (const h of ['etag', 'last-modified', 'content-length', 'content-encoding']) headers.delete(h);
   headers.set('X-Weekly-Price-Items', String(changed));
@@ -1056,7 +1057,7 @@ async function soldOutFeed(request, env, ctx, origin) {
   let xml = await asset.text();
   let changed = 0;
   if (sold.size) ({ xml, changed } = soldOutUtil.markFeedSoldOut(xml, sold));
-  const weekly = weeklyPriceUtil.patchFeedXml(xml);
+  const weekly = weeklyPriceUtil.patchFeedXml(productRedirects.dropFromFeed(xml, await redirectedSlugs()).xml);
   const headers = new Headers(asset.headers);
   for (const h of ['etag', 'last-modified', 'content-length', 'content-encoding']) headers.delete(h);
   headers.set('X-Sold-Out-Items', String(changed));
@@ -1088,7 +1089,8 @@ async function sitemapWithCustom(request, env, ctx, origin) {
   }
   // The reading lists are added even when the custom-book read fails.
   const merged = customSitemap.mergeSitemap(await asset.text(), _customUrls || [], { deleted: await deletedSlugs(env) });
-  const { xml } = readingLists.addToSitemap(merged.xml, await readingListsAll(env));
+  const own = productRedirects.dropFromSitemap(merged.xml, await redirectedSlugs()).xml;
+  const { xml } = readingLists.addToSitemap(own, await readingListsAll(env));
   const { added } = merged;
   const headers = new Headers(asset.headers);
   for (const h of ['etag', 'last-modified', 'content-length', 'content-encoding']) headers.delete(h);
@@ -1184,7 +1186,7 @@ async function readingListPage(request, env, ctx, url, slug) {
     console.warn('[reading-list] books unavailable:', err && err.message);
     return unavailable();
   }
-  const gone = await deletedSlugs(env);
+  const gone = new Set([...await deletedSlugs(env), ...await redirectedSlugs()]);
   for (const s of Object.keys(books)) if (gone.has(s)) delete books[s];
   const parts = list ? readingLists.renderList(list, books, lists) : readingLists.renderIndex(books, lists);
   if (list && parts.count < 3) return unavailable();
@@ -1243,7 +1245,7 @@ async function newArrivalsPage(request, env, ctx, origin) {
       if (!_arrivals) return asset;
     }
   }
-  const { html, added } = newArrivals.injectNewArrivals(await asset.text(), _arrivals, { deleted: await deletedSlugs(env) });
+  const { html, added } = newArrivals.injectNewArrivals(await asset.text(), _arrivals, { deleted: new Set([...await deletedSlugs(env), ...await redirectedSlugs()]) });
   const headers = new Headers(asset.headers);
   for (const h of ['etag', 'last-modified', 'content-length', 'content-encoding']) headers.delete(h);
   headers.set('X-New-Arrivals-Added', String(added));
@@ -1284,6 +1286,11 @@ async function withSoldCount(response, slug) {
 function visitorOf(request) {
   const cf = request.cf || {};
   return { country: cf.country || request.headers.get('cf-ipcountry'), ua: request.headers.get('user-agent'), asn: cf.asn };
+}
+
+/** Redirect sources, for listings that are built here (feeds, sitemap, new arrivals). */
+async function redirectedSlugs() {
+  return new Set(Object.keys(await productRedirects.redirectMap()));
 }
 
 /** Is this the address of a book this visitor must not see? Visitors in India cost nothing here. */
@@ -1362,6 +1369,13 @@ export default {
     // Before anything else that could show the book: in a country the owner
     // blocked it in, its address does not open (utils/country-blocks).
     if (await countryBlockedPage(request, url)) return blockedPage();
+    // A product address the admin sends to another page (utils/product-redirects).
+    // Before the deleted check, so a deleted book's old link can lead somewhere.
+    if (request.method === 'GET' || request.method === 'HEAD') {
+      const location = await productRedirects.locationFor(url);
+      // no-store: browsers keep a 301 for good otherwise, and undo would not reach them.
+      if (location) return new Response(null, { status: 301, headers: { Location: location, 'Cache-Control': 'no-store' } });
+    }
     if (url.pathname.startsWith(FN_PREFIX)) {
       const name = url.pathname.slice(FN_PREFIX.length).replace(/\/+$/, '').split('/')[0];
       // Here and not in runHandler: cron and in-process self-calls never pass
@@ -1458,7 +1472,8 @@ export default {
       // category page and two related shelves on 18 Nov). cart.js hides them.
       // `blocked`: books that must not open in this visitor's country. cart.js
       // hides those in search results too, so this answer is per visitor.
-      const blocked = [...await countryBlocks.blockedSlugsFor(visitorOf(request))];
+      // So are books whose page leads to another one.
+      const blocked = [...new Set([...await countryBlocks.blockedSlugsFor(visitorOf(request)), ...await productRedirects.hiddenSlugs()])];
       const slugs = [...new Set([...await browseHiddenSlugs(env), ...await deletedSlugs(env), ...blocked])];
       return new Response(JSON.stringify({ slugs, blocked }), {
         headers: {
