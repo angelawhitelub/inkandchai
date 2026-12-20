@@ -75,6 +75,11 @@
 # /category/ and /collection/, which are real files.
 
 
+# The eBooks shop is hidden (owner, 20 Dec 2026): nothing is on sale there and
+# nothing was ever sold. 302, so deleting these lines brings the page back.
+/ebooks    /books/  302
+/ebooks/*  /books/  302
+
 # No catch-all: Pages serves the generated 404.html for anything unmatched.
 # That keeps admin-created product pages (whose Lambda is not ported yet) out
 # of the index as real 404s instead of soft-200 duplicate homepages.
