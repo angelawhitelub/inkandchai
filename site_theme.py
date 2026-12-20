@@ -70,6 +70,25 @@ _HOME_SHELVES = (
     + "\n"
 )
 
+# "Free delivery on all prepaid orders" across the top of every shop page (owner,
+# 20 Dec 2026). It wears the product page's .promo class, which the theme styles
+# as a flat bar; product pages already have theirs (worker/index.js PROMO_HTML).
+# currency.js marks <html> iac-abroad for visitors outside India, who pay delivery
+# by weight, and the bar and the card lines (book-card) then hide.
+_STRIP_OPEN, _STRIP_CLOSE = "<!--IAC-SHIP-STRIP-->", "<!--/IAC-SHIP-STRIP-->"
+_strip_re = re.compile(re.escape(_STRIP_OPEN) + r".*?" + re.escape(_STRIP_CLOSE) + r"\n?", re.S)
+_body_tag_re = re.compile(r"<body\b[^>]*>\n?", re.I)
+_STRIP_SKIP = {"product", "ebooks", "refund-upi", "order-help", "samples", "offline"}
+_SHIP_STRIP = (
+    _STRIP_OPEN
+    + "<style>html.iac-abroad :is(.iac-ship-strip,.iac-free){display:none!important}"
+    + "@media(max-width:640px){.iac-ship-strip .w{display:none}}</style>"
+    + '<div class="promo iac-ship-strip" role="note"><strong>🚚 Free delivery</strong> on all prepaid orders'
+    + '<span class="w"> in India · UPI, cards &amp; net banking</span></div>'
+    + _STRIP_CLOSE
+    + "\n"
+)
+
 # Pages that carry the light/dark switch have this in their bootstrap script.
 # Pages without it were dark-only; they now follow the site default, light.
 _THEME_SWITCH_MARK = "iac_theme"
@@ -116,12 +135,17 @@ def theme_tag(href: str) -> str:
     )
 
 
-def apply(html: str, tag: str) -> str:
+def apply(html: str, tag: str, strip: bool = False) -> str:
     """Return html with the theme applied. Idempotent."""
     if "</head>" not in html:
         return html
     html = _fence_re.sub("", html)
     html = _shelves_re.sub("", html)
+    html = _strip_re.sub("", html)
+    if strip and '<div class="promo">' not in html:
+        m = _body_tag_re.search(html, html.find("</head>"))
+        if m:
+            html = html[:m.end()] + _SHIP_STRIP + html[m.end():]
     if _HOME_ANCHOR in html:
         html = html.replace(_HOME_ANCHOR, _HOME_SHELVES + _HOME_ANCHOR, 1)
     for old, new in _LABEL_FIXES:
@@ -144,10 +168,11 @@ def apply_to_tree(public_dir: Path) -> int:
     tag = theme_tag(write_css(public_dir))
     changed = 0
     for page in sorted(public_dir.rglob("*.html")):
-        if SKIP_DIRS.intersection(page.relative_to(public_dir).parts):
+        parts = page.relative_to(public_dir).parts
+        if SKIP_DIRS.intersection(parts):
             continue
         before = page.read_text(encoding="utf-8")
-        after = apply(before, tag)
+        after = apply(before, tag, strip=not _STRIP_SKIP.intersection(parts))
         if after != before:
             page.write_text(after, encoding="utf-8")
             changed += 1

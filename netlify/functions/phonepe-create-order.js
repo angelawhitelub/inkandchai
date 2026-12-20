@@ -39,8 +39,8 @@ const CORS = {
   'Content-Type': 'application/json',
 };
 
-// Shipping: utils/free-delivery orderShipping (₹40 unless prepaid above ₹399 /
-// partial COD from ₹499, free with a free-delivery book).
+// Shipping: utils/free-delivery orderShipping (free on every prepaid order;
+// partial COD pays ₹40 below ₹499, free with a free-delivery book).
 
 function normalizeCouponCode(value) {
   return String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -218,7 +218,7 @@ exports.handler = async (event) => {
     const codRisk = await codGate(_supabaseForCoupon, { cart, phone: (customer || {}).phone, email: (customer || {}).email, ip: require('./utils/order-ip').clientIp(event.headers), mode: 'partial' });
     if (codRisk.blocked) return { statusCode: 403, headers: CORS, body: JSON.stringify({ error: codRisk.message, code: codRisk.code }) };
   }
-  // Partial COD is a COD order (free from ₹499); full prepaid is free above ₹399.
+  // Partial COD is a COD order (free from ₹499); full prepaid always ships free.
   const shipping    = orderShipping(cart, subtotal, isPartial ? 'cod' : 'prepaid');
   let couponInfo    = await resolveCouponDiscount(_supabaseForCoupon, cart, subtotal, coupon, { saleOnly: isPartial });
 

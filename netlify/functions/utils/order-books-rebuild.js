@@ -20,8 +20,25 @@
  * was refused with "amount must be greater than 0".
  */
 
+const { shippingMode } = require('./free-delivery');
+
 const SHIPPING_RS = 40;
-const FREE_SHIPPING_OVER_RS = 499;
+const FREE_SHIPPING_OVER_RS = 499;   // the COD rule
+
+/**
+ * Paid in full online: ships free whatever the total (utils/free-delivery).
+ * Orders from before 20 Dec 2026 may have paid the ₹40, so for a paid order the
+ * old list's own prices say whether it did.
+ */
+function deliveryRs(order, existing, subtotalRs, totalRs) {
+  const mode = existing[0]?._payment?.mode || (Number(order.advance_paid_paise || 0) > 0 ? 'partial_cod' : '');
+  const prepaid = Boolean(order.razorpay_payment_id) || String(order.status || '') === 'paid';
+  if (prepaid && shippingMode(mode || 'prepaid') === 'prepaid') {
+    const before = existing.reduce((s, i) => s + (Number(i && i.price) || 0) * (Number(i && i.qty) || 1), 0);
+    return Math.abs(before + SHIPPING_RS - totalRs) < 1 ? SHIPPING_RS : 0;
+  }
+  return subtotalRs >= FREE_SHIPPING_OVER_RS ? 0 : SHIPPING_RS;
+}
 
 /** Statuses and markers that mean money has already changed hands. */
 function isSettled(order) {
@@ -111,7 +128,7 @@ async function rebuildOrderBooks(raw, order, lookupBook) {
     || /^IC-R-/i.test(String(order.razorpay_order_id || ''));
 
   const subtotalRs = cartItems.reduce((s, i) => s + i.price * i.qty, 0);
-  const newTotalRs = subtotalRs + (subtotalRs >= FREE_SHIPPING_OVER_RS ? 0 : SHIPPING_RS);
+  const newTotalRs = subtotalRs + deliveryRs(order, existing, subtotalRs, totalRs);
 
   let amountPaise = null;
   let repriced = null;

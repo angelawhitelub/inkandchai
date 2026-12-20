@@ -82,7 +82,8 @@ test('missing signals degrade to similarity instead of failing', () => {
 
 test('the cart drawer shows the free-delivery gap and add-ons', () => {
   assert.match(cartJs, /function renderCartRecommendations\(\)/);
-  assert.match(cartJs, /Add &#8377;\$\{need\.toLocaleString\('en-IN'\)\} more for FREE delivery/);
+  assert.match(cartJs, /Free delivery when you pay online/);
+  assert.match(cartJs, /add &#8377;\$\{codNeed\.toLocaleString\('en-IN'\)\} more to make it free/);
   // Redrawn from the one place that redraws the drawer, and never able to
   // break it.
   assert.match(cartJs, /try \{ renderCartRecommendations\(\); \} catch \(e\)/);

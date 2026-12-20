@@ -154,6 +154,11 @@ html[data-theme="light"] .btn-partial:hover{background:#f1e3c9;}
 #codConfirm .cc-full .cc-sub{font-size:.75rem;font-weight:500;opacity:.92}
 .cashback-strip{margin:.55rem 0 .2rem;padding:.6rem .8rem;border-radius:12px;background:rgba(35,122,59,.09);border:1px solid rgba(35,122,59,.3);font-size:.8rem;line-height:1.45;color:var(--cream,#2b2118);text-align:center}
 .cashback-strip strong{color:#237a3b}
+.prepaid-save{margin:.9rem 0 .6rem;text-align:center;line-height:1.4}
+.prepaid-save strong{font-size:1.08rem;font-weight:700;color:#237a3b}
+.ship-save{margin:.1rem 0 .7rem;padding:.55rem .7rem;border:1px solid rgba(35,122,59,.35);border-radius:10px;background:rgba(35,122,59,.09);font-size:.8rem;line-height:1.45;color:var(--cream,#2b2118)}
+.ship-save strong{color:#237a3b}
+html:not([data-theme="light"]):not(.iac-light) :is(.ship-save,.prepaid-save) strong{color:#7fca8f}
 .cashback-strip a{color:inherit;text-decoration:underline;white-space:nowrap}
 .my-cashback{margin:.2rem 0 .8rem;padding:.6rem .8rem;border-radius:12px;background:rgba(201,168,76,.1);border:1px dashed rgba(169,130,36,.55);font-size:.8rem;line-height:1.45}
 .my-cashback button{margin-left:.3rem;font:inherit;font-size:.75rem;font-weight:600;padding:.2rem .7rem;border-radius:999px;border:1px solid currentColor;background:transparent;color:inherit;cursor:pointer}
@@ -531,6 +536,7 @@ gtag('config', 'G-ZPZDFWMDP6');
 <!--IAC-THEME--><link rel="preconnect" href="https://fonts.googleapis.com"/><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Jost:wght@400;500;600&family=Tiro+Devanagari+Hindi&family=Hind:wght@400;500;600&display=swap"/><link rel="stylesheet" href="/css/theme-75a5da0d.css"/><script src="/js/site-feedback.js" defer></script><script src="/js/ad-click.js" defer></script><script src="/js/festive-sale.js" defer></script><script src="/js/currency.js?v=1" defer></script><!--/IAC-THEME-->
 </head>
 <body>
+<!--IAC-SHIP-STRIP--><style>html.iac-abroad :is(.iac-ship-strip,.iac-free){display:none!important}@media(max-width:640px){.iac-ship-strip .w{display:none}}</style><div class="promo iac-ship-strip" role="note"><strong>🚚 Free delivery</strong> on all prepaid orders<span class="w"> in India · UPI, cards &amp; net banking</span></div><!--/IAC-SHIP-STRIP-->
 <nav>
   <a class="logo" href="/">Ink &amp;<span> Chai</span></a>
   <div style="display:flex;align-items:center;gap:1rem;">
@@ -689,6 +695,8 @@ gtag('config', 'G-ZPZDFWMDP6');
           </label>
         </div>
 
+        <!-- What paying online saves: delivery + COD handling fee (applyPrepaidSavingUi). -->
+        <div id="prepaidSave" class="prepaid-save" role="status" style="display:none;"></div>
         <button class="btn-pay" id="btnPayNow" onclick="submitOrder('online')">
           ⚡ Pay Now
         </button>
@@ -868,8 +876,7 @@ function checkoutSessionId() {
 }
 
 // Shipping rules — must match cart.js + server functions (utils/free-delivery):
-// prepaid ships free ABOVE ₹399 (₹400 qualifies), COD and partial COD from ₹499.
-const PREPAID_FREE_ABOVE = 399;
+// every prepaid order ships free (owner, 20 Dec 2026), COD and partial COD from ₹499.
 const FREE_SHIPPING_THRESHOLD = 499;
 const SHIPPING_FEE = 40;
 const COD_HANDLING_FEE = 30;  // extra ₹30 charged on COD orders to cover RTO risk + courier surcharge
@@ -899,11 +906,11 @@ function loadScratchState() {
   try { return JSON.parse(localStorage.getItem(SCRATCH_KEY) || 'null'); } catch { return null; }
 }
 let appliedScratchCard = loadScratchState(); // {code, value_paise, min_subtotal_paise, expires_at} or null
-// Free above ₹399 on Pay Now ('online'), from ₹499 on COD / partial COD, or when
+// Always free on Pay Now ('online'), from ₹499 on COD / partial COD, or when
 // the cart holds a book the admin set to ship free (loadFreeDelivery flags it;
 // utils/free-delivery orderShipping decides the same).
 function freeByAmount(subtotal, method) {
-  return method === 'online' ? subtotal > PREPAID_FREE_ABOVE : subtotal >= FREE_SHIPPING_THRESHOLD;
+  return method === 'online' || subtotal >= FREE_SHIPPING_THRESHOLD;
 }
 // ── International delivery ───────────────────────────────────────────────
 // Owner, 4 Dec 2026: these countries only (worldwide since 18 Dec, see INTL_COUNTRIES). Shipping (7 Dec 2026) is worked
@@ -1050,16 +1057,48 @@ function shippingNoteHtml(cart, subtotal) {
   if (isIntl()) return `<div style="font-size:0.62rem;letter-spacing:0.03em;line-height:1.5;padding:0 0 0.6rem;color:var(--gold);">🌍 Shipping to ${esc(INTL_COUNTRIES[shipCountryCode()].name)}: ${_intlBlocked ? 'a book in your cart cannot be sent there' : intlShipping() ? '₹' + intlShipping().toLocaleString('en-IN') + ' (by the weight of your books)' : 'working it out…'}</div>`;
   const bookFree = cart.some(i => i && i._free_delivery === true);
   const style = 'font-size:0.62rem;letter-spacing:0.03em;line-height:1.5;padding:0 0 0.6rem;';
+  const save = prepaidSaving(cart);
+  if (save.total > 0) return `<div class="ship-save">🚚 ${prepaidSavingText(save)}</div>`;
   if (bookFree && !freeByAmount(subtotal, 'cod')) return `<div style="${style}color:#5d9b55;">🚚 Free delivery — a book in your order ships free</div>`;
   if (freeByAmount(subtotal, 'cod')) return `<div style="${style}color:#5d9b55;">🚚 Free delivery on this order — prepaid or Cash on Delivery</div>`;
-  if (freeByAmount(subtotal, 'online')) {
-    return `<div style="${style}color:#5d9b55;">🚚 <strong>Free delivery with Pay Now</strong> (prepaid above ₹${PREPAID_FREE_ABOVE}). Cash on Delivery adds ₹${SHIPPING_FEE} below ₹${FREE_SHIPPING_THRESHOLD} — add ₹${(FREE_SHIPPING_THRESHOLD - subtotal).toLocaleString('en-IN')} more for free COD delivery.</div>`;
-  }
-  return `<div style="${style}color:var(--gold);">💡 Add ₹${(PREPAID_FREE_ABOVE + 1 - subtotal).toLocaleString('en-IN')} more for <strong>free delivery on prepaid</strong> (above ₹${PREPAID_FREE_ABOVE}), or ₹${(FREE_SHIPPING_THRESHOLD - subtotal).toLocaleString('en-IN')} more on Cash on Delivery (₹${FREE_SHIPPING_THRESHOLD}+).</div>`;
+  return `<div style="${style}color:#5d9b55;">🚚 <strong>Free delivery on this order</strong> when you pay online.</div>`;
 }
 function itemQty(item) { return Math.max(1, Number(item?.qty) || 1); }
 function itemPrice(item) { return Number(item?.price) || 0; }
 function cartSubtotal(cart) { return cart.reduce((s, i) => s + itemPrice(i) * itemQty(i), 0); }
+// What paying in full online saves this customer against the other way they
+// could pay: the delivery fee plus the COD handling fee (owner, 20 Dec 2026).
+// Coupons and cashback are not counted. Zero when neither COD nor the 10% option
+// is open to them, so the checkout never claims a saving on a price they were
+// not offered.
+function prepaidSaving(cart) {
+  const none = { total: 0, delivery: 0, fee: 0, against: '' };
+  if (!cart.length || isIntl()) return none;
+  const gate = _checkoutStep === 2 && _codGate && _codGate.gate && _codGate.gate.cod_blocked ? _codGate.gate : null;
+  const subtotal = cartSubtotal(cart);
+  const delivery = calcShipping(subtotal, cart, 'cod') - calcShipping(subtotal, cart, 'online');
+  if (!gate && !cartHasNoCod(cart) && codShortfall(cart) <= 0) {
+    const fee = orderTotals(cart, 'cod').codFee;
+    return { total: delivery + fee, delivery, fee, against: 'cod' };
+  }
+  if ((!gate || gate.partial_ok) && partialPaymentTotals(cart).eligible) return { total: delivery, delivery, fee: 0, against: 'partial' };
+  return none;
+}
+// Only the total: the owner did not want the fees spelled out (20 Dec 2026).
+function prepaidSavingText(save) {
+  return `<strong>Save ₹${save.total} by paying ${save.against === 'partial' ? 'in full ' : ''}online</strong>`;
+}
+// The same saving as a box right above the Pay Now button.
+function applyPrepaidSavingUi() {
+  const box = document.getElementById('prepaidSave');
+  if (!box) return;
+  const cart = getCart();
+  const btnPay = document.getElementById('btnPayNow');
+  const save = prepaidSaving(cart);
+  const show = cart.length > 0 && !isIntl() && !(btnPay && btnPay.disabled);
+  box.style.display = show ? '' : 'none';
+  if (show) box.innerHTML = save.total > 0 ? prepaidSavingText(save) : '<strong>🚚 Free delivery when you pay online</strong>';
+}
 function couponItemSlug(item) {
   if (item?.slug) return String(item.slug);
   const raw = String(item?.url || item?.id || '');
@@ -1079,7 +1118,8 @@ function normalizeCouponCode(value) {
   return s.replace(/[^A-Z0-9]/g, '');
 }
 function freedomIsLive() {
-  return Date.now() <= new Date(COUPONS.FREEDOM.expiresAt).getTime();
+  // The entry is gone once the sale is ended in admin (loadManagedPromotions deletes it).
+  return !!COUPONS.FREEDOM && Date.now() <= new Date(COUPONS.FREEDOM.expiresAt).getTime();
 }
 
 // Dussehra & Diwali Sale: 7% off every order above ₹499, every payment mode,
@@ -1130,7 +1170,7 @@ function couponDiscount(cart, method = 'online') {
   // Independence Day sale is automatic for every payment mode and never
   // stacks with another code. “Above ₹399” means ₹400 or more.
   const freedom = COUPONS.FREEDOM;
-  if (Date.now() <= new Date(freedom.expiresAt).getTime() && subtotal > 399) {
+  if (freedomIsLive() && subtotal > 399) {
     const discount = Math.floor(subtotal * freedom.value / 100);
     return { code: 'FREEDOM', discount, message: '🇮🇳 FREEDOM automatically applied — 15% off your books.' };
   }
@@ -1724,7 +1764,7 @@ function renderSummary() {
       btnCOD.style.cursor = 'not-allowed';
       if (codNote) {
         codNote.innerHTML = `Add more items of <strong style="color:var(--gold);">₹${codShort.toLocaleString('en-IN')}</strong> to avail Cash on Delivery `
-          + `(minimum ₹${COD_MIN_SUBTOTAL} order value). Or choose <strong>Pay Now</strong> above — no minimum, no COD fee, `
+          + `(minimum ₹${COD_MIN_SUBTOTAL} order value). Or choose <strong>Pay Now</strong> above — no minimum, free delivery, no COD fee, `
           + `and it ${rewardPitch()}.`;
       }
     } else if (noCod) {
@@ -1749,7 +1789,8 @@ function renderSummary() {
       const sub = cartSubtotal(cart);
       if (codTotals.codFee > 0) {
         const needed = COD_FEE_WAIVER_THRESHOLD - sub;
-        codNote.innerHTML = `Includes <strong style="color:var(--gold);">₹${codTotals.codFee} COD handling fee</strong>. Add <strong>₹${needed.toLocaleString('en-IN')}</strong> more to waive it, or pick <strong>Pay 10% Now</strong> above — <strong style="color:#5d9b55;">COD fee waived on partial</strong>. Pay Now skips the fee AND ${rewardPitch()}.`;
+        const extra = codTotals.codFee + codTotals.shipping;
+        codNote.innerHTML = `Includes <strong style="color:var(--gold);">₹${codTotals.codFee} COD handling fee</strong>${codTotals.shipping > 0 ? ` and <strong style="color:var(--gold);">₹${codTotals.shipping} delivery fee</strong>` : ''}. <strong style="color:#5d9b55;">Pay Now saves you ₹${extra}</strong> and ${rewardPitch()}. Or pick <strong>Pay 10% Now</strong> above to skip the COD handling fee, or add <strong>₹${needed.toLocaleString('en-IN')}</strong> more to waive it.`;
       } else {
         codNote.innerHTML = `🎉 <strong style="color:#5d9b55;">₹${COD_HANDLING_FEE} COD fee waived</strong> on orders above ₹${COD_FEE_WAIVER_THRESHOLD.toLocaleString('en-IN')}. Choose <strong>Pay Now</strong> to also get ${rewardPitch().replace(/^earns /, '')}.`;
       }
@@ -1759,6 +1800,7 @@ function renderSummary() {
   applyShippingRestrictionUi();
   applyCountryUi();
   applyCodGateUi();
+  applyPrepaidSavingUi();
   applyCashbackUi();
 }
 
@@ -1794,7 +1836,7 @@ async function saveAbandonedCheckout(status = 'open', orderId = '') {
   const customer = collectPartialAddr();
   if (!cart.length || !(customer.email || customer.phone || customer.name)) return;
   const subtotal = cartSubtotal(cart);
-  const shipping = calcShipping(subtotal, cart);
+  const shipping = calcShipping(subtotal, cart, 'online');   // prepaid ships free
   try {
     await fetch('/.netlify/functions/save-abandoned-checkout', {
       method: 'POST',
@@ -2285,8 +2327,8 @@ function codConfirmChoice(opts = {}) {
     const saves = Math.max(0, Math.round(cod.total - partial.total));
     const fullWhy = [
       full.discount > 0 ? `${full.code} −${inr(full.discount)}` : '',
-      cod.codFee > 0 ? 'no COD fee' : '',
-      full.shipping < cod.shipping ? 'free delivery' : '',
+      cod.codFee > 0 ? `no ${inr(cod.codFee)} COD fee` : '',
+      full.shipping < cod.shipping ? `free delivery (${inr(cod.shipping)})` : '',
       cbOn ? `+ ${cashbackText(full.total)} cashback` : '',
     ].filter(Boolean).join(' · ');
     const old = document.getElementById('codConfirm');

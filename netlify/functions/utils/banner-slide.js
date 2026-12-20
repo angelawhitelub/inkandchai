@@ -39,8 +39,20 @@ const LAYOUTS = {
 const LAYOUT_IDS = Object.keys(LAYOUTS);
 const DEFAULT_LAYOUT = 'classic';
 
+/**
+ * A banner's saved text keeps the delivery promise of the day it was published
+ * ("₹499+ free delivery", "₹400+ free prepaid delivery"). Delivery is free on
+ * every prepaid order since 20 Dec 2026, so that one stat is brought up to date.
+ */
+function currentStat(s) {
+  const label = String((s && s.label) || '').trim();
+  return /^free (prepaid )?(delivery|shipping)$/i.test(label) && /₹|\d/.test(String(s.num || ''))
+    ? { ...s, num: 'FREE', label: 'delivery on prepaid' } : s;
+}
+
 function renderSlide(f, books) {
-  const fields = f || {};
+  const fields = { ...(f || {}) };
+  if (Array.isArray(fields.stats)) fields.stats = fields.stats.map(currentStat);
   const draw = LAYOUTS[String(fields.layout || '').toLowerCase()] || LAYOUTS[DEFAULT_LAYOUT];
   return draw(fields, Array.isArray(books) ? books : []);
 }

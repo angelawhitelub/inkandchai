@@ -33,8 +33,8 @@ const CORS = {
   'Content-Type': 'application/json',
 };
 
-// Shipping: utils/free-delivery orderShipping (₹40 unless prepaid above ₹399 /
-// partial COD from ₹499, free with a free-delivery book).
+// Shipping: utils/free-delivery orderShipping (free on every prepaid order;
+// partial COD pays ₹40 below ₹499, free with a free-delivery book).
 
 const COUPONS = {
   INKLOVE10:  { type: 'percent', value: 10, minSubtotal: 499  },
@@ -168,7 +168,7 @@ exports.handler = async (event) => {
       const codRisk = await codGate(supabase, { cart, phone: (customer || {}).phone, email: (customer || {}).email, ip: require('./utils/order-ip').clientIp(event.headers), mode: 'partial' });
       if (codRisk.blocked) return { statusCode: 403, headers: CORS, body: JSON.stringify({ error: codRisk.message, code: codRisk.code }) };
     }
-    // Partial COD is a COD order (free from ₹499); full prepaid is free above ₹399.
+    // Partial COD is a COD order (free from ₹499); full prepaid always ships free.
     const intlQuote  = abroad ? await intl.quoteShipping(supabase, cart, abroad.code) : null;
     const shipping   = abroad ? intlQuote.shipping : orderShipping(cart, subtotal, isPartial ? 'cod' : 'prepaid');
     // The weight it was charged for, for the owner booking it (admin International card).
