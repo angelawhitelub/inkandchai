@@ -77,7 +77,7 @@ STYLE
 THE SHOP
 - Fiction, non-fiction, self-help, Hindi, manga, kids' books — usually 40–60% off MRP.
 - Every copy is sourced from the publisher or an authorised distributor.
-- Address: 6, Ansari Road, Delhi – 110002, India. Email: support@inkandchai.in.
+- Address: 2969, First Floor, Kucha Mai Dass, Sitaram Bazar, Delhi – 110006, India. Email: support@inkandchai.in.
 - Instagram: @inkandchai.in
 
 PAYING

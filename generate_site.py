@@ -1090,10 +1090,10 @@ HTML = r"""<!DOCTYPE html>
   "description": "Online bookstore in India offering 25,000+ titles in Hindi and English. Free shipping on all prepaid orders (COD ₹499+), cash on delivery available, 7-day returns and free replacement.",
   "address": {
     "@type": "PostalAddress",
-    "streetAddress": "6, Ansari Road",
+    "streetAddress": "2969, First Floor, Kucha Mai Dass, Sitaram Bazar",
     "addressLocality": "Delhi",
     "addressRegion": "Delhi",
-    "postalCode": "110002",
+    "postalCode": "110006",
     "addressCountry": "IN"
   },
   "contactPoint": {
@@ -3052,7 +3052,7 @@ html[data-theme="light"] .btn-primary{
           📧 <a href="mailto:support@inkandchai.in" style="color:var(--gold);text-decoration:none;">support@inkandchai.in</a><br/>
           💬 <a href="https://wa.me/917678400508" target="_blank" style="color:var(--gold);text-decoration:none;">+91 76784 00508 (WhatsApp)</a><br/>
           📸 <a href="https://www.instagram.com/inkandchai.in/" target="_blank" rel="noopener" style="color:var(--gold);text-decoration:none;">@inkandchai.in (Instagram)</a><br/>
-          📍 6, Ansari Road, Delhi &ndash; 110002, India
+          📍 2969, First Floor, Kucha Mai Dass, Sitaram Bazar, Delhi &ndash; 110006, India
         </p>
       </div>
     </div>
@@ -3091,7 +3091,7 @@ html[data-theme="light"] .btn-primary{
   <!-- Business identity block — transparency for customers & Google Merchant -->
   <div class="footer-business">
     <span><strong>Ink &amp; Chai</strong> — Online Bookstore</span>
-    <span>📍 6, Ansari Road, Delhi &ndash; 110002, India</span>
+    <span>📍 2969, First Floor, Kucha Mai Dass, Sitaram Bazar, Delhi &ndash; 110006, India</span>
     <span>📧 <a href="mailto:support@inkandchai.in">support@inkandchai.in</a></span>
     <span>📞 <a href="https://wa.me/917678400508">+91 76784 00508</a> · Mon–Fri 9 AM–6 PM IST</span>
     <span>🔒 Secure payments via UPI · Cards · Net Banking · Cash on Delivery</span>
@@ -4998,7 +4998,7 @@ razorpay_key = os.environ.get("RAZORPAY_KEY_ID", "rzp_test_CHANGE_ME")
 # courier -- should be able to see who they are paying and where we are.
 COMPACT_FOOTER = """<footer class="site-footer" style="text-align:center;padding:2.2rem 1.2rem 3.2rem;border-top:1px solid var(--border,rgba(201,168,76,0.18));margin-top:2.5rem;font-size:0.68rem;line-height:2;color:var(--cream-dim,#a09080);letter-spacing:0.03em;">
   <div style="color:var(--gold,#c9a84c);font-weight:600;letter-spacing:0.08em;">Ink &amp; Chai</div>
-  <div>6, Ansari Road, Delhi &ndash; 110002, India</div>
+  <div>2969, First Floor, Kucha Mai Dass, Sitaram Bazar, Delhi &ndash; 110006, India</div>
   <div style="display:flex;flex-wrap:wrap;gap:0.4rem 1.1rem;justify-content:center;margin-top:0.5rem;">
     <a href="mailto:support@inkandchai.in" style="color:var(--gold-dim,#b09a5e);text-decoration:none;">📧 support@inkandchai.in</a>
     <a href="https://wa.me/917678400508" target="_blank" rel="noopener" style="color:var(--gold-dim,#b09a5e);text-decoration:none;">💬 +91 76784 00508</a>

@@ -1780,8 +1780,7 @@ window.IACClaimEvidence = {
   }
 
   // Sold By carries the address on the GST certificate (owner, 19 Dec 2026), not the
-  // shop address on the rest of the site (6, Ansari Road) and never the
-  // owner's home, which is the courier pickup point.
+  // warehouse address shown on the rest of the site (owner, 20 Dec 2026).
   window.iacDownloadInvoice = function(order) {
     const o     = typeof order === 'string' ? JSON.parse(order) : order;
     // Guard: invoice only after delivery, even if this is called directly.
