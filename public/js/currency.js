@@ -28,7 +28,7 @@
   var RUPEE_BLOCKS = 'script,style,noscript,textarea,input,select,h1,title,[data-rupees],#successScreen,#iacGuestOrdersModal,#acct-orders-panel,.iac-cur-bar';
   // Sentences about delivery inside India: converting them would promise free
   // delivery abroad. They stay as written.
-  var INDIA_ONLY = /cash on delivery|\bcod\b|free (?:cod |home )?(?:delivery|shipping)|ships? free|free on prepaid|anywhere in india|\bunder ₹|on delivery/i;
+  var INDIA_ONLY = /cash on delivery|\bcod\b|free (?:cod |home )?(?:delivery|shipping)|ships? free|\bprepaid\b|anywhere in india|\bunder ₹|on delivery/i;
   var AMOUNT = /₹\s?(\d[\d,]*(?:\.\d+)?)/g;
 
   var isCheckout = /^\/checkout(\/|$)/.test(location.pathname);

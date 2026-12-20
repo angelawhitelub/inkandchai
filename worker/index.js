@@ -695,16 +695,16 @@ async function withWeeklyOverridePrice(response) {
 }
 
 // ── Free-delivery copy on product pages ─────────────────────────────────────
-// Free delivery depends on how the order is paid (utils/free-delivery): every
-// prepaid order, Cash on Delivery from ₹499. The ~2,700 baked pages are never
+// Free delivery depends on how the order is paid (utils/free-delivery):
+// prepaid above ₹200, Cash on Delivery from ₹499. The ~2,700 baked pages are never
 // regenerated locally, so the copy is set here for every product page.
 const SHIP_NOTE_HTML = '<div class="ship-free-note" data-ship-note style="margin:0.7rem 0 0.3rem;padding:0.6rem 0.75rem;border:1px solid rgba(47,110,55,0.35);border-left-width:3px;background:rgba(109,191,109,0.10);font-size:0.8rem;line-height:1.5;color:var(--cream);">'
-  + '🚚 <strong>Free delivery across India when you pay online</strong> (UPI, card or net banking), on any order.'
-  + '<div style="font-size:0.72rem;opacity:0.8;">Cash on Delivery: ₹40 delivery below ₹499, free from ₹499.</div></div>';
-const PROMO_HTML = '🚚 <strong>Free delivery on all prepaid orders</strong> · COD available';
+  + '🚚 <strong>Free delivery across India above ₹200 when you pay online</strong> (UPI, card or net banking).'
+  + '<div style="font-size:0.72rem;opacity:0.8;">₹40 delivery on online orders up to ₹200 and on Cash on Delivery below ₹499.</div></div>';
+const PROMO_HTML = '🚚 <strong>Free delivery on prepaid orders above ₹200</strong> · COD available';
 // 872 admin-added books saved "Free shipping above ₹499" in their search summary.
 const OLD_META_SHIPPING = /Free shipping (?:above|on orders above) ₹\s?\d+\+?/gi;
-const NEW_META_SHIPPING = 'Free shipping on prepaid orders';
+const NEW_META_SHIPPING = 'Free shipping on prepaid orders above ₹200';
 const OLD_FAQ_SHIPPING = 'Free shipping applies on orders above ₹499.';
 // Handling-time books show the Ships-by date only (owner, 14 Nov 2026). The
 // baked pages' inline renderer still writes "Allow N extra days before
@@ -723,7 +723,7 @@ const PDP_NAV_LINKS = '<span class="pdp-nav-links"><a class="back" href="/track/
   + '<a class="back" href="/contact/">Contact Us</a><a class="back" href="/?orders=1">My Orders</a>'
   + '<a class="back pdp-signin" href="/?account=1">Sign In</a></span>';
 const PDP_CART_BTN = '<button class="pdp-cart-btn" id="pdpCartBtn" onclick="if(window.openCart)openCart()" aria-label="Open cart" title="Cart">🛒<span class="pdp-cart-badge" id="cartBadge" style="display:none">0</span></button>';
-const NEW_FAQ_SHIPPING = 'Free shipping applies on every prepaid order and on cash-on-delivery orders of ₹499 or more.';
+const NEW_FAQ_SHIPPING = 'Free shipping applies on prepaid orders above ₹200 and on cash-on-delivery orders of ₹499 or more.';
 // Per-book page themes (utils/book-themes.js; owner, 4 Dec 2026: "Spiritual
 // night" on the three Umera Ahmed Roman English pages). Other pages pass through.
 function withBookTheme(response, slug) {

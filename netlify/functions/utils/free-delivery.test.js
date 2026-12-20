@@ -35,9 +35,10 @@ test('lookup is case-insensitive; before the migration nothing ships free and no
 
 test('free delivery depends on how the order is paid', () => {
   const { orderShipping, freeByAmount, shippingMode } = require('./free-delivery');
-  // Prepaid: always free, however small (owner, 20 Dec 2026).
-  for (const total of [49, 199, 399, 400, 5000]) assert.equal(orderShipping([], total, 'prepaid'), 0);
-  for (const mode of ['online', 'razorpay', 'phonepe']) assert.equal(orderShipping([], 99, mode), 0);
+  // Prepaid: free above ₹200 (owner, 21 Dec 2026).
+  for (const total of [49, 199, 200]) assert.equal(orderShipping([], total, 'prepaid'), 40);
+  for (const total of [201, 399, 400, 5000]) assert.equal(orderShipping([], total, 'prepaid'), 0);
+  for (const mode of ['online', 'razorpay', 'phonepe']) { assert.equal(orderShipping([], 99, mode), 40); assert.equal(orderShipping([], 250, mode), 0); }
   // COD (and partial COD): from ₹499.
   assert.equal(orderShipping([], 498, 'cod'), 40);
   assert.equal(orderShipping([], 499, 'cod'), 0);

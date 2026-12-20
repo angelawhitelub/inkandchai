@@ -139,8 +139,8 @@ async function priceAgainstPayment(booksText, order) {
   }
 
   const goodsRs = items.reduce((s, i) => s + i.price * i.qty, 0);
-  // Every fully prepaid order ships free since 20 Dec 2026 (utils/free-delivery);
-  // before that the small ones paid ₹40 (below ₹499, then up to ₹399). Either is a real charge, so
+  // Fully prepaid orders ship free above ₹200 since 21 Dec 2026 (utils/free-delivery);
+  // the limit was ₹499, then ₹399, then none for a day. Either is a real charge, so
   // the one that lands on the payment is the one that was used.
   const codShip = goodsRs >= FREE_SHIPPING_FROM_RS ? 0 : SHIPPING_RS;
   const prepaidShip = freeByAmount(goodsRs, 'prepaid') ? 0 : SHIPPING_RS;

@@ -536,7 +536,7 @@ gtag('config', 'G-ZPZDFWMDP6');
 <!--IAC-THEME--><link rel="preconnect" href="https://fonts.googleapis.com"/><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Jost:wght@400;500;600&family=Tiro+Devanagari+Hindi&family=Hind:wght@400;500;600&display=swap"/><link rel="stylesheet" href="/css/theme-75a5da0d.css"/><script src="/js/site-feedback.js" defer></script><script src="/js/ad-click.js" defer></script><script src="/js/festive-sale.js" defer></script><script src="/js/currency.js?v=1" defer></script><!--/IAC-THEME-->
 </head>
 <body>
-<!--IAC-SHIP-STRIP--><style>html.iac-abroad :is(.iac-ship-strip,.iac-free){display:none!important}@media(max-width:640px){.iac-ship-strip .w{display:none}}</style><div class="promo iac-ship-strip" role="note"><strong>🚚 Free delivery</strong> on all prepaid orders<span class="w"> in India · UPI, cards &amp; net banking</span></div><!--/IAC-SHIP-STRIP-->
+<!--IAC-SHIP-STRIP--><style>html.iac-abroad :is(.iac-ship-strip,.iac-free){display:none!important}@media(max-width:640px){.iac-ship-strip .w{display:none}}</style><div class="promo iac-ship-strip" role="note"><strong>🚚 Free delivery</strong> on prepaid orders above ₹200<span class="w"> in India · UPI, cards &amp; net banking</span></div><!--/IAC-SHIP-STRIP-->
 <nav>
   <a class="logo" href="/">Ink &amp;<span> Chai</span></a>
   <div style="display:flex;align-items:center;gap:1rem;">
@@ -875,7 +875,8 @@ function checkoutSessionId() {
 }
 
 // Shipping rules — must match cart.js + server functions (utils/free-delivery):
-// every prepaid order ships free (owner, 20 Dec 2026), COD and partial COD from ₹499.
+// prepaid ships free ABOVE ₹200 (owner, 21 Dec 2026), COD and partial COD from ₹499.
+const PREPAID_FREE_ABOVE = 200;
 const FREE_SHIPPING_THRESHOLD = 499;
 const SHIPPING_FEE = 40;
 const COD_HANDLING_FEE = 30;  // extra ₹30 charged on COD orders to cover RTO risk + courier surcharge
@@ -905,11 +906,11 @@ function loadScratchState() {
   try { return JSON.parse(localStorage.getItem(SCRATCH_KEY) || 'null'); } catch { return null; }
 }
 let appliedScratchCard = loadScratchState(); // {code, value_paise, min_subtotal_paise, expires_at} or null
-// Always free on Pay Now ('online'), from ₹499 on COD / partial COD, or when
+// Free above ₹200 on Pay Now ('online'), from ₹499 on COD / partial COD, or when
 // the cart holds a book the admin set to ship free (loadFreeDelivery flags it;
 // utils/free-delivery orderShipping decides the same).
 function freeByAmount(subtotal, method) {
-  return method === 'online' || subtotal >= FREE_SHIPPING_THRESHOLD;
+  return method === 'online' ? subtotal > PREPAID_FREE_ABOVE : subtotal >= FREE_SHIPPING_THRESHOLD;
 }
 // ── International delivery ───────────────────────────────────────────────
 // Owner, 4 Dec 2026: these countries only (worldwide since 18 Dec, see INTL_COUNTRIES). Shipping (7 Dec 2026) is worked
@@ -1051,11 +1052,18 @@ function calcShipping(subtotal, cart = getCart(), method = 'cod') {
   if (isIntl()) return intlShipping();
   return freeByAmount(subtotal, method) || cart.some(i => i && i._free_delivery === true) ? 0 : SHIPPING_FEE;
 }
+// What is missing for free delivery when paying online; '' once it is free.
+function prepaidFreeNudge(subtotal, cart = getCart()) {
+  if (freeByAmount(subtotal, 'online') || cart.some(i => i && i._free_delivery === true)) return '';
+  return `Add ₹${Math.floor(PREPAID_FREE_ABOVE - subtotal) + 1} more for <strong>free delivery</strong> when you pay online (orders above ₹${PREPAID_FREE_ABOVE})`;
+}
 // The free-delivery line under the summary: what each way of paying costs.
 function shippingNoteHtml(cart, subtotal) {
   if (isIntl()) return `<div style="font-size:0.62rem;letter-spacing:0.03em;line-height:1.5;padding:0 0 0.6rem;color:var(--gold);">🌍 Shipping to ${esc(INTL_COUNTRIES[shipCountryCode()].name)}: ${_intlBlocked ? 'a book in your cart cannot be sent there' : intlShipping() ? '₹' + intlShipping().toLocaleString('en-IN') + ' (by the weight of your books)' : 'working it out…'}</div>`;
   const bookFree = cart.some(i => i && i._free_delivery === true);
   const style = 'font-size:0.62rem;letter-spacing:0.03em;line-height:1.5;padding:0 0 0.6rem;';
+  const nudge = prepaidFreeNudge(subtotal, cart);
+  if (nudge) return `<div style="${style}color:var(--gold);">💡 ${nudge}</div>`;
   const save = prepaidSaving(cart);
   if (save.total > 0) return `<div class="ship-save">🚚 ${prepaidSavingText(save)}</div>`;
   if (bookFree && !freeByAmount(subtotal, 'cod')) return `<div style="${style}color:#5d9b55;">🚚 Free delivery — a book in your order ships free</div>`;
@@ -1094,9 +1102,11 @@ function applyPrepaidSavingUi() {
   const cart = getCart();
   const btnPay = document.getElementById('btnPayNow');
   const save = prepaidSaving(cart);
-  const show = cart.length > 0 && !isIntl() && !(btnPay && btnPay.disabled);
+  const line = save.total > 0 ? prepaidSavingText(save)
+    : prepaidFreeNudge(cartSubtotal(cart), cart) ? '' : '<strong>🚚 Free delivery when you pay online</strong>';
+  const show = cart.length > 0 && !isIntl() && !(btnPay && btnPay.disabled) && line !== '';
   box.style.display = show ? '' : 'none';
-  if (show) box.innerHTML = save.total > 0 ? prepaidSavingText(save) : '<strong>🚚 Free delivery when you pay online</strong>';
+  if (show) box.innerHTML = line;
 }
 function couponItemSlug(item) {
   if (item?.slug) return String(item.slug);
@@ -1763,7 +1773,7 @@ function renderSummary() {
       btnCOD.style.cursor = 'not-allowed';
       if (codNote) {
         codNote.innerHTML = `Add more items of <strong style="color:var(--gold);">₹${codShort.toLocaleString('en-IN')}</strong> to avail Cash on Delivery `
-          + `(minimum ₹${COD_MIN_SUBTOTAL} order value). Or choose <strong>Pay Now</strong> above — no minimum, free delivery, no COD fee, `
+          + `(minimum ₹${COD_MIN_SUBTOTAL} order value). Or choose <strong>Pay Now</strong> above — no minimum, no COD fee, `
           + `and it ${rewardPitch()}.`;
       }
     } else if (noCod) {
@@ -1788,7 +1798,7 @@ function renderSummary() {
       const sub = cartSubtotal(cart);
       if (codTotals.codFee > 0) {
         const needed = COD_FEE_WAIVER_THRESHOLD - sub;
-        const extra = codTotals.codFee + codTotals.shipping;
+        const extra = codTotals.codFee + codTotals.shipping - calcShipping(sub, cart, 'online');
         codNote.innerHTML = `Includes <strong style="color:var(--gold);">₹${codTotals.codFee} COD handling fee</strong>${codTotals.shipping > 0 ? ` and <strong style="color:var(--gold);">₹${codTotals.shipping} delivery fee</strong>` : ''}. <strong style="color:#5d9b55;">Pay Now saves you ₹${extra}</strong> and ${rewardPitch()}. Or pick <strong>Pay 10% Now</strong> above to skip the COD handling fee, or add <strong>₹${needed.toLocaleString('en-IN')}</strong> more to waive it.`;
       } else {
         codNote.innerHTML = `🎉 <strong style="color:#5d9b55;">₹${COD_HANDLING_FEE} COD fee waived</strong> on orders above ₹${COD_FEE_WAIVER_THRESHOLD.toLocaleString('en-IN')}. Choose <strong>Pay Now</strong> to also get ${rewardPitch().replace(/^earns /, '')}.`;
@@ -1835,7 +1845,7 @@ async function saveAbandonedCheckout(status = 'open', orderId = '') {
   const customer = collectPartialAddr();
   if (!cart.length || !(customer.email || customer.phone || customer.name)) return;
   const subtotal = cartSubtotal(cart);
-  const shipping = calcShipping(subtotal, cart, 'online');   // prepaid ships free
+  const shipping = calcShipping(subtotal, cart, 'online');   // the prepaid figure
   try {
     await fetch('/.netlify/functions/save-abandoned-checkout', {
       method: 'POST',

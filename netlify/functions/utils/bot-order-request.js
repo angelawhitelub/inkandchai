@@ -277,8 +277,8 @@ async function withFreeDelivery(db, pricing) {
   return { ...pricing, shippingRs: 0, freeDelivery: true, totalRs, totalPaise: totalRs * 100 };
 }
 
-// priceBooksList charges shipping below ₹499 (the COD rule). Every prepaid chat
-// order ships free, as at checkout (utils/free-delivery).
+// priceBooksList charges shipping below ₹499 (the COD rule). A prepaid chat
+// order ships free above ₹200, as at checkout (utils/free-delivery).
 function withPaymentShipping(pricing, paymentMode) {
   if (!pricing.shippingRs || paymentMode !== 'prepaid' || !freeByAmount(pricing.subtotalRs, 'prepaid')) return pricing;
   const totalRs = pricing.totalRs - pricing.shippingRs;

@@ -70,8 +70,8 @@ _HOME_SHELVES = (
     + "\n"
 )
 
-# "Free delivery on all prepaid orders" across the top of every shop page (owner,
-# 20 Dec 2026). It wears the product page's .promo class, which the theme styles
+# "Free delivery on prepaid orders above ₹200" across the top of every shop page
+# (owner, 21 Dec 2026). It wears the product page's .promo class, which the theme styles
 # as a flat bar; product pages already have theirs (worker/index.js PROMO_HTML).
 # currency.js marks <html> iac-abroad for visitors outside India, who pay delivery
 # by weight, and the bar and the card lines (book-card) then hide.
@@ -83,7 +83,7 @@ _SHIP_STRIP = (
     _STRIP_OPEN
     + "<style>html.iac-abroad :is(.iac-ship-strip,.iac-free){display:none!important}"
     + "@media(max-width:640px){.iac-ship-strip .w{display:none}}</style>"
-    + '<div class="promo iac-ship-strip" role="note"><strong>🚚 Free delivery</strong> on all prepaid orders'
+    + '<div class="promo iac-ship-strip" role="note"><strong>🚚 Free delivery</strong> on prepaid orders above ₹200'
     + '<span class="w"> in India · UPI, cards &amp; net banking</span></div>'
     + _STRIP_CLOSE
     + "\n"

@@ -99,10 +99,10 @@ test('esc handles null and non-strings without throwing', () => {
 
 test('every promise on the allowlist matches a term the site actually offers', () => {
   // On its first live run the model wrote "free delivery / on all orders".
-  // Delivery is free on every prepaid order (COD from Rs 499). Whatever ends
+  // Delivery is free on prepaid orders above Rs 200 (COD from Rs 499). Whatever ends
   // up on the homepage has to be something we really do, so the wording lives
   // here and not in the prompt.
-  assert.deepStrictEqual(PROMISES.free_shipping, { num: 'FREE', label: 'delivery on prepaid' });
+  assert.deepStrictEqual(PROMISES.free_shipping, { num: 'FREE', label: 'prepaid delivery above ₹200' });
   for (const [id, p] of Object.entries(PROMISES)) {
     assert.ok(p.num && p.label, `${id} needs both a num and a label`);
     assert.ok(!/all orders|every order|always free|same day|next day|24 hours|guarantee/i.test(`${p.num} ${p.label}`),
@@ -121,5 +121,5 @@ test('an invented promise cannot reach the slide', () => {
 
 test('the shipping stat renders with its prepaid condition attached', () => {
   const html = renderSlide({ ...FIELDS, stats: [FIELDS.stats[0], PROMISES.free_shipping, PROMISES.cod] }, BOOKS);
-  assert.ok(html.includes('delivery on prepaid'), 'the condition must be visible, not implied');
+  assert.ok(html.includes('prepaid delivery above ₹200'), 'the condition must be visible, not implied');
 });

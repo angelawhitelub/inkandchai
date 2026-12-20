@@ -230,11 +230,12 @@ function clearCart() {
 }
 
 // ── Shipping rules (must match server-side cod-order.js / verify-payment.js) ─
-// Free delivery by payment mode (utils/free-delivery): EVERY prepaid order,
+// Free delivery by payment mode (utils/free-delivery): prepaid ABOVE ₹200,
 // Cash on Delivery from ₹499. The drawer quotes the prepaid figure (what Pay
 // Now charges) and says what COD adds; checkout prices each button exactly.
 const FREE_SHIPPING_THRESHOLD = 499;   // COD: ₹499+ ships free
-const SHIPPING_FEE            = 40;    // COD below that
+const PREPAID_FREE_ABOVE      = 200;   // paid online: ₹201+ ships free
+const SHIPPING_FEE            = 40;    // otherwise
 // Books the admin set to ship free (free-delivery-slugs, utils/free-delivery):
 // any one in the cart makes the whole order ship free. Fetched once per page,
 // and only once the cart has something in it.
@@ -285,7 +286,7 @@ window.calcShipping = function(subtotal, mode) {
   // A visitor outside India (by IP, js/currency.js): shipping abroad goes by
   // weight and is added at checkout, so no Indian delivery fee or free delivery.
   if (window.IACCurrency && window.IACCurrency.abroad) return 0;
-  const free = mode !== 'cod' || subtotal >= FREE_SHIPPING_THRESHOLD;
+  const free = mode === 'cod' ? subtotal >= FREE_SHIPPING_THRESHOLD : subtotal > PREPAID_FREE_ABOVE;
   return free || iacHasFreeDelivery() ? 0 : SHIPPING_FEE;
 };
 
@@ -343,6 +344,8 @@ function updateCartUI() {
   if (totalEl) {
     if (window.IACCurrency && window.IACCurrency.abroad) {
       totalEl.innerHTML = `₹ ${grand.toLocaleString('en-IN', { minimumFractionDigits: 2 })}<div style="font-size:0.6rem;color:var(--muted,#a09080);font-family:'Montserrat',sans-serif;margin-top:4px;letter-spacing:0.05em;">Shipping is worked out at checkout</div>`;
+    } else if (shipping > 0) {
+      totalEl.innerHTML = `₹ ${grand.toLocaleString('en-IN', { minimumFractionDigits: 2 })}<div style="font-size:0.6rem;color:var(--muted,#a09080);font-family:'Montserrat',sans-serif;margin-top:4px;letter-spacing:0.05em;">Books ₹${sum.toLocaleString('en-IN')} + delivery ₹${shipping}</div>`;
     } else {
       const codShip = window.calcShipping(sum, 'cod');
       totalEl.innerHTML = `₹ ${grand.toLocaleString('en-IN', { minimumFractionDigits: 2 })}<div style="font-size:0.55rem;color:var(--ship-free,#2f6e37);letter-spacing:0.15em;text-transform:uppercase;font-family:'Montserrat',sans-serif;font-weight:500;margin-top:4px;">✓ Free delivery${codShip ? ' when you pay online' : ''}</div>`
@@ -377,8 +380,8 @@ function updateCartUI() {
 }
 
 // ── Cart drawer: free-delivery progress + one-tap add-ons ──────────────────
-// Paying online ships any order free (owner, 20 Dec 2026), so the bar says that
-// first; below ₹499 it also shows how far free Cash on Delivery is. Under it,
+// Paying online ships an order above ₹200 free (owner, 21 Dec 2026), so the bar
+// counts up to that, then says so; below ₹499 it also shows how far free Cash on Delivery is. Under it,
 // two books that people genuinely bought alongside what is in the basket.
 //
 // Recommendations come from /frequently-bought, which ranks real co-purchases
@@ -444,6 +447,13 @@ function shipNudgeHtml(subtotal) {
     return `<div class="iac-ship-nudge is-free">
       <div class="iac-ship-text">&#10003; You have free delivery</div>
       <div class="iac-ship-bar"><div class="iac-ship-fill" style="width:100%"></div></div>
+    </div>`;
+  }
+  if (subtotal <= PREPAID_FREE_ABOVE) {
+    const need = Math.floor(PREPAID_FREE_ABOVE - subtotal) + 1;
+    return `<div class="iac-ship-nudge">
+      <div class="iac-ship-text">Add &#8377;${need.toLocaleString('en-IN')} more for FREE delivery when you pay online</div>
+      <div class="iac-ship-bar"><div class="iac-ship-fill" style="width:${Math.max(0, Math.min(100, Math.round((subtotal / (PREPAID_FREE_ABOVE + 1)) * 100)))}%"></div></div>
     </div>`;
   }
   // Paid online it already ships free; the bar counts towards free COD delivery.

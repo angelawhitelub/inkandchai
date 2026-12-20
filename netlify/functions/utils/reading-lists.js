@@ -53,7 +53,7 @@ const LISTS = [
     body: [
       '<h2>How we picked these thrillers</h2><p>Every book here is one our readers order again and again, and every one is ₹300 or less today. We left out anything that is just "dark" without being a page-turner. You will find psychological thrillers built around a final twist (Alex Michaelides, Freida McFadden), murder mysteries with a cast you will want to follow for a whole series (Richard Osman, Holly Jackson) and a few that are hard to categorise (Strange Pictures, Dark Matter).</p>',
       '<h2>Where to start</h2><p><strong>Short on time?</strong> Freida McFadden\'s books are built for one or two sittings. Start with <em>Never Lie</em>. <strong>Want the twist everyone talks about?</strong> <em>The Silent Patient</em>. <strong>Prefer a mystery you can solve along with the detective?</strong> <em>A Good Girl\'s Guide to Murder</em> or <em>The Thursday Murder Club</em>. <strong>Reading with a teenager?</strong> Holly Jackson, Jennifer Lynn Barnes, Maureen Johnson and Satyajit Ray\'s Feluda are all safe bets.</p>',
-      '<h2>Pay less for delivery</h2><p>Every order you pay for online ships free across India, even a single book. Cash on delivery is free from ₹499. Every order comes with 7-day returns and a free replacement if a copy arrives damaged.</p>',
+      '<h2>Pay less for delivery</h2><p>Orders above ₹200 that you pay for online ship free across India. Cash on delivery is free from ₹499. Every order comes with 7-day returns and a free replacement if a copy arrives damaged.</p>',
     ],
     faq: [
       { q: 'What is the best thriller book under ₹300?', a: 'The Silent Patient by Alex Michaelides is our most recommended: a short, gripping psychological thriller with a famous final twist. If you want something faster, try Never Lie by Freida McFadden.' },
@@ -94,7 +94,7 @@ const LISTS = [
     body: [
       '<h2>What makes a book "like" It Ends With Us?</h2><p>Readers usually mean one of three things: more of Colleen Hoover\'s voice, a love story that deals with something difficult, or a book that makes them cry. This list covers all three. If you only want more Hoover, start with <em>Reminders of Him</em> and <em>Ugly Love</em>. If you want the emotional punch from a different writer, try <em>The Seven Husbands of Evelyn Hugo</em> or <em>Normal People</em>. If you need to recover with something lighter, Emily Henry is the answer.</p>',
       '<h2>A note on content</h2><p>It Ends With Us deals with domestic abuse, and several books here also include difficult themes such as grief, illness and trauma. <em>A Little Life</em> in particular is very heavy. If a subject is hard for you, read the content notes before you start.</p>',
-      '<h2>Pay less for delivery</h2><p>Every order you pay for online ships free across India, and cash on delivery is free from ₹499. Every order comes with 7-day returns and a free replacement if a copy arrives damaged.</p>',
+      '<h2>Pay less for delivery</h2><p>Orders above ₹200 that you pay for online ship free across India, and cash on delivery is free from ₹499. Every order comes with 7-day returns and a free replacement if a copy arrives damaged.</p>',
     ],
     faq: [
       { q: 'What should I read after It Ends With Us?', a: 'Start with the sequel, It Starts With Us. After that, Reminders of Him is the Colleen Hoover book readers most often say made them cry just as much.' },
@@ -135,7 +135,7 @@ const LISTS = [
     body: [
       '<h2>How to use this list</h2><p>None of these replaces the standard textbooks and NCERTs. Use them to add depth after you have covered the basics. Pick one book per paper rather than reading all of them: <em>India\'s Struggle for Independence</em> for GS 1, <em>The India Way</em> for GS 2, <em>Breaking the Mould</em> for GS 3. Read with a notebook and keep a page of examples, data and quotes for your essay and interview.</p>',
       '<h2>For the essay and the interview</h2><p>Examiners reward answers that show perspective. Books like <em>India After Gandhi</em>, <em>Makers of Modern India</em>, <em>Choices</em> and <em>Poor Economics</em> give you real examples and arguments you can use in an essay or discuss confidently in front of the board.</p>',
-      '<h2>Delivery and payment</h2><p>Every order you pay for online ships free across India, and cash on delivery is free from ₹499. Every order comes with 7-day returns and a free replacement if a copy arrives damaged.</p>',
+      '<h2>Delivery and payment</h2><p>Orders above ₹200 that you pay for online ship free across India, and cash on delivery is free from ₹499. Every order comes with 7-day returns and a free replacement if a copy arrives damaged.</p>',
     ],
     faq: [
       { q: 'Are these books enough to clear UPSC?', a: 'No. They add depth on top of the standard textbooks and NCERTs. Use them for Mains, the essay and the interview, once your basics are in place.' },
@@ -146,7 +146,7 @@ const LISTS = [
   },
 ];
 
-const DELIVERY = 'Every order you pay for online ships free across India, and cash on delivery is free from ₹499. Every order comes with 7-day returns and a free replacement if a copy arrives damaged.';
+const DELIVERY = 'Orders above ₹200 that you pay for online ship free across India, and cash on delivery is free from ₹499. Every order comes with 7-day returns and a free replacement if a copy arrives damaged.';
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /**

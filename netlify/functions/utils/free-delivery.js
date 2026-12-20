@@ -15,11 +15,12 @@
 const { cleanSlug } = require('./cod-rules');
 
 const TABLE = 'product_free_delivery';
-// Order-level free delivery depends on how the order is paid. EVERY order paid
-// in full online ships free inside India, whatever its total (owner, 20 Dec
-// 2026; it was "above ₹399" from 26 Oct). Cash on Delivery -- partial COD
-// included -- ships free from ₹499. Orders going abroad pay by weight
+// Order-level free delivery depends on how the order is paid. Paid in full
+// online it ships free inside India ABOVE ₹200 (owner, 21 Dec 2026; on 20 Dec
+// it was free at any total, and above ₹399 from 26 Oct). Cash on Delivery --
+// partial COD included -- ships free from ₹499. Orders going abroad pay by weight
 // (utils/international). FREE_SHIPPING_THRESHOLD is the COD figure, for older callers.
+const PREPAID_FREE_ABOVE = 200;   // ₹200 itself pays; ₹201 is free
 const COD_FREE_FROM = 499;
 const FREE_SHIPPING_THRESHOLD = COD_FREE_FROM;
 const SHIPPING_FEE = 40;
@@ -30,10 +31,10 @@ function shippingMode(paymentMode) {
   return m === 'prepaid' || m === 'online' || m === 'razorpay' || m === 'phonepe' ? 'prepaid' : 'cod';
 }
 
-/** True when paying this way (and, on COD, the subtotal) earns free delivery. */
+/** True when the subtotal earns free delivery, paid this way. */
 function freeByAmount(subtotal, mode) {
   const s = Number(subtotal) || 0;
-  return shippingMode(mode) === 'prepaid' || s >= COD_FREE_FROM;
+  return shippingMode(mode) === 'prepaid' ? s > PREPAID_FREE_ABOVE : s >= COD_FREE_FROM;
 }
 
 function isMissingTable(error) {
@@ -70,8 +71,8 @@ async function allFreeDelivery(db) {
 }
 
 /**
- * Shipping in rupees for a priced cart: free on every prepaid order, from ₹499
- * on COD, or with any free-delivery book. `mode` defaults to COD, the dearer rule.
+ * Shipping in rupees for a priced cart: free above ₹200 prepaid, from ₹499 on
+ * COD, or with any free-delivery book. `mode` defaults to COD, the dearer rule.
  */
 function orderShipping(cart, subtotal, mode = 'cod') {
   if (freeByAmount(subtotal, mode)) return 0;
@@ -80,6 +81,6 @@ function orderShipping(cart, subtotal, mode = 'cod') {
 }
 
 module.exports = {
-  TABLE, FREE_SHIPPING_THRESHOLD, COD_FREE_FROM, SHIPPING_FEE,
+  TABLE, FREE_SHIPPING_THRESHOLD, PREPAID_FREE_ABOVE, COD_FREE_FROM, SHIPPING_FEE,
   isMissingTable, freeDeliveryFor, allFreeDelivery, orderShipping, shippingMode, freeByAmount,
 };

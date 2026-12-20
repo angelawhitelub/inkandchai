@@ -82,7 +82,7 @@ THE SHOP
 
 PAYING
 - UPI, cards, net banking, Cash on Delivery, or Partial COD (10% online now, 90% cash on delivery).
-- FREE delivery across India on EVERY order paid in full online (UPI, cards, net banking), whatever the total. Cash on Delivery / Partial COD orders ship free from ₹499; below that they pay ₹40.
+- FREE delivery across India on orders ABOVE ₹200 paid in full online (UPI, cards, net banking); an online order of ₹200 or less pays ₹40. Cash on Delivery / Partial COD orders ship free from ₹499; below that they pay ₹40.
 - Prepaid coupons: INKLOVE10 (10% above ₹499), SAVE12 (12% above ₹999), SAVE15 (15% above ₹1499, max ₹250 off). COD orders cannot use coupons.
 
 INTERNATIONAL DELIVERY (outside India) — since 4 Dec 2026:

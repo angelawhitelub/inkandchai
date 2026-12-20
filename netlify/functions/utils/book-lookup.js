@@ -250,7 +250,7 @@ async function priceBooksList(rawBooksList, fallbackRs = 349, deps = {}) {
   }
   const subtotalRs = items.reduce((s, i) => s + i.price, 0);
   // Free shipping from ₹499 — the website's COD rule; bot-order-request lifts
-  // it for every prepaid order (utils/free-delivery).
+  // it for a prepaid order above ₹200 (utils/free-delivery).
   const shippingRs = subtotalRs >= 499 ? 0 : 40;
   const totalRs    = subtotalRs + shippingRs;
   return {

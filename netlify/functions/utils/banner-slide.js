@@ -42,12 +42,14 @@ const DEFAULT_LAYOUT = 'classic';
 /**
  * A banner's saved text keeps the delivery promise of the day it was published
  * ("₹499+ free delivery", "₹400+ free prepaid delivery"). Delivery is free on
- * every prepaid order since 20 Dec 2026, so that one stat is brought up to date.
+ * prepaid orders above ₹200 since 21 Dec 2026, so that one stat is brought up to date.
  */
 function currentStat(s) {
   const label = String((s && s.label) || '').trim();
-  return /^free (prepaid )?(delivery|shipping)$/i.test(label) && /₹|\d/.test(String(s.num || ''))
-    ? { ...s, num: 'FREE', label: 'delivery on prepaid' } : s;
+  const num = String((s && s.num) || '');
+  const old = (/^free (prepaid )?(delivery|shipping)$/i.test(label) && /₹|\d/.test(num))
+    || (/^delivery on prepaid$/i.test(label) && /^free$/i.test(num.trim()));
+  return old ? { ...s, num: 'FREE', label: 'prepaid delivery above ₹200' } : s;
 }
 
 function renderSlide(f, books) {

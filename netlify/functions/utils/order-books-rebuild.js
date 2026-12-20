@@ -26,9 +26,8 @@ const SHIPPING_RS = 40;
 const FREE_SHIPPING_OVER_RS = 499;   // the COD rule
 
 /**
- * Paid in full online: ships free whatever the total (utils/free-delivery).
- * Orders from before 20 Dec 2026 may have paid the ₹40, so for a paid order the
- * old list's own prices say whether it did.
+ * Paid in full online: the limit for free delivery has moved (utils/free-delivery),
+ * so for a paid order the old list's own prices say whether it paid the ₹40.
  */
 function deliveryRs(order, existing, subtotalRs, totalRs) {
   const mode = existing[0]?._payment?.mode || (Number(order.advance_paid_paise || 0) > 0 ? 'partial_cod' : '');
