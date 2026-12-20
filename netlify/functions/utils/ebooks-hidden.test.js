@@ -33,3 +33,12 @@ test('Ink AI no longer offers eBooks', () => {
   assert.ok(!ai.includes('/ebooks/'));
   assert.match(ai, /The shop sells printed books only\./);
 });
+
+test('the policy pages have no eBook terms, and the terms are numbered without a gap', () => {
+  for (const p of ['refund-policy', 'return-policy', 'terms', 'shipping-policy', 'privacy-policy']) {
+    assert.ok(!/\be-?books?\b/i.test(read(`public/${p}/index.html`)), p);
+  }
+  const nums = [...read('public/terms/index.html').matchAll(/<h2>(\d+)\. /g)].map((m) => Number(m[1]));
+  assert.deepEqual(nums, nums.map((_, i) => i + 1));
+  assert.equal(nums.length, 9);
+});
