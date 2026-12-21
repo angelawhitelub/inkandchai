@@ -53,7 +53,8 @@ function awaitingReship(o) {
 /** The status an unshipped copy of this order has (a free replacement keeps 'shipped'). */
 function unshippedStatus(o) {
   const s = String(o.status || '').toLowerCase();
-  if (s !== 'shipped') return s;
+  // 'rto' here only ever means rtoNeverMoved below: a booking that never left.
+  if (s !== 'shipped' && s !== 'rto') return s;
   const kind = require('./not-picked-up').paymentLabel(o);
   return kind === 'partial_cod' ? 'partial_cod_pending' : kind === 'cod' ? 'cod_pending' : kind === 'replacement' ? 'shipped' : 'paid';
 }
@@ -68,6 +69,29 @@ function rowSaysCancelled(o) {
     return !!t && /\bcancell?ed\b/.test(t) && !/cancellation\s+requested|rto|return/.test(t);
   };
   return said(o.last_courier_status) || said(o.last_nimbuspost_status);
+}
+
+/**
+ * An order marked RTO whose parcel we never saw move (owner, 21 Dec 2026).
+ *
+ * NimbusPost gives up on a booking it cannot pick up in ~10 days. Its own API
+ * then calls the AWB cancelled and puts the order back in its New tab, but the
+ * carrier's feed (DTDC, Bluedart) says "RTO - In Transit", and that is what the
+ * webhook and reconcile wrote here. IC-CW-20261210-YA8Y2: paid ₹2,953, DTDC
+ * "Seller Not Available" on 16-18 Dec, "RTO - In Transit" on 21 Dec with no
+ * location; NimbusPost v2 showed awb '' and picked_at null. 53 orders from
+ * 25 Oct to 10 Dec sat at rto like that, customers waiting, nothing refunded.
+ *
+ * Pure: only says the row is worth asking about. The courier must still say,
+ * LIVE, that this AWB is cancelled before anything moves (a real RTO answers
+ * "RTO In Transit" and is left alone). Never when money went back, the parcel
+ * is recorded back with us, or the RTO re-ship offer already went out.
+ */
+function rtoNeverMoved(o) {
+  if (!o || String(o.status || '').toLowerCase() !== 'rto') return false;
+  if (!String(o.tracking_id || '').trim()) return false;
+  if (o.shipment_moved_at || o.rto_back_at || o.rto_offer_state) return false;
+  return !(Number(o.refund_amount_paise || 0) > 0);
 }
 
 /**
@@ -195,4 +219,4 @@ async function addIds(key, ids, deps = {}) {
   await store.setJSON(key, [...cur].slice(-2000));
 }
 
-module.exports = { prevAwbs, prevAwbsText, npLiveShipments, attachLive, npBase, KEY_CANCEL_INTENT, readIdSet, addIds, awaitingReship, unshippedStatus, rowSaysCancelled, reshipOrder, isReplacement, UNSHIPPED, OPEN };
+module.exports = { prevAwbs, prevAwbsText, npLiveShipments, attachLive, npBase, KEY_CANCEL_INTENT, readIdSet, addIds, awaitingReship, unshippedStatus, rowSaysCancelled, rtoNeverMoved, reshipOrder, isReplacement, UNSHIPPED, OPEN };

@@ -86,7 +86,7 @@ test('screen holds moved parcels, replacements, late cancels, skip list and seco
 test('run: only a live "cancelled" moves; a failed courier check moves nothing', async () => {
   const a = base({ id: 'a', razorpay_order_id: 'IC-A' });
   const b = base({ id: 'b', razorpay_order_id: 'IC-B' });
-  const sb = { from: () => { const q = {}; for (const m of ['select', 'in', 'not', 'gte', 'or']) q[m] = () => q; q.limit = async () => ({ data: [a, b], error: null }); return q; } };
+  const sb = { from: () => { const q = {}; for (const m of ['select', 'in', 'not', 'gte', 'or', 'eq', 'is']) q[m] = () => q; q.limit = async () => ({ data: [a, b], error: null }); return q; } };
   const moved = [];
   const deps = {
     store: { get: async () => [] },
@@ -207,3 +207,78 @@ test('previous_tracking_ids is TEXT: "a,b", \'["a"]\' and arrays all read; writt
   assert.equal(R.awaitingReship({ status: 'cod_pending', tracking_id: null, previous_tracking_ids: '["236454102635480"]' }), true);
   assert.equal(R.prevAwbsText(['a', 'b', 'a']), 'a,b');
 });
+
+// Owner, 21 Dec 2026: IC-CW-20261210-YA8Y2 (₹2,953 prepaid) was never picked
+// up by DTDC, NimbusPost cancelled the booking, and the carrier feed's
+// "RTO - In Transit" left the order at rto with the customer still waiting.
+const rtoRow = (over = {}) => base({
+  status: 'rto', courier_name: 'DTDC Surface', tracking_id: '7D130616127',
+  last_courier_status: 'pending pickup', last_nimbuspost_status: 'rto in transit', ...over,
+});
+
+test('rtoNeverMoved: rto with no movement, no RTO-back, no refund, no offer', () => {
+  assert.equal(R.rtoNeverMoved(rtoRow()), true);
+  assert.equal(R.rtoNeverMoved(rtoRow({ shipment_moved_at: '2026-12-12T00:00:00Z' })), false);
+  assert.equal(R.rtoNeverMoved(rtoRow({ rto_back_at: '2026-12-20T00:00:00Z' })), false);
+  assert.equal(R.rtoNeverMoved(rtoRow({ refund_amount_paise: 295300 })), false);
+  assert.equal(R.rtoNeverMoved(rtoRow({ rto_offer_state: 'sent' })), false);
+  assert.equal(R.rtoNeverMoved(rtoRow({ tracking_id: null })), false);
+  assert.equal(R.rtoNeverMoved(rtoRow({ status: 'shipped' })), false);
+});
+
+test('unshippedStatus: a never-picked rto goes back to its unpaid/paid state', () => {
+  assert.equal(R.unshippedStatus(rtoRow()), 'paid');
+  assert.equal(R.unshippedStatus(rtoRow({ razorpay_payment_id: null, payment_method: 'cod', shipment_payment_type: 'cod' })), 'cod_pending');
+  assert.equal(R.unshippedStatus(base({ status: 'cancelled' })), 'cancelled');
+});
+
+test('reshipOrder takes a never-picked rto back to paid with the AWB filed', async () => {
+  const db = fakeDb(rtoRow());
+  const r = await R.reshipOrder(db, db.row, { awb: '7D130616127' });
+  assert.equal(r.outcome, 'reshipping');
+  assert.equal(db.row.status, 'paid');
+  assert.equal(db.row.tracking_id, null);
+  assert.equal(db.row.previous_tracking_ids, '7D130616127');
+  assert.equal(R.awaitingReship(db.row), true);
+});
+
+test('screen lets a never-picked rto through, holds refunded or moved ones and replacements', () => {
+  const rows = [
+    rtoRow({ razorpay_order_id: 'IC-RA' }),
+    rtoRow({ razorpay_order_id: 'IC-RB', refund_amount_paise: 100 }),
+    rtoRow({ razorpay_order_id: 'IC-RC', shipment_moved_at: '2026-12-12T00:00:00Z' }),
+    rtoRow({ razorpay_order_id: 'IC-R-CW-20261206-ITXJE' }),
+  ];
+  const { go, held } = job.screen(rows, { skip: new Set(), otherAwb: new Set() });
+  assert.deepEqual(go.map((o) => o.razorpay_order_id), ['IC-RA']);
+  assert.equal(held.length, 3);
+});
+
+test('run: a never-picked rto moves only when the courier says cancelled live; a real RTO stays', async () => {
+  const never = rtoRow({ id: 'n', razorpay_order_id: 'IC-N' });
+  const real = rtoRow({ id: 'r', razorpay_order_id: 'IC-R2', tracking_id: '7D999' });
+  const calls = [];
+  const sb = { from: () => {
+    const q = { _f: {} };
+    for (const m of ['select', 'in', 'not', 'gte', 'or', 'is']) q[m] = () => q;
+    q.eq = (k, v) => { q._f[k] = v; return q; };
+    q.limit = async () => { calls.push(q._f.status || 'open'); return { data: q._f.status === 'rto' ? [never, real] : [], error: null }; };
+    return q;
+  } };
+  const moved = [];
+  const deps = {
+    store: { get: async () => [] },
+    report: async () => ({ rows: [] }),
+    checkPickups: async () => new Map([['n', { state: 'cancelled', status: 'Cancelled' }], ['r', { state: 'moved', status: 'RTO In Transit' }]]),
+    reshipOrder: async (_sb, o) => { moved.push(o.razorpay_order_id); return { outcome: 'reshipping', status_to: 'paid' }; },
+  };
+  const out = await job.run(sb, { dryRun: false }, deps);
+  assert.deepEqual(calls, ['open', 'rto']);
+  assert.deepEqual(moved, ['IC-N']);
+  assert.equal(out.results.find((r) => r.order_id === 'IC-N').via, 'rto_never_picked');
+  assert.equal(out.results.find((r) => r.order_id === 'IC-R2').outcome, 'skipped');
+  const dry = await job.run(sb, { dryRun: true }, deps);
+  assert.equal(dry.results.find((r) => r.order_id === 'IC-N').outcome, 'would_reship');
+  assert.equal(dry.results.find((r) => r.order_id === 'IC-N').status_to, 'paid');
+});
+

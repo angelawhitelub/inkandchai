@@ -21,6 +21,10 @@
  *   6. not on the skip list (KV catalog `courier-reship:skip`): orders the
  *      owner voided in order to cancel them (courier-void-stuck), and the
  *      XTYZS / IOIA5 / 7W88H rows whose second AWB is the real one.
+ * Also (owner, 21 Dec 2026): orders marked 'rto' that never moved here
+ * (utils/courier-reship rtoNeverMoved), booked in the last RTO_LOOKBACK_DAYS.
+ * NimbusPost cancels a booking it never picks up, but the carrier's feed calls
+ * it "RTO - In Transit". Same checks, same live "cancelled" answer required.
  * No customer message, no refund. While waiting for the new AWB the order is
  * out of revenue and profit (utils/courier-reship awaitingReship).
  *
@@ -42,6 +46,9 @@ const json = (statusCode, body) => ({ statusCode, headers: CORS, body: JSON.stri
 const KEY_LAST = 'courier-reship:last';
 const KEY_SKIP = 'courier-reship:skip';
 const LOOKBACK_DAYS = 60;
+// Never-picked RTOs: 28 days covers the 24 Nov - 10 Dec ones the owner okayed
+// on 21 Dec; older ones (25 Oct - 21 Nov) wait for the owner's word.
+const RTO_LOOKBACK_DAYS = 28;
 const REPORT_DAYS = 45;
 const MAX = 40;
 const SEED_SKIP = ['IC-20261114-XTYZS', 'IC-20261114-IOIA5', 'IC-20261115-7W88H'];
@@ -53,8 +60,9 @@ function screen(rows, { skip = new Set(), otherAwb = new Set() } = {}) {
   const held = [];
   for (const o of rows || []) {
     const id = o.razorpay_order_id || o.id;
-    const why = !R.OPEN.includes(String(o.status || '').toLowerCase()) ? `order is ${o.status}`
-      : !R.rowSaysCancelled(o) ? 'row does not say the current AWB is cancelled'
+    const rto = R.rtoNeverMoved(o);
+    const why = !(R.OPEN.includes(String(o.status || '').toLowerCase()) || rto) ? `order is ${o.status}`
+      : !rto && !R.rowSaysCancelled(o) ? 'row does not say the current AWB is cancelled'
         : o.shipment_moved_at ? 'parcel already moved: needs a person'
           : R.isReplacement(o) ? 'free replacement: re-book it from Replacements'
             : o.late_cancel_at ? 'customer late-cancel owns this order'
@@ -86,7 +94,19 @@ async function run(supabase, { dryRun }, deps = {}) {
     .or('courier_cancelled_at.not.is.null,last_courier_status.ilike.%cancel%,last_nimbuspost_status.ilike.%cancel%')
     .limit(500);
   if (error) throw error;
-  const rows = (data || []).filter(R.rowSaysCancelled);
+  // Never-picked RTOs (see header). Only the live courier answer moves them.
+  const rtoSince = new Date(Date.now() - RTO_LOOKBACK_DAYS * 86400e3).toISOString();
+  const rto = await supabase.from('orders').select('*')
+    .eq('status', 'rto')
+    .not('tracking_id', 'is', null)
+    .is('shipment_moved_at', null)
+    .is('rto_back_at', null)
+    .gte('created_at', rtoSince)
+    .limit(200);
+  if (rto.error) throw rto.error;
+  const seen = new Set();
+  const rows = [...(data || []).filter(R.rowSaysCancelled), ...(rto.data || []).filter(R.rtoNeverMoved)]
+    .filter((o) => (seen.has(o.id) ? false : seen.add(o.id)));
   if (!rows.length) return { dry_run: !!dryRun, candidates: 0, results: [] };
 
   const skip = await readSkip(deps);
@@ -110,9 +130,10 @@ async function run(supabase, { dryRun }, deps = {}) {
     const awb = String(o.tracking_id).trim();
     const l = live.get(o.id) || {};
     if (l.state !== 'cancelled') { results.push({ order_id: id, awb, outcome: 'skipped', why: `courier says "${l.status || 'no answer'}"` }); continue; }
-    if (dryRun) { results.push({ order_id: id, awb, outcome: 'would_reship', status_to: R.unshippedStatus(o) }); continue; }
+    const via = String(o.status || '').toLowerCase() === 'rto' ? { via: 'rto_never_picked' } : {};
+    if (dryRun) { results.push({ order_id: id, awb, outcome: 'would_reship', status_to: R.unshippedStatus(o), ...via }); continue; }
     const r = await (deps.reshipOrder || R.reshipOrder)(supabase, o, { awb });
-    results.push({ order_id: id, awb, courier: o.courier_name || '', ...r });
+    results.push({ order_id: id, awb, courier: o.courier_name || '', ...via, ...r });
   }
   return { dry_run: !!dryRun, candidates: rows.length, results };
 }
@@ -198,4 +219,4 @@ exports.handler = async (event = {}) => {
   }
 };
 
-exports._test = { screen, run, restore, waitingOrders, readSkip, SEED_SKIP, KEY_SKIP };
+exports._test = { screen, run, restore, waitingOrders, readSkip, SEED_SKIP, KEY_SKIP, RTO_LOOKBACK_DAYS };
