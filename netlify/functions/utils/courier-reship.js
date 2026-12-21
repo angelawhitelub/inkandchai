@@ -55,7 +55,11 @@ function unshippedStatus(o) {
   const s = String(o.status || '').toLowerCase();
   // 'rto' here only ever means rtoNeverMoved below: a booking that never left.
   if (s !== 'shipped' && s !== 'rto') return s;
-  const kind = require('./not-picked-up').paymentLabel(o);
+  // A never-picked rto is a shipped order the carrier feed relabelled: read its
+  // payment as one. Old COD rows carry no payment marker, and the COD check
+  // only knows that signature on shipped/delivered, so as 'rto' they read as
+  // prepaid and would have gone back as 'paid' (G5LIK, 6N7ZK, 21 Dec dry run).
+  const kind = require('./not-picked-up').paymentLabel(s === 'rto' ? { ...o, status: 'shipped' } : o);
   return kind === 'partial_cod' ? 'partial_cod_pending' : kind === 'cod' ? 'cod_pending' : kind === 'replacement' ? 'shipped' : 'paid';
 }
 

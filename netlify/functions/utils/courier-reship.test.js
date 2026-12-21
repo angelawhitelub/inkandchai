@@ -230,6 +230,9 @@ test('unshippedStatus: a never-picked rto goes back to its unpaid/paid state', (
   assert.equal(R.unshippedStatus(rtoRow()), 'paid');
   assert.equal(R.unshippedStatus(rtoRow({ razorpay_payment_id: null, payment_method: 'cod', shipment_payment_type: 'cod' })), 'cod_pending');
   assert.equal(R.unshippedStatus(base({ status: 'cancelled' })), 'cancelled');
+  // Old COD rows: no payment id, no marker. As 'rto' they must still read COD.
+  assert.equal(R.unshippedStatus(rtoRow({ razorpay_payment_id: null, shipment_payment_type: null })), 'cod_pending');
+  assert.equal(R.unshippedStatus(rtoRow({ shipment_payment_type: null })), 'paid');
 });
 
 test('reshipOrder takes a never-picked rto back to paid with the AWB filed', async () => {
