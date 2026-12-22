@@ -3282,7 +3282,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
 
   <div class="admin-section" id="tab-paylater">
     <section class="product-panel">
-      <div class="product-head"><div><h2>Pay Later</h2><p>Customers with at least <strong>5 delivered orders</strong> can order your ticked books now and pay within <strong>7 days of delivery</strong> by a Razorpay link we send when it is delivered. Every request waits here: open the PAN and bank details, check the credit score, then <strong>Approve</strong> (it becomes an ordinary confirmed order and ships as prepaid, nothing collected at the door) or <strong>Decline</strong> (cancelled, customer emailed). PAN photos and bank details are kept in the private store and are shown only here.</p></div><button class="btn-outline" onclick="loadPayLater()">↻ Refresh</button></div>
+      <div class="product-head"><div><h2>Pay Later</h2><p>Customers with at least <strong>5 delivered orders</strong> can order your ticked books now and pay within <strong>7 days of delivery</strong> by a PhonePe link we email when it is delivered. Every request waits here: open the PAN and bank details, check the credit score, then <strong>Approve</strong> (it becomes an ordinary confirmed order and ships as prepaid, nothing collected at the door) or <strong>Decline</strong> (cancelled, customer emailed). PAN photos and bank details are kept in the private store and are shown only here.</p></div><button class="btn-outline" onclick="loadPayLater()">↻ Refresh</button></div>
       <div style="display:flex;gap:1rem;flex-wrap:wrap;align-items:center;margin:.2rem 0 1rem;padding:.8rem 1rem;border:1px solid var(--border);border-radius:12px;">
         <label style="display:flex;align-items:center;gap:.5rem;font-size:.85rem;cursor:pointer;"><input type="checkbox" id="plEnabled" onchange="setPayLaterEnabled(this)" style="accent-color:var(--gold);width:18px;height:18px;"/> <strong>Pay Later is on for customers</strong></label>
         <span class="hint" id="plEnabledNote"></span>
@@ -17070,7 +17070,7 @@ async function payLaterDecide(id, action, btn) {
     reason = prompt(`Decline Pay Later order ${id}? It will be cancelled and the customer emailed.\n\nReason for the customer (optional, e.g. "the name on the PAN does not match the bank account"):`, '');
     if (reason === null) return;
   }
-  if (action === 'send_link' && !confirm(`Send the payment link for ${id} to the customer now (email, and SMS from Razorpay)?`)) return;
+  if (action === 'send_link' && !confirm(`Send the payment link for ${id} to the customer now (by email)?`)) return;
   if (action === 'mark_paid') {
     note = prompt(`Mark ${id} as paid another way (cash, UPI to you, etc.)? Note for the record:`, '');
     if (note === null) return;

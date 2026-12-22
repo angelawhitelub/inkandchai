@@ -4,7 +4,7 @@
  * Is this a Pay Later order (utils/pay-later)? Kept dependency-free because
  * every courier path asks it: a Pay Later parcel is booked as PREPAID and the
  * courier must never collect cash for it, paid yet or not. The customer pays
- * by the Razorpay link sent after delivery.
+ * by the PhonePe link sent after delivery.
  */
 function payLaterMeta(order) {
   let items = order && order.cart_items;

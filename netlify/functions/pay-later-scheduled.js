@@ -2,8 +2,8 @@
  * Scheduled function: pay-later-scheduled   (hourly, jobs.toml)
  *
  * Pay Later (utils/pay-later) after delivery:
- *   1. a delivered, unpaid Pay Later order with no link yet → Razorpay link
- *      created and emailed (Razorpay also SMSes it), due DUE_DAYS later;
+ *   1. a delivered, unpaid Pay Later order with no link yet → PhonePe link
+ *      (utils/phonepe-link) created and emailed, due DUE_DAYS later;
  *   2. a link already out → asked whether it was paid (the webhook is the
  *      fast path; this is the net under it);
  *   3. past the due date and still unpaid → marked overdue, owner told once.

@@ -33,6 +33,8 @@ run_worker_first = [
   "/currency.json",
   # Pages opened outside India, for the admin (utils/visitor-log.js).
   "/visit-log",
+  # Payment links (utils/phonepe-link.js).
+  "/pay/*",
   # Same idea: admin-written catalogue copy, which scripts/sync-catalog-content.mjs
   # pulls down so the next `npm run build` bakes it into the pages and feed.xml.
   "/catalog-content.json",

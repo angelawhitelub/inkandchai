@@ -13,7 +13,7 @@ const IMAGE_LIMIT = 150;
 // would be worse than no copy: the admin panel, anything in the payment path,
 // and every function endpoint. Returning undefined from fetch() leaves these
 // entirely to the browser.
-const NEVER = /^\/(admin|checkout|refund-upi|\.netlify)(\/|$)/;
+const NEVER = /^\/(admin|checkout|pay|refund-upi|\.netlify)(\/|$)/;
 
 self.addEventListener('install', event => {
   event.waitUntil((async () => {

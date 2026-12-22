@@ -3,7 +3,8 @@
 /**
  * Pay Later emails (utils/pay-later). Email only: a WhatsApp message outside
  * the 24-hour window needs an approved template, and none exists yet. The
- * payment link itself also goes out by SMS from Razorpay.
+ * payment link was also sent by SMS while it was Razorpay's (until 22 Dec 2026);
+ * PhonePe links (utils/phonepe-link) go by email, and the bot shares them.
  */
 const { sendEmail } = require('./email');
 const { sendText } = require('./whatsapp');
@@ -48,7 +49,7 @@ function requestReceived(order) {
     ${p(`Order <strong style="color:#c9a84c;">${idOf(order)}</strong> · ${rupees(order.amount_paise)} to pay after delivery`)}
     ${booksHtml(order)}
     ${p('Nothing has been charged. We are checking your credit score using the PAN and bank details you gave us, and we will email you as soon as your order is confirmed or declined, usually within 24 hours.')}
-    ${p('If it is confirmed, we ship it like any other order. When it is delivered we send you a secure Razorpay payment link, to be paid within 7 days of delivery.')}
+    ${p('If it is confirmed, we ship it like any other order. When it is delivered we send you a secure PhonePe payment link by email, to be paid within 7 days of delivery.')}
     ${NO_OTP}`);
 }
 
@@ -58,7 +59,7 @@ function approved(order) {
     ${p(`Order <strong style="color:#c9a84c;">${idOf(order)}</strong> · ${rupees(order.amount_paise)} to pay after delivery`)}
     ${booksHtml(order)}
     ${p('We will ship it soon and send you the tracking details. Nothing is collected at your door.')}
-    ${p(`When it is delivered we send you a secure Razorpay payment link by SMS and email. Please pay it within ${PL.DUE_DAYS} days of delivery.`)}
+    ${p(`When it is delivered we send you a secure PhonePe payment link by email. Please pay it within ${PL.DUE_DAYS} days of delivery.`)}
     ${NO_OTP}`);
 }
 
@@ -76,7 +77,7 @@ function paymentLink(order, url, dueAt) {
     ${p(`Order <strong style="color:#c9a84c;">${idOf(order)}</strong> · amount due <strong style="color:#c9a84c;">${rupees(order.amount_paise)}</strong> by <strong>${esc(dateIST(dueAt))}</strong>.`)}
     ${booksHtml(order)}
     <p style="margin:24px 0;"><a href="${esc(url)}" style="background:#c9a84c;color:#0d0b08;padding:12px 22px;border-radius:6px;text-decoration:none;font-family:Arial,sans-serif;font-weight:700;">Pay ${rupees(order.amount_paise)} now</a></p>
-    ${p(`Or open this link: <a href="${esc(url)}" style="color:#c9a84c;">${esc(url)}</a>. It is a secure Razorpay page (UPI, cards, net banking). `)}
+    ${p(`Or open this link: <a href="${esc(url)}" style="color:#c9a84c;">${esc(url)}</a>. You pay on PhonePe's secure page (UPI, cards, net banking). `)}
     ${NO_OTP}`);
 }
 
@@ -97,7 +98,7 @@ async function offer({ to, name, phone, offer: o, unsubscribe }) {
     ${p(`Total with delivery: <strong style="color:#c9a84c;">₹${o.amount.toLocaleString('en-IN')}</strong>`)}
     ${p(`You can now order them with <strong style="color:#f0e8d8;">Pay Later</strong>. We send the books first and you pay within ${PL.DUE_DAYS} days of delivery. Nothing is charged now.`)}
     <p style="margin:24px 0;"><a href="${url}" style="background:#c9a84c;color:#0d0b08;padding:12px 22px;border-radius:6px;text-decoration:none;font-family:Arial,sans-serif;font-weight:700;">Order with Pay Later</a></p>
-    ${p(`<strong style="color:#f0e8d8;">What you need:</strong> a photo of your PAN card, your PAN number, and a bank account number and IFSC in the same name. We use them only to check your credit score, confirm your identity and set up AutoPay for this order. Please use the mobile number ending ${esc(String(phone || '').slice(-4))} at checkout.`)}
+    ${p(`<strong style="color:#f0e8d8;">What you need:</strong> a photo of your PAN card, your PAN number, and a bank account number and IFSC in the same name. We use them only to check your credit score and confirm your identity. Please use the mobile number ending ${esc(String(phone || '').slice(-4))} at checkout.`)}
     ${p('We check every request before we confirm it, usually within 24 hours, and we may have to decline some.')}
     ${p(`This offer is open until <strong>${until}</strong>.`)}
     ${p('<strong style="color:#f0e8d8;">Stay safe:</strong> enter these details only on inkandchai.in. Please do not send them by email, phone or WhatsApp, and never share an OTP. We do not ask for one.')}

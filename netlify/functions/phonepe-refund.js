@@ -180,9 +180,11 @@ exports.handler = async (event) => {
     const merchantRefundId = refundIdForAttempt(displayId, refundAttempt);
     const authorization = await getAccessToken(host);
 
+    // A link payment (WhatsApp, Pay Later) has its own id at PhonePe.
+    const phonePeOrderId = await require('./utils/phonepe-link').refundOrderId(displayId, { db: supabase });
     const refundBody = {
       merchantRefundId,
-      originalMerchantOrderId: displayId,
+      originalMerchantOrderId: phonePeOrderId,
       amount: amountPaise,
     };
     const refundHeaders = phonePeHeaders(authorization);
@@ -227,7 +229,7 @@ exports.handler = async (event) => {
     // also 401s, the OAuth credentials themselves are wrong/unscoped. ──────────
     if (!refundRes.ok && /authorization|unauthori[sz]ed/i.test(JSON.stringify(refundData))) {
       try {
-        const probe = await fetch(`${host}/pg/checkout/v2/order/${encodeURIComponent(displayId)}/status`, {
+        const probe = await fetch(`${host}/pg/checkout/v2/order/${encodeURIComponent(phonePeOrderId)}/status`, {
           method: 'GET', headers: phonePeHeaders(await getAccessToken(host)),
         });
         const ptext = (await probe.text()).slice(0, 200);

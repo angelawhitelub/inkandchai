@@ -31,7 +31,7 @@ const { quoteUnpickedCancel, unpickedCancelFrom, UNPICKED_DAYS } = require('./ut
 const { cancelUnpickedOrder } = require('./cancel-unpicked-order');
 const { chatPayload, currentBotModel, FALLBACK_MODEL } = require('./utils/bot-model');
 const { returnsContext } = require('./utils/return-bot-context');
-const { createRazorpayPaymentLink } = require('./utils/razorpay-payment-link');
+const { createPhonePeLink } = require('./utils/phonepe-link');
 const { priceBooksList } = require('./utils/book-lookup');
 const { pushBotOrder } = require('./utils/push-bot-order');
 const rtoReship = require('./utils/rto-reship');
@@ -835,7 +835,7 @@ function pickupWaitLine(order) {
 }
 
 // Pay Later orders (utils/pay-later): nothing is collected at the door; the
-// customer pays a Razorpay link within 7 days of delivery.
+// customer pays a PhonePe link within 7 days of delivery.
 function payLaterLine(order) {
   const m = require('./utils/pay-later-kind').payLaterMeta(order);
   if (!m) return '';
@@ -2237,7 +2237,7 @@ async function handleDraftOrderReply(from, decision, senderPhoneId) {
   const out = await confirmDraftOrder({
     db,
     priceBooksList,
-    createPaymentLink: createRazorpayPaymentLink,
+    createPaymentLink: createPhonePeLink,
     upsertBotCustomer,
     notifyOwner: async (text) => {
       const ownerPhone = process.env.STORE_OWNER_PHONE;

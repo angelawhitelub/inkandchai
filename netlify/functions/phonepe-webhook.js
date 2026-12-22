@@ -35,6 +35,7 @@ const { sendRefundInitiated } = require('./utils/refund-notifications');
 const { settleReturnRefundEvent } = require('./utils/return-auto-refund');
 const { pushToNimbusOnce } = require('./utils/nimbus-push-once');
 const { PAYMENT_FAILED_REASON, notifyPaymentFailed } = require('./utils/payment-failed');
+const { isLinkPayment, baseOrderId, settleByPage } = require('./utils/phonepe-link');
 
 const CORS = {
   'Access-Control-Allow-Origin':  '*',
@@ -244,7 +245,7 @@ exports.handler = async (event) => {
   const isRefundEvent = String(eventType).toLowerCase().includes('refund');
   const refundMerchantId = isRefundEvent ? refundMerchantIdFromPayload(payload) : '';
   const orderId = isRefundEvent
-    ? originalOrderIdFromRefundPayload(payload)
+    ? baseOrderId(originalOrderIdFromRefundPayload(payload))   // <id>_L1 = paid by link
     : (payload.merchantOrderId || payload.merchant_order_id || payload.orderId || payload.order_id);
   // PhonePe v2 nests the payment reference under paymentDetails[], exactly as
   // the status API does — the flat transactionId/paymentId keys are legacy and
@@ -270,6 +271,21 @@ exports.handler = async (event) => {
   // to paperbound — skip them so only inkandchai's own orders are handled here.
   if (String(orderId).startsWith('PB-')) {
     return { statusCode: 200, headers: CORS, body: JSON.stringify({ ignored: 'other-store', orderId }) };
+  }
+
+  // A payment link's page (WhatsApp order, Pay Later): its own rules. An expired
+  // page must never cancel the order, so nothing below may see it.
+  if (!isRefundEvent && isLinkPayment(orderId)) {
+    try {
+      const db = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
+      const r = await settleByPage(db, orderId);
+      console.log(`[PHONEPE] link payment ${orderId}:`, JSON.stringify(r));
+      return { statusCode: 200, headers: CORS, body: JSON.stringify({ link: orderId, ...r }) };
+    } catch (e) {
+      // The 2-minute poll / hourly Pay Later job asks PhonePe again.
+      console.error(`[PHONEPE] link payment ${orderId}:`, e.message);
+      return { statusCode: 200, headers: CORS, body: JSON.stringify({ ignored: 'link-error', message: e.message }) };
+    }
   }
 
   let dbStatus = null;

@@ -38,6 +38,7 @@ const { refundIdForAttempt, knownRefundIds } = require('./utils/refund-id');
 const {
   getRefundStatus, getOrderStatus, refundStateFromOrder, issueRefund, refundUtrFrom,
 } = require('./utils/phonepe-core');
+const { refundOrderId } = require('./utils/phonepe-link');
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -113,7 +114,7 @@ async function processOrder(supabase, order, force = false, reconcileOnly = fals
     // return refund details there, so this rarely helps; kept as a fallback in
     // case the payload gains them.)
     try {
-      const os = await getOrderStatus(displayId);
+      const os = await getOrderStatus(await refundOrderId(displayId, { db: supabase }));
       if (os.ok) trueState = refundStateFromOrder(os.data);
     } catch (e) { /* trueState stays null */ }
   }
@@ -186,7 +187,7 @@ async function processOrder(supabase, order, force = false, reconcileOnly = fals
   const merchantRefundId = refundIdForAttempt(displayId, attempts);
   let res;
   try {
-    res = await issueRefund({ merchantRefundId, originalMerchantOrderId: displayId, amountPaise });
+    res = await issueRefund({ merchantRefundId, originalMerchantOrderId: await refundOrderId(displayId, { db: supabase }), amountPaise });
   } catch (e) {
     await supabase.from('orders').update({
       status: 'refund_failed', refund_state: 'FAILED', refund_id: merchantRefundId,

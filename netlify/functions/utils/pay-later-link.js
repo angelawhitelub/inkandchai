@@ -1,13 +1,14 @@
 'use strict';
 
 /**
- * Pay Later money (utils/pay-later): the Razorpay link sent on delivery, and
+ * Pay Later money (utils/pay-later): the PhonePe link sent on delivery
+ * (Razorpay until 22 Dec 2026), and
  * marking an order paid. Shared by pay-later-scheduled, admin-pay-later and
- * the Razorpay webhook so there is one rule for "this order is paid".
+ * the payment webhooks so there is one rule for "this order is paid".
  */
 const PL = require('./pay-later');
 const notify = require('./pay-later-notify');
-const { createRazorpayPaymentLink, fetchPaymentLinkStatus } = require('./razorpay-payment-link');
+const { createPhonePeLink, fetchLinkStatus } = require('./phonepe-link');
 
 const idOf = (order) => String(order.razorpay_order_id || order.id);
 const refId = (order) => `PL-${idOf(order)}`.slice(0, 40);
@@ -26,10 +27,10 @@ async function saveMeta(supabase, order, fn, extra = {}) {
 
 /**
  * Creates (once) and sends the payment link for a delivered Pay Later order.
- * deps lets tests replace Razorpay and the email.
+ * deps lets tests replace the gateway and the email.
  */
 async function sendPayLaterLink(supabase, order, deps = {}) {
-  const create = deps.createLink || createRazorpayPaymentLink;
+  const create = deps.createLink || createPhonePeLink;
   const email = deps.paymentLinkEmail || notify.paymentLink;
   const meta = PL.payLaterMeta(order);
   if (!meta) return { ok: false, error: 'Not a Pay Later order' };
@@ -46,6 +47,7 @@ async function sendPayLaterLink(supabase, order, deps = {}) {
       description: `Ink & Chai Pay Later: order ${idOf(order)}`,
       customerName: order.customer_name,
       customerPhone: order.customer_phone,
+      orderId: idOf(order),
       referenceId: refId(order),
       notes: { kind: 'pay_later', order_id: idOf(order) },
     });
@@ -61,7 +63,7 @@ async function sendPayLaterLink(supabase, order, deps = {}) {
   return { ok: true, url, link_id: id, due_at: dueAt, emailed: !!(sent && sent.sent) };
 }
 
-/** Marks a Pay Later order paid. paymentId (pay_…) makes it a prepaid order everywhere. */
+/** Marks a Pay Later order paid. paymentId (the gateway's) makes it a prepaid order everywhere. */
 async function markPayLaterPaid(supabase, order, { paymentId = '', how = 'link', note = '' } = {}, deps = {}) {
   const alert = deps.ownerAlert || notify.ownerAlert;
   if (!PL.isPayLater(order)) return { ok: false, error: 'Not a Pay Later order' };
@@ -80,12 +82,13 @@ async function markPayLaterPaid(supabase, order, { paymentId = '', how = 'link',
   return { ok: true };
 }
 
-/** Asks Razorpay about an outstanding link; marks the order paid if it is. */
+/** Asks the gateway about an outstanding link; marks the order paid if it is. */
 async function syncLink(supabase, order, deps = {}) {
-  const fetchStatus = deps.fetchLinkStatus || fetchPaymentLinkStatus;
+  const fetchStatus = deps.fetchLinkStatus || fetchLinkStatus;
   const meta = PL.payLaterMeta(order);
   if (!meta || !meta.link_id || !PL.isUnpaidPayLater(order)) return { ok: true, skipped: true };
   const st = await fetchStatus(meta.link_id);
+  if (st.status === 'paid' && st.amountPaise && st.amountPaise < Number(order.amount_paise)) return { ok: true, status: 'short payment' };
   if (st.status === 'paid' && st.paymentId) return markPayLaterPaid(supabase, order, { paymentId: st.paymentId, how: 'link' }, deps);
   return { ok: true, status: st.status };
 }

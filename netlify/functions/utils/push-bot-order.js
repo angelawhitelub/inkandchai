@@ -18,7 +18,7 @@
  */
 
 const { nimbusAutoPushOn, pushUnlessPreorder } = require('./nimbus-push-once');
-const { fetchPaymentLinkStatus } = require('./razorpay-payment-link');
+const { fetchLinkStatus, parseState, isPhonePeState } = require('./phonepe-link');
 const { sendText } = require('./whatsapp');
 const { sendOrderConfirmed } = require('./order-cover');
 const { priceBooksList, splitBookTitles, parseQuantity, withCovers } = require('./book-lookup');
@@ -121,15 +121,18 @@ async function pushBotOrder(supabase, req, opts = {}) {
     return { ok: false, error: 'Provide a valid amount (rupees).', code: 400 };
   }
 
-  // For prepaid: check whether Razorpay has actually captured the payment, and
+  // For prepaid: check whether the gateway has actually captured the payment, and
   // grab the real payment id so the order reads as "online / paid".
   let razorpayPaymentId = null;
   let paidConfirmed = false;
   if (paymentMode === 'prepaid') {
+    // Stands in when the gateway's own payment id cannot be read right now.
+    const linkRef = isPhonePeState(req.razorpay_payment_link_id) ? parseState(req.razorpay_payment_link_id).moid
+      : req.razorpay_payment_link_id ? `plink:${req.razorpay_payment_link_id}` : '';
     if (req.razorpay_payment_link_id) {
       try {
-        const link = await fetchPaymentLinkStatus(req.razorpay_payment_link_id);
-        if (link.status === 'paid') { paidConfirmed = true; razorpayPaymentId = link.paymentId || `plink:${req.razorpay_payment_link_id}`; }
+        const link = await fetchLinkStatus(req.razorpay_payment_link_id);
+        if (link.status === 'paid') { paidConfirmed = true; razorpayPaymentId = link.paymentId || linkRef; }
       } catch (e) {
         // Fall back to the request's own flag if the live check fails.
         console.error('[push-bot-order] link status check failed:', e.message);
@@ -137,7 +140,7 @@ async function pushBotOrder(supabase, req, opts = {}) {
     }
     if (!paidConfirmed && req.payment_status === 'paid') {
       paidConfirmed = true;
-      razorpayPaymentId = razorpayPaymentId || (req.razorpay_payment_link_id ? `plink:${req.razorpay_payment_link_id}` : `prepaid:${req.order_id || 'bot'}`);
+      razorpayPaymentId = razorpayPaymentId || linkRef || `prepaid:${req.order_id || 'bot'}`;
     }
   }
 

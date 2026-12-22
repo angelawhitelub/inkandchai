@@ -65,7 +65,8 @@ async function issuePhonePeRefund({ displayId, amountPaise, attempt = 0 }) {
   const merchantRefundId = refundIdForAttempt(displayId, attempt);
   const refundBody = {
     merchantRefundId,
-    originalMerchantOrderId: displayId,
+    // A link payment (WhatsApp, Pay Later) has its own id at PhonePe.
+    originalMerchantOrderId: await require('./phonepe-link').refundOrderId(displayId),
     amount: Math.round(amountPaise),
   };
 

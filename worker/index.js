@@ -1462,6 +1462,8 @@ export default {
     }
 
     // A page opened outside India (utils/visitor-log.js, admin Visitors Abroad).
+    // Payment links in WhatsApp and Pay Later emails (utils/phonepe-link.js).
+    if (url.pathname.startsWith('/pay/')) return runHandler('pay-link', request, env, ctx);
     if (url.pathname === '/visit-log') return visitorLog.handle(request, (p) => ctx.waitUntil(p));
 
     if (url.pathname === '/qty-limits.json') {

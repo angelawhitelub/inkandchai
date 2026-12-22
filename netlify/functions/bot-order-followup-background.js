@@ -17,26 +17,12 @@
 
 const { createClient } = require('@supabase/supabase-js');
 const { normalizePhone } = require('./utils/whatsapp');
-const { pushBotOrder } = require('./utils/push-bot-order');
+const { fetchLinkStatus, parseState, BOT_LINK_DAYS } = require('./utils/phonepe-link');
+const { settleBotPayment } = require('./utils/bot-payment');
 
 const PHONE_ID = process.env.WHATSAPP_PHONE_ID || '1188708014316574';
 const API_VER  = 'v20.0';
 const BATCH    = 25;
-
-// ── Razorpay payment-link status polling ────────────────────────────────────
-// GET /v1/payment_links/:id returns { status: 'created'|'partially_paid'|'paid'|'cancelled'|'expired', ... }
-async function fetchRazorpayLinkStatus(plinkId) {
-  const keyId     = process.env.RAZORPAY_KEY_ID;
-  const keySecret = process.env.RAZORPAY_KEY_SECRET;
-  if (!keyId || !keySecret) throw new Error('Razorpay credentials not configured');
-  const auth = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
-  const res = await fetch(`https://api.razorpay.com/v1/payment_links/${plinkId}`, {
-    headers: { 'Authorization': `Basic ${auth}` },
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data?.error?.description || `Razorpay ${res.status}`);
-  return data;
-}
 
 async function sendReply(to, text) {
   const token = process.env.WHATSAPP_TOKEN;
@@ -76,55 +62,34 @@ function buildMessage(row) {
 }
 
 // ── Poll unpaid prepaid orders, mark paid and notify ─────────────────────────
-async function pollPaymentStatuses(db) {
-  // Look back at the last 24 hours — enough to catch any pending pay-later.
-  const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-  const { data: rows, error } = await db.from('bot_order_requests')
-    .select('id, order_id, customer_phone, customer_name, address, books, amount_paise, payment_mode, razorpay_payment_link_id, payment_status, order_pushed_id')
+// The net under the webhook and the customer's own return (utils/phonepe-link).
+// PhonePe links: only ones whose payment page was opened in the last 6 hours (a
+// page lives 20 minutes). Razorpay links sent before 22 Dec 2026: first 24 hours.
+const COLS = 'id, order_id, customer_phone, customer_name, address, books, amount_paise, payment_mode, razorpay_payment_link_id, payment_status, order_pushed_id, status, customer_cancelled_at';
+async function pollPaymentStatuses(db, deps = {}) {
+  const now = deps.now || Date.now();
+  const q = (like, days) => db.from('bot_order_requests').select(COLS)
     .eq('payment_mode', 'prepaid')
-    .not('razorpay_payment_link_id', 'is', null)
+    .like('razorpay_payment_link_id', like)
     .in('payment_status', ['created', 'partially_paid'])
-    .gt('created_at', since)
-    .limit(BATCH);
-  if (error) { console.error('[payment-poll] query:', error.message); return { paid: 0, checked: 0 }; }
-  if (!rows?.length) return { paid: 0, checked: 0 };
-
+    .gt('created_at', new Date(now - days * 86400000).toISOString())
+    .order('created_at', { ascending: false });
+  const [pp, rp] = await Promise.all([q('phonepe:IC%', BOT_LINK_DAYS + 1).limit(200), q('plink%', 1).limit(BATCH)]);
+  for (const r of [pp, rp]) if (r.error) console.error('[payment-poll] query:', r.error.message);
+  const rows = [
+    ...(pp.data || []).filter((r) => now - parseState(r.razorpay_payment_link_id).at < 6 * 3600000).slice(0, BATCH),
+    ...(rp.data || []),
+  ];
   let paid = 0;
   for (const row of rows) {
     try {
-      const link = await fetchRazorpayLinkStatus(row.razorpay_payment_link_id);
-      const status = link.status;
-      if (status === 'paid') {
-        await db.from('bot_order_requests').update({
-          payment_status: 'paid',
-          paid_at:        new Date().toISOString(),
-        }).eq('id', row.id);
-        paid++;
-        // Auto-push a paid prepaid request straight into Orders so the team
-        // doesn't have to click "Push to Orders" manually. Best-effort — if it
-        // was already pushed, pushBotOrder is a no-op; failures don't break the batch.
-        if (!row.order_pushed_id) {
-          try {
-            const pushed = await pushBotOrder(db, { ...row, payment_status: 'paid' }, { paymentMode: 'prepaid' });
-            if (pushed.ok) console.log(`[payment-poll] auto-pushed ${row.order_id} → ${pushed.order_id} (${pushed.status})`);
-            else console.warn(`[payment-poll] auto-push skipped for ${row.order_id}: ${pushed.error}`);
-          } catch (e) { console.error(`[payment-poll] auto-push ${row.order_id}:`, e.message); }
-        }
-        // Congratulate the customer (best-effort, don't fail the batch)
-        try {
-          await sendReply(row.customer_phone,
-            `✅ Payment received for order ${row.order_id}! Thank you 💚 We're dispatching your books shortly — you'll get a tracking link on WhatsApp once the courier picks it up. 📚`);
-        } catch (e) { console.error('[payment-poll] notify customer:', e.message); }
-        // Ping the owner
-        const ownerPhone = process.env.STORE_OWNER_PHONE;
-        if (ownerPhone) {
-          try {
-            await sendReply(ownerPhone,
-              `💰 Payment received (WhatsApp bot order)\n🆔 ${row.order_id}\n👤 ${row.customer_name}\n📞 ${row.customer_phone}\n💳 ₹${Math.round((row.amount_paise || 0) / 100)}`);
-          } catch (e) { console.error('[payment-poll] notify owner:', e.message); }
-        }
-      } else if (status === 'expired' || status === 'cancelled') {
-        await db.from('bot_order_requests').update({ payment_status: status }).eq('id', row.id);
+      const link = await (deps.fetchLinkStatus || fetchLinkStatus)(row.razorpay_payment_link_id);
+      if (link.status === 'paid') {
+        if (link.amountPaise && link.amountPaise < Number(row.amount_paise)) { console.warn(`[payment-poll] ${row.order_id}: short payment, left for a person`); continue; }
+        const r = await (deps.settleBotPayment || settleBotPayment)(db, row);
+        if (!r.already) paid++;
+      } else if (link.status === 'expired' || link.status === 'cancelled') {
+        await db.from('bot_order_requests').update({ payment_status: link.status }).eq('id', row.id);
       }
     } catch (e) {
       console.error(`[payment-poll] ${row.order_id}:`, e.message);
@@ -190,3 +155,5 @@ exports.handler = async () => {
   }
   return { statusCode: 200, body: JSON.stringify({ sent, failed, ...paymentResult }) };
 };
+
+exports._test = { pollPaymentStatuses };
