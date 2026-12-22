@@ -96,5 +96,10 @@ tr.selected-row td{background:#e9f4ed;}
 }
 
 /* Grid tracks must shrink when the reader increases text size. */
-.stats-row{grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr));}
+.stats-row{grid-template-columns:repeat(auto-fit,minmax(min(100%,8.2rem),1fr));}
 .stat-card{min-width:0;overflow-wrap:anywhere;}
+/* All 13 counters stay on one line at the automatic size (about 2,280px of room). */
+@media screen and (min-width:821px){
+  .stats-row .stat-card{padding-left:.8rem;padding-right:.6rem;}
+  #statRev{font-size:1.2rem!important;white-space:nowrap;}
+}

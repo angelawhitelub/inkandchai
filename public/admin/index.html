@@ -700,9 +700,10 @@ select,input,textarea{font-size:1rem;}
 #tab-tools .subtitle{margin-bottom:1.2rem;max-width:70ch;}
 
 /* ── Text size control ─────────────────────────────────────────────────────
-   Scales the ROOT font-size. Almost every size in this file is in rem, so
-   type, padding and row height grow together instead of text overflowing
-   fixed-height cells. The control itself is sized in PX on purpose — it must
+   Below 100% the whole page is scaled (CSS zoom); above it the ROOT font-size
+   grows. Almost every size in this file is in rem, so type, padding and row
+   height grow together instead of text overflowing fixed-height cells. The
+   script in <head> picks the size from the display. The control itself is sized in PX on purpose — it must
    stay the same, clickable size at every step, including the smallest. */
 .fontzoom{display:inline-flex;align-items:stretch;border:1px solid var(--border);border-radius:999px;
           background:var(--bg3);overflow:hidden;flex:0 0 auto;}
@@ -856,34 +857,65 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
      100% and then jump. Inline style beats the html{font-size:18px} rule. -->
 <script>
 (function () {
-  var KEY = 'iac_admin_font_scale', BASE = 18, MIN = 0.6, MAX = 1.6, STEP = 0.1;
-  // Owner, 28 Nov 2026: 100% was too big on a laptop, so the store got zoomed
-  // out in Chrome instead (Chrome zoom is per site, so the shop shrank too).
-  // Below 100% the whole admin is scaled with CSS zoom — readability.css puts
-  // px floors on most text, so a smaller rem alone would not shrink it. With
-  // nothing saved, a desktop screen opens at 80%.
-  function clamp(v) { return Math.min(MAX, Math.max(MIN, Math.round(v * 100) / 100)); }
-  function fallback() { return (window.innerWidth || 0) >= 1100 ? 0.8 : 1; }
-  function read() { var v; try { v = parseFloat(localStorage.getItem(KEY)); } catch (e) {} return isFinite(v) ? clamp(v) : fallback(); }
-  function apply(scale) {
-    document.documentElement.style.fontSize = (BASE * Math.max(1, scale)).toFixed(2) + 'px';
-    document.documentElement.style.zoom = scale < 1 ? String(scale) : '';
-    var val = document.getElementById('fzVal');
-    if (val) val.textContent = Math.round(scale * 100) + '%';
+  // Owner, 22 Dec 2026: the size follows the display. Auto gives the page about
+  // FULL px of room, so the orders table fits without sideways scrolling, and
+  // stops at FLOOR (16px text drawn at about 12px) on a small laptop and at 100% on a
+  // big monitor. A−/A+ is kept as a share of Auto, so a personal choice still
+  // follows the window from one display to another.
+  var KEY = 'iac_admin_size_adj', OLD_KEY = 'iac_admin_font_scale';
+  var BASE = 18, MIN = 0.5, MAX = 1.6, STEP = 0.1, FULL = 2280, FLOOR = 0.74, TOUCH_FLOOR = 0.9;
+  function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+  function stored(key) { var v; try { v = parseFloat(localStorage.getItem(key)); } catch (e) {} return v > 0 && isFinite(v) ? v : 0; }
+  function save(v) { try { localStorage.setItem(KEY, String(v)); } catch (e) {} }
+  // Width of the window on this display. Browser zoom (Ctrl/⌘ + −) changes
+  // innerWidth but not outerWidth; using innerWidth alone would undo the zoom
+  // as fast as somebody pressed it. outerWidth is only trusted when the pixel
+  // ratio agrees that the difference is zoom, not a side panel.
+  function displayWidth() {
+    var inner = window.innerWidth || 0, outer = window.outerWidth || 0;
+    if (!inner || !outer) return inner || outer;
+    var base = (window.devicePixelRatio || 1) * inner / outer;
+    return [1, 1.25, 1.5, 1.75, 2, 2.5, 3].some(function (d) { return Math.abs(base - d) < 0.03 * d; }) ? outer : inner;
+  }
+  function auto() {
+    if ((window.innerWidth || 0) <= 820) return 1;   // the phone layout has its own sizes
+    var touch = window.matchMedia && matchMedia('(pointer:coarse)').matches;
+    return clamp(displayWidth() / FULL, touch ? TOUCH_FLOOR : FLOOR, 1);
+  }
+  function choose(scale) {
+    var share = clamp(Math.round(scale * 100) / 100, MIN, MAX) / auto();
+    save(Math.abs(share - 1) < 0.03 ? 1 : share);
+  }
+  function current() { return clamp(Math.round(auto() * (stored(KEY) || 1) * 100) / 100, MIN, MAX); }
+  function apply() {
+    // A size picked before 22 Dec was a fixed percentage: keep it as it looks
+    // on this display (a phone-sized window says nothing about that).
+    if (!stored(KEY) && stored(OLD_KEY) && window.innerWidth > 820) choose(stored(OLD_KEY));
+    var scale = current(), root = document.documentElement.style;
+    // Below 100% the whole admin is scaled with CSS zoom — readability.css puts
+    // px floors on most text, so a smaller rem alone would not shrink it.
+    var font = (BASE * Math.max(1, scale)).toFixed(2) + 'px', zoom = scale < 1 ? String(scale) : '';
+    if (root.fontSize !== font) root.fontSize = font;
+    if (root.zoom !== zoom) root.zoom = zoom;
+    var val = document.getElementById('fzVal'), isAuto = (stored(KEY) || 1) === 1;
+    if (val) {
+      val.textContent = (isAuto ? 'Auto ' : '') + Math.round(scale * 100) + '%';
+      val.title = isAuto ? 'The size follows your display. Use A− and A+ to change it.' : 'Your own size, still adjusted to each display. Click for Auto.';
+    }
     var minus = document.getElementById('fzMinus'), plus = document.getElementById('fzPlus');
     if (minus) minus.disabled = scale <= MIN;
     if (plus) plus.disabled = scale >= MAX;
   }
   window.__fzStep = STEP;
-  window.setFontScale = function (scale) {
-    var s = clamp(scale);
-    try { localStorage.setItem(KEY, String(s)); } catch (e) {}
-    apply(s);
-  };
-  window.bumpFontScale = function (delta) { window.setFontScale(read() + delta); };
-  window.resetFontScale = function () { window.setFontScale(fallback()); };
-  apply(read());
-  document.addEventListener('DOMContentLoaded', function () { apply(read()); });
+  window.setFontScale = function (scale) { choose(scale); apply(); };
+  window.bumpFontScale = function (delta) { window.setFontScale(current() + delta); };
+  window.resetFontScale = function () { save(1); apply(); };
+  apply();
+  document.addEventListener('DOMContentLoaded', apply);
+  var waiting = 0;
+  window.addEventListener('resize', function () {
+    if (!waiting) waiting = requestAnimationFrame(function () { waiting = 0; apply(); });
+  });
   // Ctrl/⌘ + SHIFT + −/+/0. Shift is what keeps this off the browser's own
   // zoom shortcut, which would blur the whole page instead of reflowing it.
   document.addEventListener('keydown', function (e) {
@@ -896,7 +928,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
 </script>
 <link rel="stylesheet" href="/admin/mobile.css?v=20260929"/>
 <script src="/admin/mobile.js?v=20261005" defer></script>
-<link rel="stylesheet" href="/admin/readability.css?v=20260929"/>
+<link rel="stylesheet" href="/admin/readability.css?v=20261222"/>
 <link rel="stylesheet" href="/admin/navigation.css?v=20261005"/>
 <script src="/admin/navigation.js?v=20261005" defer></script>
 <link rel="stylesheet" href="/admin/table-sizing.css?v=20261002"/>
@@ -936,8 +968,8 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
     <div class="fontzoom" role="group" aria-label="Text size">
       <button type="button" class="fz-minus" id="fzMinus" aria-label="Decrease text size"
               title="Smaller text (Ctrl/⌘ + Shift + −)" onclick="bumpFontScale(-__fzStep)">A−</button>
-      <button type="button" class="fz-val" id="fzVal" title="Reset text size"
-              onclick="resetFontScale()">100%</button>
+      <button type="button" class="fz-val" id="fzVal" title="Fit the size to this display"
+              onclick="resetFontScale()">Auto</button>
       <button type="button" class="fz-plus" id="fzPlus" aria-label="Increase text size"
               title="Larger text (Ctrl/⌘ + Shift + +)" onclick="bumpFontScale(__fzStep)">A+</button>
     </div>
@@ -1260,8 +1292,9 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
   <div class="order-search">
     <label for="searchBox">Search orders</label>
     <input class="search-box" id="searchBox" type="search" placeholder="Search orders…" aria-describedby="orderSearchHint" oninput="onOrderSearchInput()" onkeydown="if(event.key==='Enter')applyFilters()"/>
+    <div id="searchScopeNote" class="hint" role="status" aria-live="polite" style="display:none;margin:.35rem 0 0;"></div>
     <div id="bookSearchSummary" class="hint" style="display:none;margin:.35rem 0 0;font-size:.8rem;line-height:1.6;"></div>
-    <p id="orderSearchHint">Order or payment ID, AWB, customer, phone, email or book title. Spaces and dashes don't matter; paste several IDs separated by commas to see them together.</p>
+    <p id="orderSearchHint">Order or payment ID, AWB, customer, phone, email or book title. Spaces and dashes don't matter; paste several IDs separated by commas to see them together. A search looks through every order; click a card or tab afterwards to narrow it.</p>
   </div>
 
   <!-- ── Domestic / International (combines with every status tab) ── -->
@@ -9096,8 +9129,9 @@ function updateAnalytics() {
 // and filter within that search.
 function statsScope() {
   const q = (document.getElementById('searchBox')?.value || '').toLowerCase().trim();
-  const dateFrom = document.getElementById('dateFrom')?.value;
-  const dateTo = document.getElementById('dateTo')?.value;
+  // A search shown past the date filter is counted past it too.
+  const dateFrom = _searchWide ? '' : document.getElementById('dateFrom')?.value;
+  const dateTo = _searchWide ? '' : document.getElementById('dateTo')?.value;
   if (!q && !dateFrom && !dateTo) return { base: allOrders, q: '', scoped: false };
   const match = compileOrderQuery(q);
   const base = allOrders.filter(o => {
@@ -9245,8 +9279,11 @@ function updateStats(opts = {}) {
 let currentRegion = '';
 function setRegion(el, region) {
   currentRegion = region;
-  document.querySelectorAll('.region-btn').forEach(b => { const on = b.dataset.region === region; b.classList.toggle('active', on); b.setAttribute('aria-pressed', on); });
+  paintRegion();
   applyFilters();
+}
+function paintRegion() {
+  document.querySelectorAll('.region-btn').forEach(b => { const on = b.dataset.region === currentRegion; b.classList.toggle('active', on); b.setAttribute('aria-pressed', on); });
 }
 // Counts follow the status tab in use (e.g. Unshipped → unshipped domestic / international).
 function updateRegionCounts() {
@@ -9269,19 +9306,47 @@ function updateRegionCounts() {
   if (i) i.textContent = known ? intl.toLocaleString('en-IN') : '';
 }
 
-function setFilter(el, status) {
-  document.querySelectorAll('.filter-btn,.stat-card').forEach(b => b.classList.remove('active'));
+function paintFilterTabs(status) {
+  document.querySelectorAll('.filter-btn[data-status],.stat-card').forEach(b => b.classList.remove('active'));
   document.querySelectorAll(`[data-status="${status}"]`).forEach(b => b.classList.add('active'));
+  const subBar = document.getElementById('cancelledSubBar');
+  if (subBar) subBar.style.display = status === 'cancelled' ? 'flex' : 'none';
+}
+
+// ── A search looks through every order ─────────────────────────────────────
+// Owner, 22 Dec 2026: a shipped order searched for while another card (say
+// Unshipped) was open never showed until Total Orders was clicked. A new search
+// text now opens All; a card or tab clicked after it narrows that search; an
+// emptied box goes back to the tab that was open before.
+let _searchedFor = '';         // the text the open tab was chosen for
+let _tabBeforeSearch = null;   // tab to go back to when the box is emptied
+let _searchWide = false;       // matches shown past the date / region / ship-by filters
+function openAllForNewSearch(q) {
+  if (q === _searchedFor) return;
+  _searchedFor = q;
+  if (q) {
+    if (!currentFilter) return;
+    if (_tabBeforeSearch === null) _tabBeforeSearch = currentFilter;
+    currentFilter = '';
+  } else {
+    if (_tabBeforeSearch === null) return;
+    if (!currentFilter) currentFilter = _tabBeforeSearch;
+    _tabBeforeSearch = null;
+  }
+  paintFilterTabs(currentFilter);
+}
+
+function setFilter(el, status) {
+  paintFilterTabs(status);
   if (el) el.classList.add('active');
+  // Clicked on purpose: the search text in the box now belongs to this tab.
+  _searchedFor = (document.getElementById('searchBox')?.value || '').toLowerCase().trim();
+  _tabBeforeSearch = null;
   currentFilter = status;
   // Leaving the Cancelled tab clears its sub-slice; entering it shows the chips.
-  const subBar = document.getElementById('cancelledSubBar');
-  if (status === 'cancelled') {
-    if (subBar) subBar.style.display = 'flex';
-  } else {
+  if (status !== 'cancelled') {
     cancelledRange = '';
     cancelledCourierOnly = false;
-    if (subBar) subBar.style.display = 'none';
     document.querySelectorAll('#cancelledSubBar .sub-btn').forEach(b => b.classList.remove('active'));
     document.querySelector('#cancelledSubBar .sub-btn[data-range=""]')?.classList.add('active');
   }
@@ -9615,6 +9680,65 @@ function renderBookSummary(q, dateFrom, dateTo) {
   box.style.display = '';
 }
 
+// Is the text a book search? Then the date range is part of the question ("how
+// many this week"). Anything else looks one order or customer up.
+function isBookSearch(q, hits) {
+  const inTitle = bookTitleMatcher(q);
+  return !!inTitle && hits.some(o => (Array.isArray(o?.cart_items) ? o.cart_items : []).some(i => inTitle(bookLineTitle(i))));
+}
+
+// Drops every filter except the search text.
+function showEveryMatch() {
+  document.querySelectorAll('.day-btn').forEach(b => b.classList.remove('active'));
+  ['dateFrom', 'dateTo', 'shipByFilter', 'shipByOn'].forEach(id => { const e = document.getElementById(id); if (e) e.value = ''; });
+  const on = document.getElementById('shipByOn');
+  if (on) on.style.display = 'none';
+  currentRegion = '';
+  paintRegion();
+  setFilter(null, '');
+}
+
+let _searchHits = 0;   // orders matching the search text, whatever is filtered
+function renderSearchNote() {
+  const box = document.getElementById('searchScopeNote');
+  if (!box) return;
+  const more = _searchHits > filtered.length;
+  box.style.display = _searchWide || more ? '' : 'none';
+  box.innerHTML = _searchWide
+    ? 'Outside the dates, region or ship-by filter you picked, but shown because you searched for it.'
+    : more
+      ? `Showing ${filtered.length.toLocaleString('en-IN')} of ${_searchHits.toLocaleString('en-IN')} matching orders. <a href="#" style="color:var(--gold);" onclick="event.preventDefault(); showEveryMatch()">Show all ${_searchHits.toLocaleString('en-IN')}</a>`
+      : '';
+}
+
+// Does the order belong to the open card / tab? The same rule as the number on
+// the card (updateStats), except that Cancelled also holds the cancelled orders
+// whose money went back (isCancelledOrder). Until 22 Dec 2026 a plain status (Shipped, Delivered,
+// Paid Online, Cancelled, Refunded…) was never checked here: the server used to
+// do it, and since 11 Aug the whole list is filtered in the browser.
+function orderInTab(o, tab) {
+  const status = String(o.status || '').toLowerCase();
+  const closed = ['cancelled', 'refunded', 'refund_pending'].includes(status);
+  switch (tab) {
+    case '': return true;
+    case '__unshipped': return orderIsUnshipped(o);
+    case '__in_transit': return isInTransit(o);
+    case '__delivery_failed': return isDeliveryFailed(o);
+    case '__delivery_replied': return isDeliveryReplied(o);
+    case '__duplicates': return _dupHolds.has(String(o.razorpay_order_id || o.id || '').toUpperCase());
+    case 'partial_cod_pending': return isPartialOrder(o);
+    case 'online_pending': return isPendingOnlineOrder(o);
+    case 'cancel_requested': return hasOpenCancelRequest(o);
+    case 'preorder_waiting': return !!orderPreorder(o).waiting && !closed;
+    // Keep the Crossword tab to actionable orders — hide cancelled/refunded.
+    case 'cw_only': return /^IC-(?:R-)?CW-/i.test(String(o.razorpay_order_id || '')) && !closed;
+    // Sub-slices — date range and courier-cancelled apply independently.
+    case 'cancelled': return isCancelledOrder(o) && cancelledInRange(o) && (!cancelledCourierOnly || isCourierCancelled(o));
+    case 'shipped': case 'out_for_delivery': return status === tab && !isDeliveryFailed(o);
+    default: return String(o.status || 'unknown') === tab;
+  }
+}
+
 function applyFilters() {
   clearTimeout(_searchTimer);
   freshSearchTexts();
@@ -9622,51 +9746,31 @@ function applyFilters() {
   const q       = (document.getElementById('searchBox')?.value || '').toLowerCase().trim();
   const dateFrom = document.getElementById('dateFrom')?.value;
   const dateTo   = document.getElementById('dateTo')?.value;
+  openAllForNewSearch(q);
 
+  const inDates = (o) => (!dateFrom || new Date(o.created_at) >= new Date(dateFrom))
+    && (!dateTo || new Date(o.created_at) <= new Date(dateTo + 'T23:59:59'));
+  // Date range, ship-by date (unshipped orders only), Domestic / International.
+  const inOtherFilters = (o) => inDates(o) && shipByMatches(o)
+    && (!currentRegion || (currentRegion === 'intl') === !!intlCountry(o));
   const match = compileOrderQuery(q);
-  renderBookSummary(q, dateFrom, dateTo);
+  const hits = match ? allOrders.filter(match) : allOrders;
+  _searchHits = match ? hits.length : 0;
+  // One order or customer looked up, and only the dates / region / ship-by
+  // filter hide it: show it anyway and say so.
+  _searchWide = !!match && hits.length > 0 && !hits.some(inOtherFilters) && !isBookSearch(q, hits);
+  renderBookSummary(q, _searchWide ? '' : dateFrom, _searchWide ? '' : dateTo);
   let cancHidden = 0;
-  filtered = allOrders.filter(o => {
+  filtered = hits.filter(o => {
     // All leaves cancelled orders out (owner, 25 Nov 2026); the Cancelled tab has them.
     // A search always finds them, so a looked-up order never seems missing.
-    if (!currentFilter && !q && isCancelledOrder(o)) {
-      if ((!match || match(o)) && (!dateFrom || new Date(o.created_at) >= new Date(dateFrom)) && (!dateTo || new Date(o.created_at) <= new Date(dateTo + 'T23:59:59'))) cancHidden++;
+    if (!currentFilter && !match && isCancelledOrder(o)) {
+      if (inDates(o)) cancHidden++;
       return false;
     }
-    if (currentFilter === '__unshipped' && !orderIsUnshipped(o)) return false;
-    if (currentFilter === '__in_transit' && !isInTransit(o)) return false;
-    if (currentFilter === '__delivery_failed' && !isDeliveryFailed(o)) return false;
-    if (currentFilter === '__delivery_replied' && !isDeliveryReplied(o)) return false;
-    if (['shipped','out_for_delivery'].includes(currentFilter) && isDeliveryFailed(o)) return false;
-    if (currentFilter === 'partial_cod_pending' && !isPartialOrder(o)) return false;
-    if (currentFilter === 'online_pending' && !isPendingOnlineOrder(o)) return false;
-    if (currentFilter === 'cancel_requested' && !hasOpenCancelRequest(o)) return false;
-    if (currentFilter === '__duplicates' && !_dupHolds.has(String(o.razorpay_order_id || o.id || '').toUpperCase())) return false;
-    if (currentFilter === 'preorder_waiting') {
-      if (!orderPreorder(o).waiting) return false;
-      if (['cancelled', 'refunded', 'refund_pending'].includes(String(o.status || '').toLowerCase())) return false;
-    }
-    if (currentFilter === 'cw_only') {
-      if (!/^IC-(?:R-)?CW-/i.test(String(o.razorpay_order_id || ''))) return false;
-      // Keep the Crossword tab to actionable orders — hide cancelled/refunded.
-      if (['cancelled', 'refunded', 'refund_pending'].includes(String(o.status || '').toLowerCase())) return false;
-    }
-    // Cancelled sub-slices — date range and courier-cancelled apply independently.
-    if (currentFilter === 'cancelled') {
-      if (!cancelledInRange(o)) return false;
-      if (cancelledCourierOnly && !isCourierCancelled(o)) return false;
-    }
-    // Search
-    if (match && !match(o)) return false;
-    // Date range
-    if (dateFrom && new Date(o.created_at) < new Date(dateFrom)) return false;
-    if (dateTo   && new Date(o.created_at) > new Date(dateTo + 'T23:59:59')) return false;
-    // Ship-by date (unshipped orders only)
-    if (!shipByMatches(o)) return false;
-    // Domestic / International
-    if (currentRegion && (currentRegion === 'intl') !== !!intlCountry(o)) return false;
-    return true;
+    return orderInTab(o, currentFilter) && (_searchWide || inOtherFilters(o));
   });
+  renderSearchNote();
   updateRegionCounts();
 
   // Sort
@@ -9846,7 +9950,9 @@ function _drawTable() {
     if (q && !ordersLoadedFully) {
       empty.textContent = 'Still loading orders — nothing matches "' + q + '" yet. Give it a moment.';
     } else if (q) {
-      empty.textContent = 'No order matches "' + q + '".';
+      empty.textContent = _searchHits
+        ? 'No order in this tab matches "' + q + '". Matches in all orders: ' + _searchHits.toLocaleString('en-IN') + ' (use "Show all" under the search box).'
+        : 'No order matches "' + q + '".';
     } else {
       empty.textContent = 'No orders found.';
     }
@@ -21535,7 +21641,7 @@ function openAuditedOrder(dbId, displayId) {
   switchTab('orders');
   const box = document.getElementById('searchBox');
   if (box) { box.value = displayId; applyFilters(); box.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
-  alert('Opened the Orders tab filtered to ' + displayId + '. Use "Edit details" on that row.\n\nIf nothing shows, widen the status/date filters — the audit scans further back than the default view.');
+  alert('Opened the Orders tab filtered to ' + displayId + '. Use "Edit details" on that row.');
 }
 
 function copyAddressAuditList() {
