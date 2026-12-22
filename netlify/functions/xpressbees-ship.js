@@ -14,7 +14,6 @@
  *                                          (the admin "Book on XpressBees" button)
  *   { dry_run: true }                      build + quote, book nothing
  *   { action: "serviceability" }           rates for the first order only
- *   { courier_id: 1 }                      force a courier
  *   { force: true }                        re-book an order that has a tracking id
  *   { cancel_existing: true }              void the current AWB first, then re-book
  *   { suffix: "-p" }                       book under <order id><suffix>, for a re-book
@@ -22,7 +21,7 @@
  * Header: X-Admin-Key / X-Admin-Token
  * Env: XPRESSBEES_EMAIL, XPRESSBEES_PASSWORD, SUPABASE_URL, SUPABASE_SERVICE_KEY
  *      XPRESSBEES_PICKUP_* (see utils/xpressbees.js pickupFromEnv)
- *      XPRESSBEES_COURIER_PRIORITY  comma-separated name fragments
+ * Service: always Surface Xpressbees 0.5 K.G (surfaceCourier).
  */
 
 const { createClient } = require('@supabase/supabase-js');
@@ -35,7 +34,6 @@ const { bookingGuard, releasedFrom } = require('./utils/booking-guard');
 const { isReplacementOrder } = require('./utils/replacement-order');
 const { classifyShipmentMoney, parseCartItems } = require('./utils/shipment-money');
 const xb = require('./utils/xpressbees');
-const weightSlab = require('./utils/xb-weight-slab');
 const { sendShippedNotification } = require('./utils/shipped-notification');
 const { classifyXbError, availableServices } = require('./utils/xpressbees-errors');
 
@@ -118,50 +116,19 @@ const CANCELLABLE = /^\s*(pending pickup|booked|manifested?|awaiting pickup|data
 const trackUrl = (awb) => buildTrackingUrl({ courier: 'xpressbees', awb });
 
 /**
- * Pick a courier from the serviceability quote.
- *
- * Unlike NimbusPost -- where the ladder spans genuinely different carriers and
- * a silent fallback could put a parcel with one we do not want -- every option
- * here is an XpressBees service tier, so the cheapest serviceable one is the
- * right default. A preference list still wins when set, and an explicit
- * courier_id always wins over both.
+ * Every parcel goes on Surface Xpressbees 0.5 K.G, whatever is in it (owner,
+ * 22 Dec 2026: "ship orders at 0.5kg surface only always, remove 1kg and
+ * further"). There is no other choice to pass in: 1 K.G / 5 K.G by book count
+ * (9-22 Dec) and "cheapest service" are gone. Not offered for the pincode -> the
+ * "not serviceable ... Available:" refusal, which auto-ship sends on to NimbusPost.
  */
-function chooseCourier(quotes, { forceId, priority }) {
-  const usable = quotes.filter(q => q && (q.id || q.id === 0));
-  if (!usable.length) return null;
-
-  if (forceId) {
-    const hit = usable.find(q => String(q.id) === String(forceId));
-    if (!hit) throw new Error(`Courier ${forceId} is not serviceable for this pincode. Available: ${usable.map(q => `${q.id}=${q.name}`).join(', ')}`);
-    return hit;
-  }
-
-  for (const pref of priority) {
-    const words = pref.split(/\s+/).filter(Boolean);
-    const hit = usable.find(q => { const n = String(q.name || '').toLowerCase(); return words.every(w => n.includes(w)); });
-    if (hit) return hit;
-  }
-
-  return usable.slice().sort((a, b) =>
-    (Number(a.total_charges) || Infinity) - (Number(b.total_charges) || Infinity))[0];
-}
-
-/**
- * Courier for this parcel. 2+ books go on their weight slab (utils/xb-weight-slab)
- * whenever the caller asked for nothing or for the default Surface 0.5 kg
- * (auto-ship always passes '1'); any other explicit courier_id still wins.
- * No serviceable slab -> the "not serviceable ... Available:" refusal, which
- * auto-ship already sends on to NimbusPost.
- */
-function slabCourier(quotes, built, { forceId, priority }) {
-  const slab = weightSlab.slabFor(built._meta.books || 1);
-  if (slab.courier_id === weightSlab.DEFAULT_ID || (forceId && String(forceId) !== weightSlab.DEFAULT_ID)) {
-    return chooseCourier(quotes, { forceId, priority });
-  }
-  const hit = weightSlab.pickSlabQuote(quotes, slab);
-  if (hit) return hit;
+const SURFACE_05 = '1';
+function surfaceCourier(quotes) {
   const usable = (quotes || []).filter(q => q && (q.id || q.id === 0));
-  throw new Error(`Courier ${slab.courier_id} is not serviceable for this pincode (${slab.name}, ${built._meta.books} books). Available: ${usable.map(q => `${q.id}=${q.name}`).join(', ')}`);
+  if (!usable.length) return null;
+  const hit = usable.find(q => String(q.id) === SURFACE_05);
+  if (!hit) throw new Error(`Courier ${SURFACE_05} is not serviceable for this pincode. Available: ${usable.map(q => `${q.id}=${q.name}`).join(', ')}`);
+  return hit;
 }
 
 async function buildOrder(order, suffix = '') {
@@ -189,13 +156,9 @@ async function buildOrder(order, suffix = '') {
       }))
     : [{ name: 'Books', qty: '1', sku: '', price: String(money.orderValueRs) }];
 
-  // Owner, 9 Dec: 2-3 books ship on the 1 K.G slab, 4+ on 5 K.G.
-  const slab = weightSlab.slabFor(weightSlab.bookCount(items));
-
   return {
     _meta: {
       order_id: orderId, db_id: order.id,
-      books: weightSlab.bookCount(items), slab: slab.name,
       booked_as: (String(orderId).slice(0, 20 - suffix.length) + suffix),
       payment_type: money.shipmentPaymentType,
       order_amount: money.orderValueRs,
@@ -220,7 +183,7 @@ async function buildOrder(order, suffix = '') {
       // Prepaid MUST be zero; COD must be <= order_amount. classifyShipmentMoney
       // already guarantees both, which is the whole reason it is shared.
       collectable_amount: money.collectableAmount,
-      package_weight: slab.grams,
+      package_weight: BOX.weight,
       package_length: BOX.length,
       package_breadth: BOX.breadth,
       package_height: BOX.height,
@@ -272,10 +235,10 @@ const QUOTE_STORE = 'xb-quote';
 const QUOTE_TTL_MS = 12 * 60 * 60 * 1000;
 const STICKY_FAILURES = new Set(['no_service', 'pincode', 'address', 'phone']);
 
-function quoteSig(order, courierId, suffix) {
+function quoteSig(order, suffix) {
   const fields = ['customer_address', 'customer_phone', 'customer_name', 'cart_items', 'amount_paise',
     'advance_paid_paise', 'status', 'source', 'razorpay_payment_id'];
-  const raw = JSON.stringify([fields.map((f) => order[f] ?? null), String(courierId || ''), suffix || '', pickupPincodeSafe(), 'slab1']);
+  const raw = JSON.stringify([fields.map((f) => order[f] ?? null), suffix || '', pickupPincodeSafe(), 'surface05']);
   return require('node:crypto').createHash('sha1').update(raw).digest('hex');
 }
 function pickupPincodeSafe() { try { return xb.pickupFromEnv().pincode; } catch { return ''; } }
@@ -381,8 +344,6 @@ function reshipSuffix(order) {
 async function processOrders(ids, opts = {}) {
   const supabase = opts.supabase || createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
   const suffix = String(opts.suffix || '');
-  const priority = String(process.env.XPRESSBEES_COURIER_PRIORITY || 'surface')
-    .split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
   const store = opts.quoteStore === undefined ? quoteStore() : opts.quoteStore;
 
   const { data: orders, error } = await supabase.from('orders').select('*').in('razorpay_order_id', ids);
@@ -449,7 +410,7 @@ async function processOrders(ids, opts = {}) {
     }
     // A re-book never reuses a saved check: the AWB it replaces changes things.
     const orderSuffix = suffix || (cancelled ? '' : reshipSuffix(order));
-    const sig = cancelled ? '' : quoteSig(order, opts.courier_id, orderSuffix);
+    const sig = cancelled ? '' : quoteSig(order, orderSuffix);
     const saved = sig ? await readQuote(store, orderId, sig) : null;
     let stage = 'quote';
     try {
@@ -468,7 +429,7 @@ async function processOrders(ids, opts = {}) {
           orderAmount: built.payload.order_amount,
           weight: built.payload.package_weight, length: BOX.length, breadth: BOX.breadth, height: BOX.height,
         });
-        courier = slabCourier(quotes, built, { forceId: opts.courier_id, priority });
+        courier = surfaceCourier(quotes);
         if (!courier) throw new Error(`No XpressBees service is serviceable for pincode ${built._meta.pincode}`);
         courier = { id: courier.id, name: courier.name, total_charges: courier.total_charges };
         if (sig) await writeQuote(store, orderId, { sig, built, courier });
@@ -658,8 +619,6 @@ exports.handler = async (event) => {
       if (ids.length > 1000) return json(400, { error: `At most 1000 orders per run (got ${ids.length}).` });
       const { status, data } = await jobCall({ action: 'start', job: {
         mode, order_ids: [...new Set(ids)], held,
-        courier_id: body.courier_id ? String(body.courier_id) : '',
-        service: String(body.service || ''),
       } });
       return json(status, data);
     } catch (err) {
@@ -683,8 +642,6 @@ exports.handler = async (event) => {
       const { data: orders, error } = await supabase.from('orders').select('*').in('razorpay_order_id', ids);
       if (error) throw error;
       if (!orders?.length) return json(404, { error: 'No orders found for given IDs' });
-      const priority = String(process.env.XPRESSBEES_COURIER_PRIORITY || 'surface')
-        .split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
       const built = await buildOrder(orders[0], suffix);
       const quotes = await xb.serviceability({
         origin: xb.pickupFromEnv().pincode, destination: built._meta.pincode,
@@ -695,14 +652,13 @@ exports.handler = async (event) => {
       return json(200, {
         order_id: built._meta.order_id, pincode: built._meta.pincode,
         payment_type: built.payload.payment_type,
-        books: built._meta.books, slab: built._meta.slab,
-        chosen: slabCourier(quotes, built, { forceId: body.courier_id, priority }),
+        chosen: surfaceCourier(quotes),
         couriers: quotes,
       });
     }
 
     const out = await processOrders(ids, {
-      dry_run: !!body.dry_run, courier_id: body.courier_id, force: body.force,
+      dry_run: !!body.dry_run, force: body.force,
       cancel_existing: body.cancel_existing, suffix, with_payload: !!body.dry_run,
       released_elsewhere: releasedFrom(body, ids),
     });
@@ -730,11 +686,10 @@ module.exports.bookingHold   = bookingHold;
 module.exports.adminMade     = adminMade;
 module.exports.describeFailure = describeFailure;
 module.exports.buildOrder    = buildOrder;
-module.exports.chooseCourier = chooseCourier;
 module.exports.processOrders = processOrders;
 module.exports.jobFinished   = jobFinished;
 module.exports.jobCall       = jobCall;
 module.exports.listCandidates = listCandidates;
 module.exports.reshipSuffix = reshipSuffix;
 module.exports.quoteSig      = quoteSig;
-module.exports.slabCourier   = slabCourier;
+module.exports.surfaceCourier = surfaceCourier;

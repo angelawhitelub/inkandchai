@@ -53,7 +53,6 @@ export class XbBookingJob {
         await this.ctx.storage.deleteAll();
         const next = {
           id: crypto.randomUUID(), mode: job.mode, order_ids: job.order_ids, held: job.held || [],
-          courier_id: job.courier_id || '', service: job.service || '',
           state: 'running', cursor: 0, chunks: 0, attempts: 0,
           started_at: Date.now(), updated_at: Date.now(),
           ...(job.mode === 'auto' ? { phase: 'clear', dry_run: !!job.dry_run, by: String(job.by || ''), auto: {} } : {}),
@@ -93,7 +92,7 @@ export class XbBookingJob {
     try {
       // Counted before the work, so a chunk that kills the isolate still counts.
       await this.ctx.storage.put('job', { ...job, attempts: job.attempts + 1, updated_at: Date.now() });
-      result = await mod.processOrders(ids, { dry_run: job.mode !== 'book', courier_id: job.courier_id || undefined });
+      result = await mod.processOrders(ids, { dry_run: job.mode !== 'book' });
     } catch (err) {
       const attempts = job.attempts + 1;
       console.error('[xb-booking-job] chunk failed:', err && err.stack || err);

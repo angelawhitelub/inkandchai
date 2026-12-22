@@ -66,7 +66,6 @@ function skipScheduled(mark, now = Date.now()) {
   return !!(mark && mark.day && mark.day === istDay(now));
 }
 const BUFFER = 200;
-const SURFACE_05 = '1';              // XpressBees courier id of Surface Xpressbees 0.5 kg
 const DAYS = 7;                       // owner, 30 Nov: only orders of the last 7 days
 const CHUNK = { preview: 30, book: 12, np: 25, npq: 20, npb: 12 };   // npq/npb: NimbusPost allows 60 calls a minute
 const UNSERVICEABLE = new Set(['pincode', 'no_service']);
@@ -262,7 +261,7 @@ async function step(job, io, deps = {}) {
     case 'preview': {
       const ids = j.preview_ids.slice(j.pcursor, j.pcursor + CHUNK.preview);
       if (ids.length) {
-        const r = await io.processOrders(ids, { dry_run: true, courier_id: SURFACE_05 });
+        const r = await io.processOrders(ids, { dry_run: true });
         await io.savePreview(j.pchunks, slim(r));
         j.pcursor += ids.length; j.pchunks += 1;
         if ((r.failed || []).some((f) => f.kind === 'auth')) { j.stop_reason = 'auth'; j.phase = 'done'; return { job: j, done: true }; }
@@ -290,7 +289,7 @@ async function step(job, io, deps = {}) {
     case 'book': {
       const ids = j.order_ids.slice(j.cursor, j.cursor + CHUNK.book);
       if (ids.length) {
-        const r = await io.processOrders(ids, { dry_run: false, courier_id: SURFACE_05, panel_ship: true });
+        const r = await io.processOrders(ids, { dry_run: false, panel_ship: true });
         await io.saveBook(j.chunks, r);
         j.cursor += ids.length; j.chunks += 1;
         const failed = r.failed || [];
@@ -653,4 +652,4 @@ exports.handler = async (event = {}) => {
   }
 };
 
-exports.lib = { VERIFY_DELAY, NP_WAIT, npLines, failReasons, step, clear, candidates, fund, pushNp, tally, slim, finished, summaryLines, summaryHtml, readSwitch, SURFACE_05, BUFFER, manualMark, skipScheduled, istDay };
+exports.lib = { VERIFY_DELAY, NP_WAIT, npLines, failReasons, step, clear, candidates, fund, pushNp, tally, slim, finished, summaryLines, summaryHtml, readSwitch, BUFFER, manualMark, skipScheduled, istDay };

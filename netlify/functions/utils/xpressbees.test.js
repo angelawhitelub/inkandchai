@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { buildOrder, chooseCourier } = require('../xpressbees-ship');
+const { buildOrder } = require('../xpressbees-ship');
 
 const base = (over = {}) => ({
   id: 'uuid-1', razorpay_order_id: 'IC-20260916-TEST',
@@ -10,34 +10,6 @@ const base = (over = {}) => ({
   customer_email: 't@example.com', created_at: '2026-09-16T18:58:56.000Z',
   cart_items: [{ title: 'Atomic Habits', sku: 'AH1', qty: 1, price: 499 }],
   ...over,
-});
-
-const QUOTES = [
-  { id: '3', name: 'Xpressbees Air',            total_charges: 108.7 },
-  { id: '1', name: 'Xpressbees Surface 0.5 Kg', total_charges: 77.7  },
-  { id: '4', name: 'Xpressbees 10 K.G',         total_charges: 210.0 },
-];
-
-// ── Courier choice ─────────────────────────────────────────────────────────
-
-test('a preference wins over price', () => {
-  assert.equal(chooseCourier(QUOTES, { priority: ['air'] }).id, '3');
-});
-
-test('with no preference match it takes the cheapest', () => {
-  assert.equal(chooseCourier(QUOTES, { priority: ['nonexistent'] }).id, '1');
-});
-
-test('an explicit courier_id beats everything', () => {
-  assert.equal(chooseCourier(QUOTES, { forceId: '4', priority: ['surface'] }).id, '4');
-});
-
-test('an unserviceable forced courier is refused, not silently swapped', () => {
-  assert.throws(() => chooseCourier(QUOTES, { forceId: '99', priority: [] }), /not serviceable/i);
-});
-
-test('no quotes means no courier', () => {
-  assert.equal(chooseCourier([], { priority: ['surface'] }), null);
 });
 
 // ── Payload ────────────────────────────────────────────────────────────────

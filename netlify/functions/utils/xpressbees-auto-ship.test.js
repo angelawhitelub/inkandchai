@@ -84,7 +84,7 @@ function harness({ dryRun = false, ids, quote, book, fundOut } = {}) {
   const store = { p: [], r: [] };
   const io = {
     processOrders: async (list, opts) => {
-      log.push(`${opts.dry_run ? 'price' : 'book'} ${list.join(',')} @${opts.courier_id}`);
+      log.push(`${opts.dry_run ? 'price' : 'book'} ${list.join(',')}`);
       if (!opts.dry_run) assert.equal(opts.panel_ship, true);
       return opts.dry_run ? quote(list) : book(list);
     },
@@ -131,7 +131,6 @@ test('real run: clear → list → price (Surface 0.5 kg) → fund → book → 
   const job = await h.run();
   const kinds = h.log.map((l) => l.split(' ')[0]);
   assert.deepEqual(kinds, ['clear', 'list', 'price', 'price', 'fund', 'book', 'book', 'book', 'book', 'np']);
-  assert.ok(h.log.filter((l) => l.startsWith('price') || l.startsWith('book')).every((l) => l.endsWith('@1')));
   assert.equal(h.log[4], 'fund 1850 dry=false');                 // 37 serviceable × ₹50
   assert.equal(job.order_ids.length, 37);
   assert.ok(!job.order_ids.includes('O3') && !job.order_ids.includes('O7') && !job.order_ids.includes('O35'));

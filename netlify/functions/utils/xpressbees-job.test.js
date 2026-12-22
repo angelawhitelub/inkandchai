@@ -62,7 +62,7 @@ test('a second price check reuses the saved one instead of asking XpressBees', a
   const calls = stubXb(t);
   const rows = [order(1), order(2), order(3)];
   const store = fakeStore();
-  const opts = { dry_run: true, courier_id: '1', supabase: fakeDb(rows), quoteStore: store };
+  const opts = { dry_run: true, supabase: fakeDb(rows), quoteStore: store };
   const ids = rows.map(r => r.razorpay_order_id);
 
   const first = await ship.processOrders(ids, opts);
@@ -94,8 +94,8 @@ test('booking after a check uses the saved quote, then drops it', async (t) => {
   const store = fakeStore();
   const db = fakeDb(rows);
   const ids = rows.map(r => r.razorpay_order_id);
-  await ship.processOrders(ids, { dry_run: true, courier_id: '1', supabase: db, quoteStore: store });
-  const out = await ship.processOrders(ids, { courier_id: '1', supabase: db, quoteStore: store });
+  await ship.processOrders(ids, { dry_run: true, supabase: db, quoteStore: store });
+  const out = await ship.processOrders(ids, { supabase: db, quoteStore: store });
   assert.strictEqual(calls.quote, 2, 'booking asked for no new prices');
   assert.strictEqual(calls.book, 2);
   assert.deepStrictEqual(out.booked.map(b => b.awb), ['AWBorder_T1', 'AWBorder_T2']);
@@ -151,4 +151,15 @@ test('the owner is emailed the result of a booking run, not of a price check', a
   // Every provider refused: reported as NOT sent (was recorded as sent before 30 Nov).
   const refused = await ship.jobFinished(job, { sendEmail: async () => ({ ok: false, error: 'resend: 429 daily quota' }) });
   assert.deepStrictEqual(refused, { sent: false, error: 'resend: 429 daily quota' });
+});
+
+test('five books: quoted and booked at 400 g on Surface 0.5 kg, whatever courier is asked for (owner, 22 Dec 2026)', async (t) => {
+  const seen = {};
+  stubXb(t, { book: async (p) => { seen.book = p; return { awb_number: 'AWB1', courier_name: 'Surface Xpressbees 0.5 K.G' }; } });
+  t.mock.method(xb, 'serviceability', async (q) => { seen.weight = q.weight; return [
+    { id: '12298', name: 'Xpressbees 1 K.G', total_charges: 40 }, { id: '3', name: 'Xpressbees 5 K.G', total_charges: 30 }, ...QUOTE]; });
+  const row = order(77, { cart_items: JSON.stringify([{ title: 'Peer e Kamil', qty: 2, price: 299 }, { title: 'Set of 3 Books', qty: 1, price: 299 }]) });
+  const out = await ship.processOrders([row.razorpay_order_id], { courier_id: '3', supabase: fakeDb([row]), quoteStore: null });
+  assert.equal(out.booked.length, 1, JSON.stringify(out));
+  assert.deepEqual([seen.weight, seen.book.courier_id, seen.book.package_weight], [400, '1', 400]);
 });

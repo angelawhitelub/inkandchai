@@ -20637,8 +20637,6 @@ async function dlRunPush(includeShiprocket, expected) {
 // cancelled order. XpressBees itself refuses an order number it already holds,
 // which is what stops an order imported into the panel being booked twice.
 let xbbState = null;
-// "Surface Xpressbees 0.5 K.G" in XpressBees' courier list.
-const XBB_SURFACE_05 = '1';
 const XBB_GROUP_ORDER = ['wallet', 'auth', 'network', 'in_panel', 'no_service', 'pincode', 'address', 'phone', 'other'];
 
 function xbbModal(html) {
@@ -20768,9 +20766,8 @@ async function xbbPushAnyway() {
   const st = xbbState || {};
   try { await xbbCall({ action: 'job_dismiss' }); } catch (e) { /* a finished run clears; a running one refuses below */ }
   try {
-    await xbbCall({ action: 'job_start', mode: 'preview', service: st.service || 'surface', days: st.days || 30,
-      ...(st.scope === 'selected' && Array.isArray(st.selected) ? { order_ids: st.selected } : {}),
-      ...(st.courierId ? { courier_id: st.courierId } : {}) });
+    await xbbCall({ action: 'job_start', mode: 'preview', days: st.days || 30,
+      ...(st.scope === 'selected' && Array.isArray(st.selected) ? { order_ids: st.selected } : {}) });
   } catch (e) {
     xbbModal(XBB_H('Book on XpressBees (API)') + dlErrorBox('Released, but the price check did not restart', e.message,
       ids.length + ' order(s) are no longer held. Close this and start Book on XpressBees again.') +
@@ -20793,7 +20790,7 @@ async function xbBookOpen() {
   xbbChooser();
 }
 
-// Step 1: choose what to book and on which service.
+// Step 1: choose what to book. The service is always Surface 0.5 kg.
 function xbbChooser() {
   const selected = getSelectedOrders().map(o => o.razorpay_order_id || o.id).filter(Boolean);
   const radio = (name, value, checked, label, hint) =>
@@ -20806,8 +20803,7 @@ function xbbChooser() {
     (selected.length ? radio('xbbScope', 'selected', true, 'The ' + selected.length + ' order(s) ticked in the table') : '') +
     radio('xbbScope', 'all', !selected.length, 'Every unshipped order from the last <input id="xbbDays" type="number" min="1" max="120" value="30" style="width:3.5rem;background:var(--bg2);color:var(--cream);border:1px solid var(--border);padding:0 0.3rem;"> days', 'No AWB yet, still waiting to ship. Orders placed in the last 30 minutes are held back.') +
     '<div style="' + DL_SEC + '">Service</div>' +
-    radio('xbbService', 'surface', true, 'Surface Xpressbees 0.5 kg only (recommended)', 'Orders where it is not offered are listed, with what is offered, and not booked.') +
-    radio('xbbService', 'cheapest', false, 'Cheapest XpressBees service available', 'Can pick a 10 kg or Air service where Surface 0.5 kg is not offered — often ₹190+ per parcel. The preview shows the price of each.') +
+    '<p style="font-size:0.78rem;margin:0;">Always <b>Surface Xpressbees 0.5 kg</b>, however many books. Orders where it is not offered are listed and not booked.</p>' +
     '<div style="display:flex;gap:0.6rem;justify-content:flex-end;margin-top:1.1rem;">' +
       '<button class="btn-outline" onclick="xbbClose()">Cancel</button>' +
       '<button class="btn-green" onclick="xbbPreview()">Check prices (books nothing)</button>' +
@@ -20820,14 +20816,12 @@ function xbbChooser() {
 // saved, so the booking that follows (or a second check) does not ask again.
 async function xbbPreview() {
   const scope = document.querySelector('input[name=xbbScope]:checked')?.value || 'all';
-  const service = document.querySelector('input[name=xbbService]:checked')?.value || 'surface';
   const days = parseInt(document.getElementById('xbbDays')?.value, 10) || 30;
-  const courierId = service === 'surface' ? XBB_SURFACE_05 : undefined;
-  xbbState = { ...xbbState, scope, service, days, courierId };
+  xbbState = { ...xbbState, scope, days };
   xbbModal(XBB_H('Book on XpressBees (API)') + '<p style="color:var(--cream-dim);"><span class="spinner"></span>Finding orders…</p>');
   try {
-    await xbbCall({ action: 'job_start', mode: 'preview', service, days,
-      ...(scope === 'selected' ? { order_ids: xbbState.selected } : {}), ...(courierId ? { courier_id: courierId } : {}) });
+    await xbbCall({ action: 'job_start', mode: 'preview', days,
+      ...(scope === 'selected' ? { order_ids: xbbState.selected } : {}) });
   } catch (e) {
     xbbModal(XBB_H('Book on XpressBees (API)') + dlErrorBox('Could not start the price check', e.message, 'Nothing was sent to XpressBees.') +
       '<div style="margin-top:1rem;text-align:right;"><button class="btn-outline" onclick="xbbClose()">Close</button></div>');
@@ -20878,7 +20872,7 @@ async function xbbWatch() {
 }
 
 function xbbRenderPreview(job) {
-  const st = xbbState = { ...(xbbState || {}), courierId: job.courier_id || undefined, ready: job.booked, failed: job.failed, skipped: job.skipped };
+  const st = xbbState = { ...(xbbState || {}), ready: job.booked, failed: job.failed, skipped: job.skipped };
   const ready = st.ready;
   const cod = ready.filter(r => Number(r.collectable) > 0);
   const freight = ready.reduce((t, r) => t + (Number(r.courier_charges) || 0), 0);
@@ -20929,7 +20923,7 @@ async function xbbBook() {
   if (!confirm('Book ' + st.ready.length + ' order(s) on XpressBees now?\n\nEach gets a real AWB, the wallet is charged, and the customer is notified. This cannot be undone from here.\n\nIt runs on the server: you can close the tab, and the result is emailed to you.')) return;
   xbbModal(XBB_H('Booking on XpressBees…') + '<p style="color:var(--cream-dim);"><span class="spinner"></span>Starting…</p>');
   try {
-    await xbbCall({ action: 'job_start', mode: 'book', order_ids: st.ready.map(r => r.order_id), ...(st.courierId ? { courier_id: st.courierId } : {}) });
+    await xbbCall({ action: 'job_start', mode: 'book', order_ids: st.ready.map(r => r.order_id) });
   } catch (e) {
     xbbModal(XBB_H('Book on XpressBees (API)') + dlErrorBox('Could not start the booking', e.message, 'Nothing was booked.') +
       '<div style="margin-top:1rem;text-align:right;"><button class="btn-outline" onclick="xbbClose()">Close</button></div>');
