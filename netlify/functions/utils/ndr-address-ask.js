@@ -70,20 +70,23 @@ async function lastInboundAt(db, phone) {
 
 /**
  * rows / orders = what ndr-manager build() returns.
+ * only = AWBs the owner approved one by one: sent even while the switch is off.
+ * emailOnly = no WhatsApp.
  * deps { db, store, now(), sendTemplate, sendText, sendEmail, isOptedOut, logMessage }
  */
-async function sendAsks(deps, rows, orders, { dryRun = false } = {}) {
+async function sendAsks(deps, rows, orders, { dryRun = false, only = null, emailOnly = false } = {}) {
   const now = deps.now();
   const out = { asked: 0, failed: 0, would_ask: [] };
-  if (!dryRun && (!enabled() || !daytimeIST(now))) return out;
+  if (!dryRun && (!(enabled() || only) || !daytimeIST(now))) return out;
   for (const r of rows) {
+    if (only && !only.has(String(r.awb))) continue;
     const o = orders.get(r.awb);
     if (!o || r.reason !== 'address_issue' || r.action || !r.needs_owner || r.address_ask) continue;
     if (await read(deps, r.awb)) continue;   // asked before
     if (now - (Date.parse(o.delivery_failed_asked_at || '') || 0) < GAP_MS) continue;
     if (out.asked + out.failed >= MAX_PER_RUN) break;
     const okPhone = last10(o.customer_phone).length === 10 && !(await deps.isOptedOut(deps.db, o.customer_phone).catch(() => true));
-    const wa = !okPhone ? '' : template() ? 'template' : now - await lastInboundAt(deps.db, o.customer_phone) < WINDOW_MS ? 'text' : '';
+    const wa = !okPhone || emailOnly ? '' : template() ? 'template' : now - await lastInboundAt(deps.db, o.customer_phone) < WINDOW_MS ? 'text' : '';
     const email = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(o.customer_email || '').trim()) ? String(o.customer_email).trim() : '';
     if (dryRun) { out.would_ask.push({ order: idOf(o), awb: r.awb, remark: r.remark, address: shown(o), whatsapp: wa || null, email: !!email }); continue; }
 
@@ -102,6 +105,7 @@ async function sendAsks(deps, rows, orders, { dryRun = false } = {}) {
     await store(deps).setJSON(key(r.awb), entry, { ttl: TTL });
     if (reached && entry.phone) await store(deps).setJSON(`ap:${entry.phone}`, r.awb, { ttl: 14 * 86400 });
     if (reached) out.asked += 1; else out.failed += 1;
+    (out.results = out.results || []).push({ order: entry.order, awb: entry.awb, ...entry.via });
   }
   return out;
 }

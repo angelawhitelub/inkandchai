@@ -9,6 +9,7 @@
  *   POST {action:'settings', auto?}           automatic sending switch (default OFF)
  *   POST {action:'address_asks'}              preview: who would be asked for a full
  *                                             address (utils/ndr-address-ask)
+ *   POST {action:'address_asks', send:true, awbs:[..]}  email exactly these now
  *
  * NimbusPost (owner, 5 Dec 2026): its open NDRs (GET /v2/ndr tab=pending_action)
  * join the same list with courier 'nimbuspost', go through the same rules, and
@@ -512,7 +513,10 @@ exports.handler = async (event = {}, ctx, depsIn) => {
       return json(200, { ok: true, settings: await readSettings(deps), rows, ai_calls, capped, by_awb, np, xb_error, last_run: lastRun, reasons: N.REASONS });
     }
     if (body.action === 'address_asks') {
+      const only = body.send === true ? new Set((Array.isArray(body.awbs) ? body.awbs : []).map(String)) : null;
+      if (only && !only.size) return json(400, { error: 'awbs required' });
       const { rows, orders } = await build(deps, { aiBudget: 0 });
+      if (only) return json(200, { ok: true, ...(await addressAsk.sendAsks(deps, rows, orders, { only, emailOnly: true })) });
       return json(200, { ok: true, enabled: addressAsk.enabled(), ...(await addressAsk.sendAsks(deps, rows, orders, { dryRun: true })) });
     }
     if (body.action === 'settings') {

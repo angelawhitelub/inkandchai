@@ -381,3 +381,23 @@ test('address question: off by default, asked once, reply becomes a new address 
     assert.deepEqual([again.action, again.auto], ['re-attempt', true]);
   } finally { process.env = keep; }
 });
+
+test('address question: owner-approved list goes by email only, exactly those parcels, once, with the switch off', async () => {
+  const A = require('./ndr-address-ask');
+  const mk = (awb, id) => order({ tracking_id: awb, razorpay_order_id: id, customer_email: `${id}@example.com`, customer_address: 'Paldi, AHMEDABAD, GUJARAT, 380001' });
+  const deps = fakeDeps({ ndrs: [], orders: [] });
+  const rows = ['1', '2'].map((awb) => ({ awb, reason: 'address_issue', action: null, needs_owner: true }));
+  const orders = new Map([['1', mk('1', 'IC-A')], ['2', mk('2', 'IC-B')]]);
+  const mail = [];
+  const bad = async () => { throw new Error('no WhatsApp here'); };
+  Object.assign(deps, { isOptedOut: async () => false, sendTemplate: bad, sendText: bad, sendEmail: async (m) => { mail.push(m.to); return { ok: true }; } });
+  const keep = { ...process.env };
+  try {
+    delete process.env.NDR_ADDRESS_ASK; process.env.WHATSAPP_NDR_ADDRESS_TEMPLATE = 'ndr_address';
+    const send = () => A.sendAsks(deps, rows, orders, { only: new Set(['2', '9']), emailOnly: true });
+    const out = await send();
+    assert.deepEqual([out.asked, out.failed, mail], [1, 0, ['IC-B@example.com']]);
+    assert.equal((await send()).asked, 0); assert.equal(mail.length, 1);
+    assert.equal((await A.findOpen('9811122233', deps)).order, 'IC-B', 'their WhatsApp reply is recognised');
+  } finally { process.env = keep; }
+});
