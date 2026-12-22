@@ -1,10 +1,8 @@
 /**
  * checkout.js — Ink & Chai
- * Unified checkout modal: address form → Pay Now (Razorpay) or Cash on Delivery.
+ * Unified checkout modal: address form → Pay Now (/checkout/, PhonePe) or Cash on Delivery.
  * Depends on cart.js being loaded first.
  */
-
-const RAZORPAY_KEY = window.RAZORPAY_KEY_ID || '';
 
 // ── Pincode → City / State ────────────────────────────────────────────────
 // Uses a single Netlify function that handles all fallbacks server-side.
@@ -267,85 +265,9 @@ function submitCheckout(method) {
   }
 }
 
-// ── Razorpay checkout ─────────────────────────────────────────────────────
-async function startCheckout(addr) {
-  const cart = getCart();
-  if (!cart.length) { showToast('Your cart is empty!'); return; }
-
-  showToast('Creating order…');
-
-  try {
-    const res = await fetch('/.netlify/functions/create-order', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        cart,
-        customer: addr,
-        coupon: (typeof appliedCouponCode === 'string' ? appliedCouponCode : ''),
-        payment_mode: 'full',
-        discount_grants: (window.iacDiscountGrants ? window.iacDiscountGrants() : []),
-        notes: { customer_email: addr.email, customer_phone: addr.phone, customer_name: addr.name },
-      }),
-    });
-
-    const order = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(order.error || `Order creation failed (${res.status})`);
-    // Server is authoritative — use what it returned, not the local cart estimate.
-    const amountPaise = order.amount;
-
-    const options = {
-      key:         RAZORPAY_KEY,
-      amount:      order.amount,
-      currency:    order.currency,
-      name:        'Ink & Chai',
-      description: `${cart.length} book${cart.length > 1 ? 's' : ''}`,
-      order_id:    order.id,
-      prefill: { name: addr.name, email: addr.email, contact: addr.phone },
-      notes: {
-        shipping_address: addr.address,
-        cart_summary: cart.map(i => `${i.title} x${i.qty}`).join('; ').slice(0, 250),
-      },
-      theme: { color: '#c9a84c' },
-
-      handler: async function (response) {
-        showToast('Verifying payment…');
-        try {
-          const vRes = await fetch('/.netlify/functions/verify-payment', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              razorpay_order_id:   response.razorpay_order_id,
-              razorpay_payment_id: response.razorpay_payment_id,
-              razorpay_signature:  response.razorpay_signature,
-              cart, customer: addr, amount: amountPaise,
-              discount_grants: (window.iacDiscountGrants ? window.iacDiscountGrants() : []),
-            }),
-          });
-          const verifiedOrder = await vRes.json().catch(() => ({}));
-          if (!vRes.ok || !verifiedOrder.success) throw new Error('Verification failed');
-          clearCart();
-          closeCart();
-          document.getElementById('unifiedCheckoutModal')?.remove();
-          // Auto-create account & send magic link so customer can track order
-          if (window.autoLoginAfterOrder) autoLoginAfterOrder(addr.email, addr.name, addr.phone);
-          showOrderSuccess(response.razorpay_payment_id, addr.email, cart, Math.round(amountPaise / 100), addr, verifiedOrder.order_id || response.razorpay_order_id);
-        } catch (err) {
-          console.error(err);
-          showToast('Payment received but verification failed. Please contact support.');
-        }
-      },
-      modal: { ondismiss: () => showToast('Payment cancelled.') },
-    };
-
-    const rzp = new Razorpay(options);
-    rzp.on('payment.failed', r => showToast(`Payment failed: ${r.error.description}`));
-    rzp.open();
-
-  } catch (err) {
-    console.error(err);
-    showToast(err.message || 'Could not start checkout. Please try again.');
-  }
-}
+// ── Pay online ────────────────────────────────────────────────────────────
+// PhonePe on the checkout page is the only online payment (owner, 22 Dec 2026).
+function startCheckout() { window.location.href = '/checkout/'; }
 
 // ── COD submit ────────────────────────────────────────────────────────────
 async function submitCOD(addr) {

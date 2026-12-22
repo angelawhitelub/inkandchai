@@ -27,6 +27,7 @@ async function handle(event = {}, deps = {}) {
   if (event.httpMethod !== 'POST') return json(405, { error: 'POST only' });
   let body;
   try { body = JSON.parse(event.body || '{}'); } catch { return json(400, { error: 'Invalid JSON' }); }
+  if (!intl.accepting()) return json(400, { error: intl.CLOSED_MESSAGE, code: 'india_only' });
   const country = intl.countryByCode(body.country);
   if (!country) return json(400, { error: 'We do not deliver to that country yet.' });
   const raw = Array.isArray(body.cart) ? body.cart.slice(0, 100) : [];

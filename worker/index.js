@@ -1455,7 +1455,7 @@ export default {
         later: (p) => ctx.waitUntil(p),
       }).catch((e) => { console.error('[currency]', e.message); return { currency: 'INR', rate: 1, country: 'IN' }; });
       // Do we deliver there, and what do we promise (the book page's delivery box)?
-      if (body.country && body.country !== 'IN') body.ship = intlUtil.countryByCode(body.country) ? intlUtil.promise(body.country) : null;
+      if (body.country && body.country !== 'IN') body.ship = intlUtil.accepting() && intlUtil.countryByCode(body.country) ? intlUtil.promise(body.country) : null;
       return new Response(JSON.stringify(body), {
         headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' },
       });

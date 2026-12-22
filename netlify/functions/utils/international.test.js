@@ -75,7 +75,9 @@ test('checkout asks the server for shipping and shows no rate, weight or surchar
   assert.doesNotMatch(intlPart, /India Post|ITPS|handling|surcharge|\+ ?₹?500\b|\bgrams?\b/i);
 });
 
-test('intl-shipping-quote returns only the total', async () => {
+test('intl-shipping-quote returns only the total', async (t) => {
+  process.env.INTERNATIONAL_ORDERS = 'on';   // closed since 22 Dec 2026
+  t.after(() => { delete process.env.INTERNATIONAL_ORDERS; });
   const { _test } = require('../intl-shipping-quote');
   const res = await _test.handle({ httpMethod: 'POST', body: JSON.stringify({ country: 'GB', cart: [{ slug: 'x', qty: 1 }] }) }, {
     supabase: { from: () => { const b = { select: () => b, or: async () => ({ data: [] }), in: async () => ({ data: [] }) }; return b; } },
@@ -155,7 +157,7 @@ test('pages read the built list, and it is up to date', () => {
   const read = (f) => fs.readFileSync(path.join(__dirname, '../../..', f), 'utf8');
   assert.strictEqual(read('public/js/intl-countries.js'), require('../../../scripts/build-intl-countries').build(), 'run: node scripts/build-intl-countries.js');
   assert.doesNotMatch(read('public/js/intl-countries.js'), /India Post|\b(first|step|maxKg)\b/);
-  for (const f of ['public/checkout/index.html', 'public/admin/index.html']) assert.match(read(f), /\/js\/intl-countries\.js\?v=/, f);
-  for (const f of ['netlify/functions/whatsapp-bot.js', 'netlify/functions/ink-ai.js']) assert.ok(read(f).includes('botWhere()') && read(f).includes('botFigures()'), f);
+  assert.match(read('public/admin/index.html'), /\/js\/intl-countries\.js\?v=/);   // orders already placed
+  for (const f of ['netlify/functions/whatsapp-bot.js', 'netlify/functions/ink-ai.js']) assert.ok(read(f).includes('botWhere()'), f);
   assert.doesNotMatch(intl.botWhere() + intl.botFigures(), /India Post|ITPS|Speed Post|surcharge|gram/i);
 });

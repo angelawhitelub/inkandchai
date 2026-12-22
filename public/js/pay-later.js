@@ -148,7 +148,7 @@
         + '<div style="font-size:1.6rem;">🕒</div><div style="font-weight:700;font-size:1rem;">Pay Later request received</div>'
         + '<div style="font-size:.8rem;margin-top:.3rem;">Order <strong>' + esc(d.order_id) + '</strong> · ₹' + esc(Number(d.amount || 0).toLocaleString('en-IN')) + ' to pay after delivery</div>'
         + '<div style="font-size:.74rem;color:var(--cream-dim);margin-top:.5rem;">Nothing has been charged. We will check your credit score and email you once your order is confirmed, usually within 24 hours. No OTP is needed, and our employees will never call or message you asking for one.</div>'
-        + (d.mandate_key ? '<div id="plAutopay" style="margin-top:1rem;padding:.9rem;border:1px dashed #7b55c7;border-radius:12px;background:#fff;text-align:left;">'
+        + (d.mandate_key && typeof Razorpay === 'function' ? '<div id="plAutopay" style="margin-top:1rem;padding:.9rem;border:1px dashed #7b55c7;border-radius:12px;background:#fff;text-align:left;">'
           + '<div style="font-weight:700;">🔁 Last step: set up AutoPay</div>'
           + '<div style="font-size:.76rem;margin:.35rem 0 .6rem;">If your order is still unpaid on the day it is delivered, we collect ₹' + esc(Number(d.amount || 0).toLocaleString('en-IN')) + ' through AutoPay. Your bank or UPI app tells you before any money is taken. Nothing is taken now (UPI asks for a ₹1 approval). If we decline your request, we cancel the AutoPay.</div>'
           + '<button type="button" data-m="upi" style="' + BTN + 'border:1px solid #7b55c7;background:#f1eafb;color:#4b2a8c;cursor:pointer;margin:0 0 .45rem;">UPI AutoPay (any UPI app)</button>'

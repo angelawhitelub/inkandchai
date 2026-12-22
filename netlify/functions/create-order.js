@@ -111,6 +111,18 @@ exports.handler = async (event) => {
     return { statusCode: 400, headers: CORS, body: JSON.stringify({ error: 'Cart is required' }) };
   }
 
+  // Razorpay is off at checkout since 22 Dec 2026 (owner: "only phonepe should be
+  // there"). Every order this function makes is a Razorpay one, so a checkout page
+  // still open from before is told to refresh. verify-payment and razorpay-webhook
+  // stay: a payment already started must still become an order. RAZORPAY_CHECKOUT=on
+  // reopens this.
+  if (String(process.env.RAZORPAY_CHECKOUT || '').toLowerCase() !== 'on') {
+    const to = String((customer && customer.country) || 'IN').trim().toUpperCase();
+    return { statusCode: 400, headers: CORS, body: JSON.stringify(to !== 'IN'
+      ? { error: require('./utils/international').CLOSED_MESSAGE, code: 'india_only' }
+      : { error: 'Please refresh this page and pay with PhonePe.', code: 'razorpay_off' }) };
+  }
+
   // Reject junk pincodes (123456 …) AND pincodes India Post has no record of,
   // before we spend a Razorpay order on them. The browser checks this too, but
   // that check is a 500ms debounce the customer can out-click — this is the gate

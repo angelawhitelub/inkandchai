@@ -102,7 +102,7 @@
       'because a cash payment cannot be reversed online. Returns on cash orders are always store credit.</div>' +
 
       '<h3 id="pol-intl">International orders: refund if it does not arrive</h3>' +
-      '<p>Not delivered within <strong>30 days of dispatch</strong> (45 days for some countries, shown on the book page)? We refund <strong>everything you paid, books and shipping</strong>, to your original payment method. ' +
+      '<p>We now deliver within India only; this covers international orders placed before 22 December 2026. Not delivered within <strong>30 days of dispatch</strong> (45 days for some countries, shown on the book page)? We refund <strong>everything you paid, books and shipping</strong>, to your original payment method. ' +
       'Write to refunds@inkandchai.in with your Order ID. Not covered: a parcel held at customs for duty or collection, or returned because the address or phone was incomplete. ' +
       'A damaged or wrong book abroad is replaced free or refunded if reported within 7 days of delivery.</p>' +
 

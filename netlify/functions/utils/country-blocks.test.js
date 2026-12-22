@@ -91,7 +91,10 @@ test('checkout refuses by where the buyer is and by where it would go', async ()
   assert.equal(r.error, 'A, B are not available. Please remove them from your cart to continue.');
 });
 
-test('the order functions and the checkout checks refuse it', async () => {
+test('the order functions and the checkout checks refuse it', async (t) => {
+  // Both are off since 22 Dec 2026; switched on here to reach the country check.
+  process.env.INTERNATIONAL_ORDERS = 'on'; process.env.RAZORPAY_CHECKOUT = 'on';
+  t.after(() => { delete process.env.INTERNATIONAL_ORDERS; delete process.env.RAZORPAY_CHECKOUT; });
   const call = async (name, body, country) => {
     const r = await require(`../${name}`).handler({ httpMethod: 'POST', headers: { 'cf-ipcountry': country }, body: JSON.stringify(body) });
     return { status: r.statusCode, body: JSON.parse(r.body) };

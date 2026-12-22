@@ -832,8 +832,6 @@ document.addEventListener('keydown', e => {
   window.SUPABASE_URL      = "https://lajjjjkidxyfvmnyjboy.supabase.co";
   window.SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxhampqamtpZHh5ZnZtbnlqYm95Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY4NTIwMzgsImV4cCI6MjA5MjQyODAzOH0.rAVgue6qljChwHMWouemM74Ud73sSHX9Sh1ZaRm2Ax0";
 </script>
-<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
-<script>window.RAZORPAY_KEY_ID = "rzp_live_SjIBMzPKhttiUh";</script>
 <script src="/js/delivery-estimate.js" defer></script>
 <script src="/js/cart.js"></script>
 <script src="/js/google-discount.js"></script>
@@ -1224,7 +1222,6 @@ function renderProduct(b) {
           ${savePct ? `<span class="prod-saving">Save ${savePct}%</span>` : ''}
         </div>
 
-        <div id="razorpay-affordability-widget"></div>
 
         ${Date.now() < new Date('2026-08-15T18:29:59Z').getTime() ? `
         <div class="prod-sale-box">
@@ -1400,18 +1397,6 @@ function renderProduct(b) {
   setTimeout(updateProdWishBtn, 100);
   // Load live reviews
   if (b && b.slug) loadLiveReviews(b.slug);
-  // Razorpay Affordability Widget
-  (function() {
-    try {
-      const priceEl = document.querySelector('[data-product-price]');
-      const amountPaise = priceEl ? Math.round(parseFloat(priceEl.dataset.productPrice) * 100) : 0;
-      if (!amountPaise || !window.RAZORPAY_KEY_ID || !window.RazorpayAffordabilitySuite) return;
-      // Clear any previous render
-      const widgetEl = document.getElementById('razorpay-affordability-widget');
-      if (widgetEl) widgetEl.innerHTML = '';
-      new window.RazorpayAffordabilitySuite({ key: window.RAZORPAY_KEY_ID, amount: amountPaise }).render();
-    } catch(e) { /* silent — widget optional */ }
-  })();
 
   // Product page sale countdown
   const _saleEnd = new Date('2026-08-15T18:29:59Z');

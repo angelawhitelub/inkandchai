@@ -75,9 +75,7 @@
       // .eta-pin-result is a muted grey; this is the answer, so the box's ink.
       try { out.style.color = getComputedStyle(box).color; } catch (e) {}
       out.innerHTML = '<div style="margin:0 0 4px;font-size:13px;line-height:1.45;color:inherit">\uD83C\uDF0D <strong style="color:inherit;font-weight:700">That looks like a postcode outside India.</strong></div>'
-        + '<div ' + soft + '>We deliver to 150 countries, usually in <strong style="color:inherit">10\u201330 days</strong> after it ships. Choose your country at checkout to see the shipping charge.</div>'
-        + '<div ' + soft + '><strong style="color:inherit">If it does not arrive,</strong> we refund everything you paid. '
-        + '<a href="/refund-policy/#international" style="color:inherit;text-decoration:underline">How it works</a></div>'
+        + '<div ' + soft + '>We currently deliver within India only.</div>'
         + '<div ' + soft + '>In India? Enter your 6-digit pincode.</div>';
       return;
     }
@@ -114,11 +112,10 @@
   // answer saved before that, and for names that need "the".
   var SHIP_TO = { AE: 'the United Arab Emirates', SA: 'Saudi Arabia', QA: 'Qatar', KW: 'Kuwait', OM: 'Oman', BH: 'Bahrain', US: 'the United States', GB: 'the United Kingdom', CA: 'Canada', AU: 'Australia', SG: 'Singapore', NP: 'Nepal' };
   var THE = { NL: 1, PH: 1, MV: 1, GM: 1, KY: 1, SB: 1, DO: 1, AE: 1, US: 1, GB: 1 };
-  var OLD_PROMISE = { days: '10\u201320 days', refund: 30 };
   var countryAsk = null, shipInfo = null;
   function keep(d) {
     var cc = String((d && d.country) || 'IN').toUpperCase();
-    shipInfo = d && d.ship !== undefined ? d.ship : (SHIP_TO[cc] ? OLD_PROMISE : null);
+    shipInfo = null;   // India only since 22 Dec 2026 (owner); was d.ship, the promise for that country
     return cc;
   }
   function visitorCountry() {
@@ -149,8 +146,8 @@
         + '<div class="eta-head" style="margin-top:10px">' + shipInfo.refund + '-day refund</div>'
         + '<div ' + soft + '>Not delivered within <strong style="color:inherit">' + shipInfo.refund + ' days of dispatch</strong>? We refund everything you paid, books and shipping. '
         +   '<a href="/refund-policy/#international" style="color:inherit;text-decoration:underline">How it works</a></div>'
-      : '<div ' + line + '>\uD83C\uDF0D We do not deliver to <strong style="color:inherit;font-weight:700">' + esc(countryName(cc)) + '</strong> yet.</div>'
-        + '<div ' + soft + '>We deliver across India and to 150 other countries. You can still order for an address in one of them.</div>';
+      : '<div ' + line + '>\uD83C\uDF0D We currently deliver within <strong style="color:inherit;font-weight:700">India only</strong>.</div>'
+        + '<div ' + soft + '>You can still order from ' + esc(countryName(cc)) + ' for an address in India.</div>';
     return '<div class="eta-head">Estimated delivery</div>'
       + '<div class="eta-intl" role="status" style="margin-top:6px">' + body + '</div>'
       + '<button type="button" class="eta-india" style="all:unset;cursor:pointer;margin-top:4px;font-size:12.5px;text-decoration:underline;color:inherit;opacity:.85">Delivering in India? Check a pincode</button>';
@@ -182,7 +179,7 @@
           else tiles[k].style.display = 'none';
         } else if (/deliver/.test(b)) {
           if (to) tileText(tiles[k], 'Delivery in ' + to.days, 'Tracked post from India');
-          else tileText(tiles[k], 'India + 150 countries', 'Not to ' + countryName(cc) + ' yet');
+          else tileText(tiles[k], 'Delivery in India only', 'Not to ' + countryName(cc));
         }
       }
     }

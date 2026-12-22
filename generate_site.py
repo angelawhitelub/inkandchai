@@ -3121,12 +3121,6 @@ html[data-theme="light"] .btn-primary{
   window.SUPABASE_URL      = "SUPABASE_URL_PLACEHOLDER";
   window.SUPABASE_ANON_KEY = "SUPABASE_ANON_KEY_PLACEHOLDER";
 </script>
-<!-- Razorpay SDK -->
-<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
-<!-- Razorpay Affordability Widget -->
-<script src="https://cdn.razorpay.com/widgets/affordability/affordability.js"></script>
-<!-- Razorpay public key (set via env at build time) -->
-<script>window.RAZORPAY_KEY_ID = "RAZORPAY_PUB_KEY_PLACEHOLDER";</script>
 <!-- Cart, Checkout & Auth -->
 <script src="/js/cart.js"></script>
 <script src="/js/google-discount.js"></script>
@@ -5613,8 +5607,6 @@ document.addEventListener('keydown', e => {
   window.SUPABASE_URL      = "SUPABASE_URL_PLACEHOLDER";
   window.SUPABASE_ANON_KEY = "SUPABASE_ANON_KEY_PLACEHOLDER";
 </script>
-<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
-<script>window.RAZORPAY_KEY_ID = "RAZORPAY_PUB_KEY_PLACEHOLDER";</script>
 <script src="/js/delivery-estimate.js" defer></script>
 <script src="/js/cart.js"></script>
 <script src="/js/google-discount.js"></script>
@@ -6005,7 +5997,6 @@ function renderProduct(b) {
           ${savePct ? `<span class="prod-saving">Save ${savePct}%</span>` : ''}
         </div>
 
-        <div id="razorpay-affordability-widget"></div>
 
         ${Date.now() < new Date('2026-08-15T18:29:59Z').getTime() ? `
         <div class="prod-sale-box">
@@ -6181,18 +6172,6 @@ function renderProduct(b) {
   setTimeout(updateProdWishBtn, 100);
   // Load live reviews
   if (b && b.slug) loadLiveReviews(b.slug);
-  // Razorpay Affordability Widget
-  (function() {
-    try {
-      const priceEl = document.querySelector('[data-product-price]');
-      const amountPaise = priceEl ? Math.round(parseFloat(priceEl.dataset.productPrice) * 100) : 0;
-      if (!amountPaise || !window.RAZORPAY_KEY_ID || !window.RazorpayAffordabilitySuite) return;
-      // Clear any previous render
-      const widgetEl = document.getElementById('razorpay-affordability-widget');
-      if (widgetEl) widgetEl.innerHTML = '';
-      new window.RazorpayAffordabilitySuite({ key: window.RAZORPAY_KEY_ID, amount: amountPaise }).render();
-    } catch(e) { /* silent — widget optional */ }
-  })();
 
   // Product page sale countdown
   const _saleEnd = new Date('2026-08-15T18:29:59Z');
@@ -7498,7 +7477,7 @@ html[data-theme="light"] .cart-header,html[data-theme="light"] .cart-footer{{bac
     <div class="price-row"><span class="price" data-product-price="{price_num:g}" style="opacity:0;transition:opacity 0.15s">{price}</span>{f'<span class="orig" data-product-original-price="{orig_num:g}" style="opacity:0;transition:opacity 0.15s">{orig}</span>' if orig else ''}{f'<span class="save-badge" data-save-badge style="opacity:0;transition:opacity 0.15s">{save_pct}% off</span>' if save_pct else '<span class="save-badge" data-save-badge hidden></span>'}</div>
     {scarcity_badge_html if scarcity_badge_html else '<span class="stock">In Stock</span>'}
     <div id="staticShipBy"></div>
-    <div class="trust"><span><span class="ti" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h11v9H3z"/><path d="M14 10h4l3 3v3h-7z"/><circle cx="7" cy="18" r="1.8"/><circle cx="17.5" cy="18" r="1.8"/></svg></span><span class="tt"><b>Delivery in 2-5 days</b><i>Shipped across India &amp; worldwide</i></span></span><span><span class="ti" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.6"/><path d="M6 9.5v5M18 9.5v5"/></svg></span><span class="tt"><b>Cash on delivery</b><i>Pay when it arrives</i></span></span><span><span class="ti" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M2.5 10h19"/><path d="M6 14.5h4"/></svg></span><span class="tt"><b>UPI, cards, net banking</b><i>Secure checkout</i></span></span><span><span class="ti" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7.5 3v5.5c0 4.3-3.1 7.7-7.5 9-4.4-1.3-7.5-4.7-7.5-9V6z"/><path d="M9 12l2 2 4-4"/></svg></span><span class="tt"><b>7-day replacement</b><i><a href="/return-policy/" style="cursor:pointer">Defective, wrong or missing &#8594;</a></i></span></span></div>
+    <div class="trust"><span><span class="ti" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h11v9H3z"/><path d="M14 10h4l3 3v3h-7z"/><circle cx="7" cy="18" r="1.8"/><circle cx="17.5" cy="18" r="1.8"/></svg></span><span class="tt"><b>Delivery in 2-5 days</b><i>Shipped across India</i></span></span><span><span class="ti" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.6"/><path d="M6 9.5v5M18 9.5v5"/></svg></span><span class="tt"><b>Cash on delivery</b><i>Pay when it arrives</i></span></span><span><span class="ti" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M2.5 10h19"/><path d="M6 14.5h4"/></svg></span><span class="tt"><b>UPI, cards, net banking</b><i>Secure checkout</i></span></span><span><span class="ti" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7.5 3v5.5c0 4.3-3.1 7.7-7.5 9-4.4-1.3-7.5-4.7-7.5-9V6z"/><path d="M9 12l2 2 4-4"/></svg></span><span class="tt"><b>7-day replacement</b><i><a href="/return-policy/" style="cursor:pointer">Defective, wrong or missing &#8594;</a></i></span></span></div>
     <div class="pdp-cred" aria-label="Store credibility"><span class="cred-chip">📦 25,000+ orders fulfilled</span></div>
     <div style="margin:0.55rem 0 0.2rem;">
       <button type="button" class="pol-trigger" data-policy-sheet="returns"
@@ -8395,14 +8374,6 @@ footer{text-align:center;padding:2rem;border-top:1px solid var(--border);font-si
               <div class="pay-method-sub">UPI · Cards · Wallets · NetBanking</div>
             </div>
           </label>
-          <label class="pay-method" data-method="razorpay">
-            <input type="radio" name="payMethod" value="razorpay"/>
-            <div class="pay-method-icon" style="background:#0c2451;color:#fff;font-weight:700;">R</div>
-            <div class="pay-method-body">
-              <div class="pay-method-title">Razorpay</div>
-              <div class="pay-method-sub">UPI · Cards · NetBanking</div>
-            </div>
-          </label>
         </div>
 
         <button class="btn-pay" id="btnPayNow" onclick="submitOrder('online')">
@@ -8494,8 +8465,6 @@ COMPACT_FOOTER_PLACEHOLDER
 window.SUPABASE_URL      = "SUPABASE_URL_PLACEHOLDER";
 window.SUPABASE_ANON_KEY = "SUPABASE_ANON_KEY_PLACEHOLDER";
 </script>
-<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
-<script>window.RAZORPAY_KEY_ID = "RAZORPAY_PUB_KEY_PLACEHOLDER";</script>
 <script src="/js/google-customer-reviews.js"></script>
 <!-- Google automated discounts. Must load HERE too, not only on product pages:
      every checkout request reads window.iacDiscountGrants() to replay the grant
@@ -9749,11 +9718,7 @@ async function submitOrder(method) {
 
   if (method === 'online') {
     const pm = selectedPayMethod();
-    if (pm === 'phonepe') {
-      await doPhonePe(addr);
-    } else {
-      await doRazorpay(addr);
-    }
+    await doPhonePe(addr);
   } else if (method === 'partial') {
     await doPartialPayment(addr);
   } else {
@@ -9788,11 +9753,7 @@ async function doPartialPayment(addr) {
     }
   }
   const pm = selectedPayMethod();
-  if (pm === 'razorpay') {
-    await doRazorpay(addr, 'partial');
-  } else {
-    await doPhonePe(addr, 'partial');
-  }
+  await doPhonePe(addr, 'partial');
 }
 
 // ── PhonePe Standard Checkout ──────────────────────────────────────────────
@@ -9840,106 +9801,7 @@ async function doPhonePe(addr, paymentMode = 'online') {
     // handle confirmation and the redirect back to /checkout/?paid=1&id=…
     window.location.href = data.redirect_url;
   } catch (e) {
-    alert('PhonePe checkout failed: ' + e.message + '. Please try Razorpay or Cash on Delivery.');
-    setLoading(false);
-  }
-}
-
-// ── Razorpay ───────────────────────────────────────────────────────────────
-async function doRazorpay(addr, paymentMode = 'online') {
-  const cart = getCart();
-  const totals = orderTotals(cart, 'online');
-  const partial = partialPaymentTotals(cart);
-  const isPartial = paymentMode === 'partial';
-  const paymentMeta = isPartial ? {
-    mode: 'partial_cod',
-    full_total: partial.total,
-    deposit: partial.deposit,
-    balance: partial.balance,
-    rate: partial.rate,
-  } : {};
-  const payable = isPartial ? partial.deposit : totals.total;
-  const amtPaise = Math.round(payable * 100);
-
-  try {
-    // create-order now recomputes amount server-side from cart slug + catalogue
-    // (prevents client-side amount tampering that let one customer pay ₹1 for a
-    // ₹799 order). We send cart + coupon + payment_mode; server returns the
-    // authoritative Razorpay order with the true amount.
-    const res = await fetch('/.netlify/functions/create-order', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        cart: isPartial ? cartWithPaymentMeta(cart, paymentMeta) : cart,
-        customer: { name: addr.name, phone: addr.phone, email: addr.email, address: addr.address, whatsapp_optin: addr.whatsapp_optin },
-        coupon: isPartial ? partial.couponCode : (totals.discount > 0 ? totals.couponCode : ''),
-        payment_mode: isPartial ? 'partial_cod' : 'full',
-        discount_grants: (window.iacDiscountGrants ? window.iacDiscountGrants() : []),
-        notes: { customer_email: addr.email, customer_phone: addr.phone, customer_name: addr.name, shipping_address: addr.address || '', books: cart.map(i=>i.title||'').filter(Boolean).join(', ').slice(0,200) },
-      }),
-    });
-    if (!res.ok) {
-      let err = 'Order creation failed';
-      try { const j = await res.json(); err = j.error || err; } catch (e) {}
-      throw new Error(err);
-    }
-    const order = await res.json();
-
-    const options = {
-      key:         window.RAZORPAY_KEY_ID,
-      amount:      order.amount,
-      currency:    order.currency,
-      name:        'Ink & Chai',
-      description: isPartial ? `10% deposit for Ink & Chai order` : `${cart.length} book${cart.length>1?'s':''}`,
-      order_id:    order.id,
-      prefill:     { name: addr.name, email: addr.email, contact: addr.phone },
-      notes:       { shipping_address: addr.address },
-      theme:       { color: '#c9a84c' },
-
-      handler: async function(response) {
-        try {
-          const vRes = await fetch('/.netlify/functions/verify-payment', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              razorpay_order_id:   response.razorpay_order_id,
-              razorpay_payment_id: response.razorpay_payment_id,
-              razorpay_signature:  response.razorpay_signature,
-              cart: isPartial ? cartWithPaymentMeta(cart, paymentMeta) : cart,
-              customer: addr,
-              amount: amtPaise,
-              shipping: isPartial ? partial.shipping : totals.shipping,
-              coupon: isPartial ? '' : totals.couponCode,
-              discount: isPartial ? 0 : totals.discount,
-              discount_grants: (window.iacDiscountGrants ? window.iacDiscountGrants() : []),
-              payment_mode: isPartial ? 'partial_cod' : 'online',
-              ad_click: (window.iacAdClick ? window.iacAdClick() : null),
-            }),
-          });
-          const verifiedOrder = await vRes.json().catch(() => ({}));
-          if (!vRes.ok || !verifiedOrder.success) throw new Error('Verification failed');
-          await saveAbandonedCheckout('converted', response.razorpay_order_id);
-          localStorage.removeItem(ABANDONED_SESSION_KEY);
-          saveAddressAfterOrder(addr);
-          stashPurchaseItems(cart, verifiedOrder.server_cart || order.server_cart, isPartial ? 0 : totals.discount);   // must run BEFORE clearCart
-          clearCart();
-          await autoLogin(addr.email, addr.name, addr.phone);
-          showSuccess('paid', response.razorpay_payment_id, addr, totals.total, verifiedOrder.order_id || response.razorpay_order_id);
-        } catch(e) {
-          alert('Payment received but verification failed. Please contact support@inkandchai.in');
-          setLoading(false);
-        }
-      },
-      modal: { ondismiss: () => setLoading(false) },
-    };
-
-    const rzp = new Razorpay(options);
-    rzp.on('payment.failed', r => { alert('Payment failed: ' + r.error.description); setLoading(false); });
-    hideProcessing();
-    rzp.open();
-
-  } catch(e) {
-    alert('Could not start checkout: ' + e.message);
+    alert('PhonePe checkout failed: ' + e.message + '. Please try again, or choose Cash on Delivery.');
     setLoading(false);
   }
 }

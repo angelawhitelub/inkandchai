@@ -172,7 +172,9 @@
     }
     if (state) { walk(document.body); watch(); }
     if (!RUPEE_PAGES.test(location.pathname)) { drawBar(); drawPayNote(); }
-    api.abroad = !!(viewer && viewer.country && viewer.country !== 'IN');
+    // Only decides how delivery is shown. India only since 22 Dec 2026 (owner), so a
+    // visitor abroad orders for an address in India at Indian delivery rates.
+    api.abroad = false;
     // Hides the "free delivery on prepaid" bar and card lines (site_theme.py): India only.
     document.documentElement.classList.toggle('iac-abroad', api.abroad);
     // The cart drawer words its shipping line by where the visitor is.

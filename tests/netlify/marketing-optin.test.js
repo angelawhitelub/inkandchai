@@ -17,11 +17,11 @@ test('the consent box is not pre-ticked', () => {
   assert.doesNotMatch(input[0], /\bchecked\b/);
 });
 
-test('consent reaches all three payment paths', () => {
-  // COD, Razorpay and PhonePe each build their own payload; a customer who
+test('consent reaches both payment paths', () => {
+  // COD and PhonePe each build their own payload; a customer who
   // ticks the box must be recorded whichever button they press.
   const matches = gen.match(/whatsapp_optin: addr\.whatsapp_optin/g) || [];
-  assert.equal(matches.length, 3, 'all three checkout payloads carry the flag');
+  assert.equal(matches.length, 2, 'both checkout payloads carry the flag');
   assert.match(gen, /whatsapp_optin: !!document\.getElementById\('ch-wa-optin'\)\?\.checked/);
 });
 

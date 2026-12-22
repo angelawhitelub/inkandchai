@@ -66,6 +66,6 @@ test('kept in the store once per order, read back by day or by number; a missing
 
 test('every way of ordering on the site sends and saves the source', () => {
   const read = (f) => fs.readFileSync(path.join(__dirname, '../../..', f), 'utf8');
-  assert.equal(read('public/checkout/index.html').split('iacOrderSource()').length - 1, 3);
+  assert.equal(read('public/checkout/index.html').split('iacOrderSource()').length - 1, 2);   // COD and PhonePe (Razorpay off since 22 Dec 2026)
   for (const [f, n] of [['cod-order.js', 1], ['phonepe-create-order.js', 1], ['verify-payment.js', 2]]) assert.equal(read(`netlify/functions/${f}`).split('recordOrderSource(').length - 1, n, f);
 });
