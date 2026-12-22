@@ -129,7 +129,7 @@ PHONEPE_SWEEP_MAX = "300"
 # Cashfree as a second online option at checkout (utils/cashfree). "on" needs the
 # keys (scripts/set-cashfree-keys.sh) and inkandchai.in approved under Cashfree →
 # Developers → Whitelisting. Refunds of paid orders work either way.
-CASHFREE_CHECKOUT = "off"
+CASHFREE_CHECKOUT = "on"
 
 # Automatic prepaid RTO refunds (rto-auto-refund-scheduled): paid minus both
 # shipping legs, issued only after the courier's own tracking shows the parcel
