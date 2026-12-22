@@ -264,7 +264,7 @@
       container.innerHTML = '<section class="iac-reels-sec"><div class="iac-reels-hd">'
         + '<h2>#InkAndChaiBookstagram <span>Real customer unboxings</span></h2></div>'
         + '<div style="color:#a09080;font-size:.85rem">We’re collecting unboxing reels from our readers. '
-        + 'Tag <code>@inkandchai</code> on Instagram and your reel might land here.</div></section>';
+        + 'Tag <code>@inkandchaidotin</code> on Instagram and your reel might land here.</div></section>';
       return;
     }
     var strip = reels.map(tileHtml).join('');

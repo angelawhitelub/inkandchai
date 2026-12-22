@@ -76,7 +76,7 @@ exports.handler = async (event) => {
         </div>
         <p style="line-height:1.7;">Apply the coupon at checkout before you pay. This code is not shown publicly on the website.</p>
         <p><a href="https://inkandchai.in/checkout/" style="display:inline-block;background:#8a6a1f;color:#fff;text-decoration:none;padding:12px 20px;font-size:12px;letter-spacing:2px;text-transform:uppercase;">Complete Checkout</a></p>
-        <p style="line-height:1.7;margin-top:20px;border-top:1px solid #e8ddc8;padding-top:16px;color:#5a4a38;">📸 Still doubtful? Please check our Instagram for reference — real reader photos, genuine books and happy customers: <a href="https://instagram.com/theinkandchai.in" style="color:#8a6a1f;font-weight:600;text-decoration:none;">@theinkandchai.in</a></p>
+        <p style="line-height:1.7;margin-top:20px;border-top:1px solid #e8ddc8;padding-top:16px;color:#5a4a38;">📸 Still doubtful? Please check our Instagram for reference — real reader photos, genuine books and happy customers: <a href="https://instagram.com/inkandchaidotin" style="color:#8a6a1f;font-weight:600;text-decoration:none;">@theinkandchai.in</a></p>
       `),
     });
 

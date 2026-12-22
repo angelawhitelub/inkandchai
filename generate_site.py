@@ -2799,10 +2799,10 @@ html[data-theme="light"] .btn-primary{
     <div class="trust-title">25,000+ Orders Fulfilled</div>
     <div class="trust-text">Trusted by readers across every state in India.</div>
   </div>
-  <a class="trust-item trust-link" href="https://www.instagram.com/inkandchai.in/" target="_blank" rel="noopener">
+  <a class="trust-item trust-link" href="https://www.instagram.com/inkandchaidotin/" target="_blank" rel="noopener">
     <div class="trust-icon">◎</div>
     <div class="trust-title">12.4K Instagram Readers</div>
-    <div class="trust-text">Follow @inkandchai.in for customer highlights, book drops, and unboxings.</div>
+    <div class="trust-text">Follow @inkandchaidotin for customer highlights, book drops, and unboxings.</div>
   </a>
 </section>
 
@@ -3055,7 +3055,7 @@ html[data-theme="light"] .btn-primary{
         <p style="font-size:0.72rem;color:var(--cream-dim);line-height:2;letter-spacing:0.03em;">
           📧 <a href="mailto:support@inkandchai.in" style="color:var(--gold);text-decoration:none;">support@inkandchai.in</a><br/>
           💬 <a href="https://wa.me/917678400508" target="_blank" style="color:var(--gold);text-decoration:none;">+91 76784 00508 (WhatsApp)</a><br/>
-          📸 <a href="https://www.instagram.com/inkandchai.in/" target="_blank" rel="noopener" style="color:var(--gold);text-decoration:none;">@inkandchai.in (Instagram)</a><br/>
+          📸 <a href="https://www.instagram.com/inkandchaidotin/" target="_blank" rel="noopener" style="color:var(--gold);text-decoration:none;">@inkandchaidotin (Instagram)</a><br/>
           📍 2969, First Floor, Kucha Mai Dass, Sitaram Bazar, Delhi &ndash; 110006, India
         </p>
       </div>
@@ -3078,7 +3078,7 @@ html[data-theme="light"] .btn-primary{
         <li><a href="/contact/">Contact Us</a></li>
         <li><a href="/track/">Track Order</a></li>
         <li><a href="https://wa.me/917678400508" target="_blank">WhatsApp Support</a></li>
-        <li><a href="https://www.instagram.com/inkandchai.in/" target="_blank" rel="noopener">Instagram</a></li>
+        <li><a href="https://www.instagram.com/inkandchaidotin/" target="_blank" rel="noopener">Instagram</a></li>
       </ul>
     </div>
     <div>
@@ -3099,7 +3099,7 @@ html[data-theme="light"] .btn-primary{
     <span>📧 <a href="mailto:support@inkandchai.in">support@inkandchai.in</a></span>
     <span>📞 <a href="https://wa.me/917678400508">+91 76784 00508</a> · Mon–Fri 9 AM–6 PM IST</span>
     <span>🔒 Secure payments via UPI · Cards · Net Banking · Cash on Delivery</span>
-    <span>📸 <a href="https://www.instagram.com/inkandchai.in/" target="_blank" rel="noopener">@inkandchai.in on Instagram</a></span>
+    <span>📸 <a href="https://www.instagram.com/inkandchaidotin/" target="_blank" rel="noopener">@inkandchaidotin on Instagram</a></span>
   </div>
   <div class="footer-bottom">
     <span class="footer-copy">© 2026 Ink &amp; Chai · All rights reserved.</span>
@@ -5008,7 +5008,7 @@ COMPACT_FOOTER = """<footer class="site-footer" style="text-align:center;padding
   <div style="display:flex;flex-wrap:wrap;gap:0.4rem 1.1rem;justify-content:center;margin-top:0.5rem;">
     <a href="mailto:support@inkandchai.in" style="color:var(--gold-dim,#b09a5e);text-decoration:none;">📧 support@inkandchai.in</a>
     <a href="https://wa.me/917678400508" target="_blank" rel="noopener" style="color:var(--gold-dim,#b09a5e);text-decoration:none;">💬 +91 76784 00508</a>
-    <a href="https://www.instagram.com/inkandchai.in/" target="_blank" rel="noopener" style="color:var(--gold-dim,#b09a5e);text-decoration:none;">📸 @inkandchai.in</a>
+    <a href="https://www.instagram.com/inkandchaidotin/" target="_blank" rel="noopener" style="color:var(--gold-dim,#b09a5e);text-decoration:none;">📸 @inkandchaidotin</a>
   </div>
   <div style="display:flex;flex-wrap:wrap;gap:0.4rem 1.1rem;justify-content:center;margin-top:0.35rem;">
     <a href="/shipping-policy/" style="color:var(--cream-dim,#a09080);text-decoration:none;">Shipping</a>
@@ -6056,11 +6056,11 @@ function renderProduct(b) {
 
         <div class="pdp-cred" aria-label="Store credibility"><span class="cred-chip">📦 25,000+ orders fulfilled</span></div>
 
-        <a href="https://www.instagram.com/inkandchai.in/" target="_blank" rel="noopener" class="insta-trust-btn">
+        <a href="https://www.instagram.com/inkandchaidotin/" target="_blank" rel="noopener" class="insta-trust-btn">
           <span class="insta-trust-btn-icon">📸</span>
           <span class="insta-trust-btn-body">
             <span class="insta-trust-btn-title">Still Doubtful? Check our Bookstagram</span>
-            <span class="insta-trust-btn-sub">@inkandchai.in · Real unboxings from real customers</span>
+            <span class="insta-trust-btn-sub">@inkandchaidotin · Real unboxings from real customers</span>
           </span>
           <span class="insta-trust-btn-arrow">→</span>
         </a>
@@ -7504,11 +7504,11 @@ html[data-theme="light"] .cart-header,html[data-theme="light"] .cart-footer{{bac
       <button type="button" class="pol-trigger" data-policy-sheet="returns"
               aria-haspopup="dialog">🛡 Returns &amp; refunds</button>
     </div>
-    <a href="https://www.instagram.com/inkandchai.in/" target="_blank" rel="noopener" class="insta-trust">
+    <a href="https://www.instagram.com/inkandchaidotin/" target="_blank" rel="noopener" class="insta-trust">
       <span class="insta-trust-icon">📸</span>
       <span class="insta-trust-text">
         <span class="insta-trust-title">Still Doubtful? Check our Bookstagram</span>
-        <span class="insta-trust-sub">@inkandchai.in · Real unboxings from real customers</span>
+        <span class="insta-trust-sub">@inkandchaidotin · Real unboxings from real customers</span>
       </span>
       <span class="insta-trust-arrow">→</span>
     </a>

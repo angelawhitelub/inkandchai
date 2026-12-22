@@ -1,12 +1,12 @@
 /**
- * Instagram DMs for @inkandchai.in (Meta Instagram API, Unified login).
+ * Instagram DMs for @inkandchaidotin (Meta Instagram API, Unified login).
  *
  * Secrets (Worker settings; set by the owner, never in code):
  *   INSTAGRAM_TOKEN         access token from the app's "Generate token" (step 2)
  *   INSTAGRAM_VERIFY_TOKEN  the word typed into "Verify token" (step 3)
  *   INSTAGRAM_APP_SECRET    the Meta app's App secret (App settings → Basic);
  *                           Meta signs every webhook POST with it
- *   INSTAGRAM_ACCOUNT_ID    optional; defaults to @inkandchai.in's id
+ *   INSTAGRAM_ACCOUNT_ID    optional; defaults to the old @inkandchai.in account's id
  *
  * Conversations live in bot_conversations / bot_messages under the key
  * "ig:<Instagram-scoped user id>", beside WhatsApp's phone numbers. Instagram
@@ -15,7 +15,7 @@
  */
 const crypto = require('crypto');
 
-const DEFAULT_ACCOUNT_ID = '17841456475751080';   // @inkandchai.in
+const DEFAULT_ACCOUNT_ID = '17841456475751080';   // the old @inkandchai.in account (gone 22 Dec 2026); set INSTAGRAM_ACCOUNT_ID for @inkandchaidotin
 const GRAPH_VERSION = 'v21.0';
 const MAX_TEXT = 1000;                            // Instagram's limit per message
 const SWITCH_KEY = 'instagram-bot';
@@ -116,7 +116,7 @@ async function setBotOn(on) {
 
 /** Told to the model on every Instagram reply: what it can and cannot do here. */
 const CHANNEL_NOTE = [
-  'CHANNEL: This conversation is an Instagram DM to @inkandchai.in, not WhatsApp.',
+  'CHANNEL: This conversation is an Instagram DM to @inkandchaidotin, not WhatsApp.',
   '- You cannot place, change, cancel or refund orders here, and you have no phone number for this person.',
   '- To buy a book, look it up with find_book and send the inkandchai.in link with the price; ordering happens on the website.',
   '- For an existing order, ask for the order ID (the last 5 letters, e.g. AB3CD, are enough) and answer from the order details you are given.',

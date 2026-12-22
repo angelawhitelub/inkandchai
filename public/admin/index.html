@@ -4076,7 +4076,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
 
     <!-- Instagram DM bot (instagram-webhook.js): same AI, book lookup only. OFF until the owner switches it on. -->
     <div style="margin-top:1.2rem;border:1px solid rgba(201,168,76,0.22);border-radius:10px;padding:0.9rem 1rem;">
-      <div style="font-weight:700;font-size:0.8rem;">📸 Instagram DM bot (@inkandchai.in) — <span id="igBotNow">…</span></div>
+      <div style="font-weight:700;font-size:0.8rem;">📸 Instagram DM bot — <span id="igBotNow">…</span></div>
       <div style="font-size:0.68rem;color:var(--cream-dim,#8a7a62);margin:0.35rem 0 0.7rem;line-height:1.6;max-width:680px;">
         Answers Instagram DMs with the same instructions as WhatsApp. It can look up books (price + link) and orders by ID, but cannot place, cancel or refund anything;
         those go to Bot Inbox (📸 chats) with a WhatsApp alert to you. DMs are always saved to the inbox, even while it is off.
@@ -5996,7 +5996,7 @@ async function igBotLoad() {
 }
 async function igBotToggle(btn) {
   const on = !(igBotState && igBotState.on);
-  if (on && !confirm('Switch the Instagram DM bot ON? It will reply to people who message @inkandchai.in on Instagram.')) return;
+  if (on && !confirm('Switch the Instagram DM bot ON? It will reply to people who message the connected Instagram account.')) return;
   btn.disabled = true;
   try { const d = await igBotCall({ action: 'switch', on }); igBotState = { ...(igBotState || {}), on: d.on }; igBotShow(); }
   catch (e) { alert('Could not switch: ' + e.message); }

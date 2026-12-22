@@ -1,7 +1,7 @@
 /**
  * Netlify Function: instagram-webhook   (public; Meta calls it)
  *
- * Instagram DMs to @inkandchai.in, answered by the same AI as WhatsApp
+ * Instagram DMs to @inkandchaidotin, answered by the same AI as WhatsApp
  * (whatsapp-bot askOpenAI in Instagram mode: book lookup only, no order tools).
  *
  *   GET  ?hub.mode=subscribe&hub.verify_token=…&hub.challenge=…  Meta's check
