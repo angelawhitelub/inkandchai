@@ -35,7 +35,7 @@ const payForm = (t, note) => page(`Pay for order ${t.id}`, `
 <div class="amt">${rupees(t.due)}</div>
 <p>Order ${esc(t.id)}<br>${esc(String(t.books || '').slice(0, 300))}</p>
 ${note ? `<p class="note">${esc(note)}</p>` : ''}
-<form method="post"><button type="submit"><img src="/images/pay/phonepe.webp" width="30" height="30" alt="">Pay ${rupees(t.due)} with PhonePe</button></form>
+<form method="post"><button type="submit"><img src="/images/pay/phonepe.webp?v=2" width="30" height="30" alt="">Pay ${rupees(t.due)} with PhonePe</button></form>
 <p class="small">UPI, cards, wallets and net banking.</p>${HELP}`);
 const paidPage = (t) => page('Payment received', `<h1>✅ Payment received</h1><div class="amt">${rupees(t.due)}</div>
 <p>Thank you! Order ${esc(t.id)} is paid.${t.kind === 'bot' ? ' We will send your tracking link on WhatsApp once it ships.' : ''}</p>
