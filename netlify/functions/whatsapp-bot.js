@@ -38,6 +38,7 @@ const rtoReship = require('./utils/rto-reship');
 const deliveryFailedAsk = require('./utils/delivery-failed-ask');
 const duplicateAsk = require('./utils/duplicate-ask');
 const addressAsk = require('./utils/address-ask');
+const ndrAddressAsk = require('./utils/ndr-address-ask');
 const { draftOrderRequest, confirmDraftOrder, draftReplyDecision, botOrdersContext, activeOrdersContext, lookupBotRequest, describeRequest } = require('./utils/bot-order-request');
 const {
   findAwaitingOrders, applyRecoveredDetails, isAwaitingDetails,
@@ -2573,6 +2574,16 @@ async function handleInboundMessage(msg, value) {
     const addrAsk = await addressAsk.findOpen(from).catch(() => null);
     if (addrAsk && tapped && addressAsk.isOwnButton(userText)
       && await handleAddressReply(from, userText, addrAsk, recvPhoneId, customerName)) return;
+    // And the courier's address problem (utils/ndr-address-ask.js): "Address is correct".
+    const ndrAddr = await ndrAddressAsk.findOpen(from).catch(() => null);
+    const answerNdrAddress = async () => {
+      const reply = await ndrAddressAsk.handleReply(userText, ndrAddr).catch((e) => { console.error('ndr address reply:', e.message); return null; });
+      if (!reply) return false;
+      await sendReply(from, reply, recvPhoneId);
+      await persistMessage(from, 'bot', reply, customerName, recvPhoneId);
+      return true;
+    };
+    if (ndrAddr && tapped && ndrAddressAsk.isOwnButton(userText) && await answerNdrAddress()) return;
 
     // ── If human has taken over this conversation, just persist + stop ────────
     if (await isHumanTakeover(from)) {
@@ -2596,6 +2607,7 @@ async function handleInboundMessage(msg, value) {
     if (deliveryAsk && await handleDeliveryFailedReply(from, userText, deliveryAsk, recvPhoneId, customerName)) return;
     if (dupAsk && await handleDuplicateReply(from, userText, dupAsk, recvPhoneId, customerName)) return;
     if (addrAsk && !tapped && await handleAddressReply(from, userText, addrAsk, recvPhoneId, customerName)) return;
+    if (ndrAddr && !tapped && await answerNdrAddress()) return;
 
     // ── Short YES/NO reply to the 5-min bot-order confirmation ping ──────────
     // Only act on it if a follow-up was actually sent for this customer, so a
@@ -2612,7 +2624,7 @@ async function handleInboundMessage(msg, value) {
     }
 
     // ── Check order context by ID or customer phone ──────────────────────────
-    const extraContext = [rtoOffer ? rtoReship.offerContext(rtoOffer) : '', deliveryFailedAsk.contextFor(deliveryAsk), duplicateAsk.contextFor(dupAsk), addressAsk.contextFor(addrAsk), await buildOrderContext(from, userText)]
+    const extraContext = [rtoOffer ? rtoReship.offerContext(rtoOffer) : '', deliveryFailedAsk.contextFor(deliveryAsk), duplicateAsk.contextFor(dupAsk), addressAsk.contextFor(addrAsk), ndrAddressAsk.contextFor(ndrAddr), await buildOrderContext(from, userText)]
       .filter(Boolean).join('\n\n');
 
     // ── Get AI reply ──────────────────────────────────────────────────────────

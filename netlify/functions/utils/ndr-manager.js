@@ -60,6 +60,10 @@ const IST = 330 * 60000;
 const istDate = (ms) => new Date(ms + IST).toISOString().slice(0, 10);
 const addDays = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
 
+// XpressBees' "Long Pincode" = far from its branch, not a wrong address: every
+// customer who answered said nobody came (owner, 22 Dec 2026: re-attempt these).
+const LONG_PIN = /long ?pin/i;
+
 // ── reading the courier remark without the AI (fallback and test anchor) ────
 function ruleReason(remark) {
   const r = String(remark || '').toLowerCase();
@@ -68,6 +72,7 @@ function ruleReason(remark) {
   if (/otp/.test(r)) return 'otp_issue';
   if (/future|reschedul|later date|next day|asked for .*deliver|requested .*deliver/.test(r)) return 'future_delivery';
   if (/cash|cod amount|amount not ready|no money/.test(r)) return 'cod_not_ready';
+  if (LONG_PIN.test(r)) return 'courier_issue';
   if (/address|incomplete|not found|pin ?code|wrong pin|locat|landmark|untraceable/.test(r)) return 'address_issue';
   if (/phone|not reachable|switch(ed)? off|not answer|unreachable|no response|not responding|call/.test(r)) return 'phone_unreachable';
   if (/misrout|out of (delivery )?area|oda|weather|vehicle|holiday|not attempted|no attempt|bad weather|restricted|entry/.test(r)) return 'courier_issue';
@@ -84,11 +89,12 @@ function ruleReason(remark) {
  *   now   ms
  * @returns {{ action: 're-attempt'|'change_phone'|'change_address'|null, data?, why, auto: boolean, wait?: boolean }}
  */
-function decide({ ndr, order, ai = {}, now = Date.now() }) {
+function decide({ ndr, order, ai = {}, now = Date.now(), addressConfirmed = false }) {
   const today = istDate(now);
   const tomorrow = addDays(today, 1);
   const attempts = Number(ndr && ndr.total_attempts) || 0;
-  const reason = REASONS[ai.reason] ? ai.reason : ruleReason(ndr && ndr.courier_remarks);
+  let reason = REASONS[ai.reason] ? ai.reason : ruleReason(ndr && ndr.courier_remarks);
+  if (LONG_PIN.test(ndr && ndr.courier_remarks) && ['address_issue', 'other'].includes(reason)) reason = 'courier_issue';
   const none = (why, extra = {}) => ({ action: null, why, auto: false, reason, ...extra });
 
   if (!order) return none('No order on our side has this AWB');
@@ -97,7 +103,7 @@ function decide({ ndr, order, ai = {}, now = Date.now() }) {
   if (order.cancellation_requested_at || order.late_cancel_at) return none('Customer asked to cancel the order');
   // What the customer told us, structured answers first.
   const choice = order.delivery_failed_choice || (ai.customer_wants === 'cancel' ? 'cancel' : ai.customer_wants === 'deliver' ? 'want' : '');
-  const wantsIt = choice === 'want' || order.delivery_failed_reason === 'nobody_came'
+  const wantsIt = choice === 'want' || addressConfirmed || order.delivery_failed_reason === 'nobody_came'
     || (order.delivery_failed_reason === 'future_delivery' && choice !== 'cancel');
   if (attempts >= MAX_ATTEMPTS && !(wantsIt && attempts < WANTED_MAX_ATTEMPTS)) {
     return none(wantsIt
@@ -130,7 +136,11 @@ function decide({ ndr, order, ai = {}, now = Date.now() }) {
     };
   }
 
-  // A wrong / long / incomplete address fails again however often it is tried.
+  if (addressConfirmed && reason === 'address_issue' && choice !== 'cancel') {
+    return { action: 're-attempt', data: { re_attempt_date: tomorrow }, why: 'Customer says the address is correct: re-attempt tomorrow', auto: true, reason };
+  }
+
+  // A wrong / incomplete address fails again however often it is tried.
   if (reason === 'address_issue') return none('Courier says the address is a problem: get the customer\'s full address and send it as a new address', { needs_owner: true });
 
   if (choice === 'want' || order.delivery_failed_reason === 'nobody_came') {
@@ -202,13 +212,23 @@ async function aiRead({ ndr, order, messages = [], now = Date.now(), fetchImpl =
  * 4 Dec 2026: the key used to include total_attempts, but the AWB-filter reply
  * and the list disagree on it, so the 01:00 run's 92 accepted actions were
  * stored where nothing looked and would have been sent again at 02:00.
+ *
+ * 22 Dec 2026: comparing dates alone lost every parcel that failed again later
+ * the SAME day (143449612144574: sent 19:33, failed 21:06, then nothing for four
+ * days). A record now keeps the list's attempt count, and a higher count means
+ * it failed again. Records from before that have none: XpressBees drops an AWB
+ * from its list once it accepts an action, so one listed again with 2+ attempts
+ * has failed since.
  */
 const recordKey = (awb) => `a:${String(awb).trim()}`;
 const legacyKeys = (awb) => [0, 1, 2, 3].map((n) => `a:${String(awb).trim()}:${n}`);
-function covers(rec, ndr) {
+function covers(rec, ndr, now = Date.now()) {
   if (!rec || !rec.ok || !rec.at) return false;
   const sentDay = istDate(Date.parse(rec.at));
-  return sentDay >= String((ndr && ndr.event_date) || '');
+  if (sentDay < String((ndr && ndr.event_date) || '')) return false;
+  const attempts = Number(ndr && ndr.total_attempts) || 0;
+  if (rec.attempts) return attempts <= rec.attempts;
+  return rec.courier === 'nimbuspost' || attempts < 2 || now - Date.parse(rec.at) < 3600000;
 }
 
 module.exports = { STORE, SETTINGS_KEY, REASONS, MAX_ATTEMPTS, WANTED_MAX_ATTEMPTS, MAX_FUTURE_DAYS, ruleReason, decide, aiRead, recordKey, legacyKeys, covers, istDate, addDays, last10 };

@@ -131,6 +131,10 @@ PHONEPE_SWEEP_MAX = "300"
 # Developers → Whitelisting. Refunds of paid orders work either way.
 CASHFREE_CHECKOUT = "on"
 
+# Asks customers for a full address when the courier reports an address or
+# pincode problem (utils/ndr-address-ask). Off until the owner approves the text.
+NDR_ADDRESS_ASK = "off"
+
 # Automatic prepaid RTO refunds (rto-auto-refund-scheduled): paid minus both
 # shipping legs, issued only after the courier's own tracking shows the parcel
 # delivered back to us. "off" stops every automatic refund; the admin tab's

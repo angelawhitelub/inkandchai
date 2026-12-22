@@ -494,5 +494,5 @@ function holdReason(order, held = new Set(), now = Date.now()) {
 
 module.exports = {
   STORE, BUTTON_ADDRESS, BUTTON_CANCEL, isOwnButton, enabled, askHours, askable, askParams, askText, askEmail, run, findOpen, handleReply,
-  addressFromReply, readsLikeAddress, contextFor, holdReason, heldOrders, loadModel, askNow, isPlainCod, getEntry, putEntry,
+  addressFromReply, readsLikeAddress, NOT_AN_ADDRESS, contextFor, holdReason, heldOrders, loadModel, askNow, isPlainCod, getEntry, putEntry,
 };

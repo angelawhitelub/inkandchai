@@ -7,6 +7,8 @@
  *   POST {action:'submit', items:[{awb, action, data}]}
  *                                             sends those actions to XpressBees
  *   POST {action:'settings', auto?}           automatic sending switch (default OFF)
+ *   POST {action:'address_asks'}              preview: who would be asked for a full
+ *                                             address (utils/ndr-address-ask)
  *
  * NimbusPost (owner, 5 Dec 2026): its open NDRs (GET /v2/ndr tab=pending_action)
  * join the same list with courier 'nimbuspost', go through the same rules, and
@@ -20,6 +22,7 @@
 
 const { requireAdmin, getAdminPayload } = require('./utils/admin-auth');
 const N = require('./utils/ndr-manager');
+const addressAsk = require('./utils/ndr-address-ask');
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -55,7 +58,26 @@ function realDeps() {
       }
       return res;
     },
+    ...askDeps(),
     ...npDeps(),
+  };
+}
+
+/** Sending the full-address question. */
+function askDeps() {
+  const wa = require('./utils/whatsapp');
+  return {
+    // The template may have been made as English (en) or English US (en_US).
+    sendTemplate: async (m) => {
+      const res = await wa.sendWhatsApp({ ...m, lang: 'en' });
+      return res && !res.ok && res.data?.error?.code === 132001 ? wa.sendWhatsApp({ ...m, lang: 'en_US' }) : res;
+    },
+    sendText: wa.sendText,
+    sendEmail: (m) => require('./utils/email').sendEmail(m),
+    isOptedOut: (db, phone) => require('./utils/bot-optout').isOptedOut(db, wa.normalizePhone(phone)),
+    logMessage: async function logMessage(phone, message) {
+      await this.db.from('bot_messages').insert({ customer_phone: wa.normalizePhone(phone), role: 'bot', message, created_at: new Date().toISOString() });
+    },
   };
 }
 
@@ -197,8 +219,7 @@ async function ndrsFor(deps, awbs) {
 async function readRecord(store, awb) {
   const keys = [N.recordKey(awb), ...N.legacyKeys(awb)];
   let best = null;
-  for (const k of keys) {
-    const r = await store.get(k, { type: 'json' }).catch(() => null);
+  for (const r of await Promise.all(keys.map((k) => store.get(k, { type: 'json' }).catch(() => null)))) {
     if (r && (!best || String(r.at || '') > String(best.at || ''))) best = r;
   }
   return best;
@@ -283,7 +304,8 @@ async function build(deps, { aiBudget = AI_PER_RUN } = {}) {
     const order = orders.get(ndr.awb_number) || null;
     const rec = await readRecord(deps.store, ndr.awb_number);
     // Shown when it covers this failure, or when it was refused (so it can be retried).
-    const sent = rec && (N.covers(rec, ndr) || !rec.ok) ? rec : null;
+    const sent = rec && (N.covers(rec, ndr, now) || !rec.ok) ? rec : null;
+    const asked = order && N.ruleReason(ndr.courier_remarks) === 'address_issue' ? await addressAsk.read(deps, ndr.awb_number) : null;
     const phone = order ? deps.normalizePhone(order.customer_phone) : null;
     const since = Date.parse(`${ndr.event_date}T00:00:00Z`) || 0;   // the failure day onwards
     const onTickets = order ? (tmsgs.get(order.razorpay_order_id) || []).filter((m) => Date.parse(m.created_at) >= since - lookback) : [];
@@ -300,7 +322,7 @@ async function build(deps, { aiBudget = AI_PER_RUN } = {}) {
       ai = await deps.aiRead({ ndr, order, messages: mine, now });
       if (ai) await deps.store.setJSON(aiKey, ai, { ttl: AI_TTL }).catch(() => {});
     }
-    let d = N.decide({ ndr, order, ai: ai || {}, now });
+    let d = N.decide({ ndr, order, ai: { ...(ai || {}), ...(asked && asked.address ? { address: asked.address } : {}) }, now, addressConfirmed: !!asked && asked.state === 'confirmed' });
     // NimbusPost says per row what it will take; no re-attempt offered = nothing to send.
     if (d.action && ndr.np_actions && !ndr.np_actions.includes('reattempt')) {
       d = { action: null, why: `NimbusPost offers no re-attempt for this one (${ndr.np_actions.join(', ') || 'no actions'})`, auto: false, reason: d.reason };
@@ -321,10 +343,11 @@ async function build(deps, { aiBudget = AI_PER_RUN } = {}) {
       ai: ai ? { reason: ai.reason, summary: ai.summary } : null,
       reason: d.reason, reason_label: N.REASONS[d.reason] || d.reason,
       action: d.action, data: d.data || null, why: d.why, auto: !!d.auto, wait: !!d.wait, needs_owner: !!d.needs_owner,
+      address_ask: asked ? { state: asked.state, at: asked.asked_at } : null,
       sent,
     });
   }
-  return { rows, ai_calls: aiCalls, capped: meta.capped || null, by_awb: meta.by_awb || null, np: meta.np || null, xb_error: meta.xb_error || null };
+  return { rows, orders, ai_calls: aiCalls, capped: meta.capped || null, by_awb: meta.by_awb || null, np: meta.np || null, xb_error: meta.xb_error || null };
 }
 
 /** Checks one requested action before it goes to XpressBees. */
@@ -362,12 +385,14 @@ async function submit(deps, items, { by }) {
     const bad = !ndr ? 'not in the courier\'s NDR list any more' : validItem(it, today);
     if (bad) { results.push({ awb: it.awb, ok: false, message: bad }); continue; }
     const prior = await readRecord(deps.store, ndr.awb_number);
-    if (N.covers(prior, ndr)) { results.push({ awb: it.awb, ok: false, message: `already sent (${prior.action}) after this failed attempt` }); continue; }
+    // The list's attempt count: the AWB-filter reply above often leaves it out.
+    const attempts = Number(it.attempts) || Number(ndr.total_attempts) || 0;
+    if (N.covers(prior, { ...ndr, total_attempts: attempts }, now)) { results.push({ awb: it.awb, ok: false, message: `already sent (${prior.action}) after this failed attempt` }); continue; }
     const data = it.action === 're-attempt' ? { re_attempt_date: it.data.re_attempt_date }
       : it.action === 'change_phone' ? { phone: String(it.data.phone) }
       : { name: String(it.data.name).slice(0, 80), address_1: String(it.data.address_1).slice(0, 120), address_2: String(it.data.address_2 || '').slice(0, 120) };
-    if (ndr.courier === 'nimbuspost') { npSend.push({ ndr, action: it.action, data }); continue; }
-    send.push({ ndr, payload: { awb: ndr.awb_number, action: it.action, action_data: data } });
+    if (ndr.courier === 'nimbuspost') { npSend.push({ ndr, action: it.action, data, attempts }); continue; }
+    send.push({ ndr, attempts, payload: { awb: ndr.awb_number, action: it.action, action_data: data } });
   }
   for (let i = 0; i < send.length; i += 100) {
     const chunk = send.slice(i, i + 100);
@@ -382,7 +407,7 @@ async function submit(deps, items, { by }) {
       const ok = a.status === true;
       const rec = { ok, action: s.payload.action, data: s.payload.action_data, message: String(a.message || (ok ? 'submitted' : 'no answer for this AWB')).slice(0, 200), at: new Date(now).toISOString(), by };
       // A refusal is kept too (so the page shows it) but does not block a retry.
-      await deps.store.setJSON(N.recordKey(s.ndr.awb_number), { ...rec, event_date: s.ndr.event_date || null }, { ttl: 30 * 86400 }).catch(() => {});
+      await deps.store.setJSON(N.recordKey(s.ndr.awb_number), { ...rec, event_date: s.ndr.event_date || null, attempts: s.attempts }, { ttl: 30 * 86400 }).catch(() => {});
       results.push({ awb: s.ndr.awb_number, ...rec });
     }
   }
@@ -393,7 +418,7 @@ async function submit(deps, items, { by }) {
     let a;
     try { a = await deps.npNdrAction(s.ndr.awb_number, npBody(s.action, s.data, today)); } catch (e) { a = { ok: false, message: String(e.message || e).slice(0, 200) }; }
     const rec = { ok: !!a.ok, action: s.action, data: s.data, message: String(a.message || '').slice(0, 200), at: new Date(now).toISOString(), by, courier: 'nimbuspost' };
-    await deps.store.setJSON(N.recordKey(s.ndr.awb_number), { ...rec, event_date: s.ndr.event_date || null }, { ttl: 30 * 86400 }).catch(() => {});
+    await deps.store.setJSON(N.recordKey(s.ndr.awb_number), { ...rec, event_date: s.ndr.event_date || null, attempts: s.attempts }, { ttl: 30 * 86400 }).catch(() => {});
     results.push({ awb: s.ndr.awb_number, ...rec });
   }
   return results;
@@ -445,12 +470,13 @@ async function replyOnTickets(deps, rows, results) {
 
 async function cronRun(deps) {
   const settings = await readSettings(deps);
-  const { rows, ai_calls } = await build(deps);
+  const { rows, orders, ai_calls } = await build(deps);
   const ready = rows.filter((r) => r.action && r.auto && !(r.sent && r.sent.ok));
   if (!settings.auto) return { auto: false, ndrs: rows.length, np_ndrs: rows.filter((r) => r.courier === 'nimbuspost').length, ready: ready.length, ai_calls };
-  const results = ready.length ? await submit(deps, ready.map((r) => ({ awb: r.awb, action: r.action, data: r.data })), { by: 'auto' }) : [];
+  const results = ready.length ? await submit(deps, ready.map((r) => ({ awb: r.awb, action: r.action, data: r.data, attempts: r.attempts })), { by: 'auto' }) : [];
   const ticketed = await replyOnTickets(deps, rows, results);
-  return { auto: true, ticket_replies: ticketed, ndrs: rows.length, np_ndrs: rows.filter((r) => r.courier === 'nimbuspost').length, sent: results.filter((r) => r.ok).length, refused: results.filter((r) => !r.ok), ai_calls };
+  const asks = await addressAsk.sendAsks(deps, rows, orders);
+  return { auto: true, ticket_replies: ticketed, address_asked: asks.asked, address_ask_failed: asks.failed, ndrs: rows.length, np_ndrs: rows.filter((r) => r.courier === 'nimbuspost').length, sent: results.filter((r) => r.ok).length, refused: results.filter((r) => !r.ok), ai_calls };
 }
 
 exports.handler = async (event = {}, ctx, depsIn) => {
@@ -484,6 +510,10 @@ exports.handler = async (event = {}, ctx, depsIn) => {
       const { rows, ai_calls, capped, by_awb, np, xb_error } = await build(deps);
       const lastRun = await deps.store.get('last_run', { type: 'json' }).catch(() => null);
       return json(200, { ok: true, settings: await readSettings(deps), rows, ai_calls, capped, by_awb, np, xb_error, last_run: lastRun, reasons: N.REASONS });
+    }
+    if (body.action === 'address_asks') {
+      const { rows, orders } = await build(deps, { aiBudget: 0 });
+      return json(200, { ok: true, enabled: addressAsk.enabled(), ...(await addressAsk.sendAsks(deps, rows, orders, { dryRun: true })) });
     }
     if (body.action === 'settings') {
       const cur = await readSettings(deps);

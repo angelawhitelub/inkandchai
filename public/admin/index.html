@@ -4419,7 +4419,7 @@ function ndrItem(i) {
   const data = action === 're-attempt' ? { re_attempt_date: v('ndrDate') }
     : action === 'change_phone' ? { phone: v('ndrPhone').replace(/\D/g, '').slice(-10) }
     : { name: v('ndrName'), address_1: v('ndrA1'), address_2: v('ndrA2') };
-  return { awb: r.awb, action, data };
+  return { awb: r.awb, action, data, attempts: r.attempts };
 }
 function renderNdr() {
   const counts = {};
@@ -4441,7 +4441,8 @@ function renderNdr() {
     const answers = [a.choice === 'want' ? 'wants it' : a.choice === 'cancel' ? '<b style="color:#e06060;">cancel</b>' : '',
       a.reason === 'nobody_came' ? 'nobody came' : a.reason === 'future_delivery' ? 'later date' : '',
       a.date ? 'date ' + esc(a.date) : '', a.alt ? 'number ' + esc(a.alt) : '',
-      !a.choice && a.state ? 'asked, no answer yet' : ''].filter(Boolean).join(' · ');
+      !a.choice && a.state ? 'asked, no answer yet' : '',
+      r.address_ask ? { asked: 'asked for the full address, no answer yet', answered: 'sent a full address', confirmed: 'says the address is correct', unreachable: 'could not be asked for the address' }[r.address_ask.state] || '' : ''].filter(Boolean).join(' · ');
     const sent = r.sent ? `<div style="margin-top:0.35rem;color:${r.sent.ok ? '#6dbf6d' : '#e06060'};">${r.sent.ok ? '✓ Sent' : '✗ ' + ndrCourier(r) + ' refused'}: ${esc(r.sent.action)} ${esc(JSON.stringify(r.sent.data || {}))} · ${esc(r.sent.message || '')} · ${esc(new Date(r.sent.at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}${r.sent.by === 'auto' ? ' (automatic)' : ''}</div>` : '';
     return `<div class="ndr-card">
       <div style="display:flex;gap:0.6rem;flex-wrap:wrap;align-items:center;">

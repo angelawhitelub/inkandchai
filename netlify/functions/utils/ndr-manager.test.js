@@ -115,7 +115,7 @@ test('submit checks the live list and the data before anything goes out', async 
 });
 
 test('an address problem never gets a plain re-attempt, even when the customer wants it', () => {
-  const d = N.decide({ ndr: ndr({ courier_remarks: 'Long Pincode' }), order: order({ delivery_failed_choice: 'want' }), now: NOW });
+  const d = N.decide({ ndr: ndr({ courier_remarks: 'Wrong Pincode' }), order: order({ delivery_failed_choice: 'want' }), now: NOW });
   assert.equal(d.action, null); assert.equal(d.needs_owner, true);
   // A new number from the customer still goes through.
   assert.equal(N.decide({ ndr: ndr({ courier_remarks: 'Wrong Pincode' }), order: order({ delivery_failed_alt_phone: '9876543210' }), now: NOW }).action, 'change_phone');
@@ -304,4 +304,80 @@ test("courier saying only RTO is allowed stops the hourly retries (Delhivery via
   d2.npNdrAction = async (awb) => { d2.npSent.push(awb); return { ok: false, message: 'Temporary error' }; };
   await fn._lib.cronRun(d2); await fn._lib.cronRun(d2);
   assert.equal(d2.npSent.length, 2);
+});
+
+// ── 22 Dec 2026: failed again the same day; Long Pincode; address question ──
+
+test('failing again later the same day gets a new action (143449612144574, 18 Dec)', async () => {
+  const list = [ndr({ event_date: '2026-12-03', courier_remarks: 'Shipment Misroute', total_attempts: '1' })];
+  const deps = fakeDeps({ auto: true, ndrs: list, orders: [order()] });
+  assert.equal((await fn._lib.cronRun(deps)).sent, 1);
+  assert.equal((await fn._lib.cronRun(deps)).sent, 0, 'same failure, still listed: not sent twice');
+  list[0] = { ...list[0], total_attempts: '2' };               // 9 PM, same date
+  assert.equal((await fn._lib.cronRun(deps)).sent, 1);
+  assert.equal((await fn._lib.cronRun(deps)).sent, 0);
+  // From the admin page, too.
+  list[0] = { ...list[0], total_attempts: '3' };
+  const item = { awb: '143449611670124', action: 're-attempt', data: { re_attempt_date: '2026-12-04' }, attempts: 3 };
+  assert.equal((await fn._lib.submit(deps, [item], { by: 'admin' }))[0].ok, true);
+  assert.match((await fn._lib.submit(deps, [item], { by: 'admin' }))[0].message, /already sent/);
+});
+
+test('records from before the fix: listed again with 2+ attempts means it failed again', () => {
+  const at = '2026-12-02T14:03:00Z'; const later = Date.parse('2026-12-03T06:30:00Z');
+  const again = ndr({ event_date: '2026-12-02', total_attempts: '2' });
+  assert.equal(N.covers({ ok: true, at }, again, later), false);
+  assert.equal(N.covers({ ok: true, at }, again, Date.parse(at) + 60000), true, 'just sent');
+  assert.equal(N.covers({ ok: true, at }, ndr({ total_attempts: '1' }), later), true);
+  assert.equal(N.covers({ ok: true, at, courier: 'nimbuspost' }, again, later), true);
+  assert.equal(N.covers({ ok: true, at, attempts: 2 }, again, later), true);
+  assert.equal(N.covers({ ok: true, at, attempts: 1 }, again, later), false);
+});
+
+test('Long Pincode is the courier being far away: re-attempt, whatever the AI calls it', () => {
+  const d = (o = {}, ai) => N.decide({ ndr: ndr({ courier_remarks: 'Long Pincode', ...o }), order: order(), ai, now: NOW });
+  for (const ai of [undefined, { reason: 'address_issue' }, { reason: 'other' }]) {
+    assert.deepEqual([d({}, ai).action, d({}, ai).auto, d({}, ai).reason], ['re-attempt', true, 'courier_issue']);
+  }
+  assert.equal(d({ total_attempts: '3' }).action, null, 'still three attempts');
+  assert.equal(d({}, { reason: 'address_issue', customer_wants: 'cancel' }).action, null);
+  const wrong = N.decide({ ndr: ndr({ courier_remarks: 'Wrong Pincode' }), order: order(), now: NOW });
+  assert.deepEqual([wrong.action, wrong.needs_owner], [null, true]);
+});
+
+test('address question: off by default, asked once, reply becomes a new address for the owner', async () => {
+  const A = require('./ndr-address-ask');
+  const o = order({ customer_email: 'asha@example.com', customer_address: 'Mubarak avenue, AHMEDABAD, GUJARAT, 380001' });
+  const deps = fakeDeps({ auto: true, ndrs: [ndr({ courier_remarks: 'Wrong Pincode' })], orders: [o] });
+  const out = { wa: [], mail: [] };
+  Object.assign(deps, { isOptedOut: async () => false, sendTemplate: async (m) => { out.wa.push(m); return { ok: true }; }, sendText: async () => ({ ok: true }), sendEmail: async (m) => { out.mail.push(m); return { ok: true }; }, logMessage: async () => {} });
+  const keep = { ...process.env };
+  try {
+    process.env.WHATSAPP_NDR_ADDRESS_TEMPLATE = 'ndr_address';
+    delete process.env.NDR_ADDRESS_ASK;
+    await fn._lib.cronRun(deps);
+    assert.deepEqual([out.wa.length, out.mail.length], [0, 0]);
+    process.env.NDR_ADDRESS_ASK = 'on';
+    deps.now = () => Date.parse('2026-12-03T17:30:00Z');       // 11 PM IST
+    await fn._lib.cronRun(deps); assert.equal(out.wa.length, 0, 'never at night');
+    deps.now = () => NOW;
+    assert.equal((await fn._lib.cronRun(deps)).address_asked, 1);
+    assert.deepEqual(out.wa[0].params, ['Asha', 'IC-1', 'Mubarak avenue, AHMEDABAD, GUJARAT, 380001']);
+    assert.match(out.mail[0].html, /wa\.me\/919217175546/);
+    await fn._lib.cronRun(deps); assert.equal(out.wa.length, 1);
+
+    const open = await A.findOpen('+91 98111 22233', deps);
+    assert.equal(open.order, 'IC-1');
+    assert.equal(await A.handleReply('when will it come?', open, deps), null, 'the assistant answers');
+    assert.match(await A.handleReply('My address for order IC-1 is: 14 Mubarak Avenue, near Jama Masjid, Paldi', open, deps), /noted this address[\s\S]*14 Mubarak Avenue, near Jama Masjid, Paldi, AHMEDABAD, GUJARAT, 380001/);
+    assert.equal(await A.findOpen('9811122233', deps), null);
+    const { rows } = await fn._lib.build(deps);
+    assert.deepEqual([rows[0].action, rows[0].auto, rows[0].address_ask.state], ['change_address', false, 'answered']);
+    assert.match(rows[0].data.address_1, /^14 Mubarak Avenue/);
+    assert.equal((await fn._lib.cronRun(deps)).sent, 0, 'a new address waits for the owner');
+
+    await A.handleReply(A.BUTTON_CORRECT, open, deps);
+    const again = (await fn._lib.build(deps)).rows[0];
+    assert.deepEqual([again.action, again.auto], ['re-attempt', true]);
+  } finally { process.env = keep; }
 });
