@@ -3,6 +3,7 @@
  *
  *   GET  ?status=needs_reply|replied|active|waiting|closed|all&q=…   → { tickets, counts }
  *        needs_reply (default) = unresolved and no staff reply since the customer last wrote
+ *        &counts=1 leaves the tickets out (the badge asks every 3 minutes)
  *   GET  ?id=<uuid>                              → { ticket, events, order }
  *   GET  ?evidence=<uuid>&i=<n>                  → the n-th attached file, streamed
  *   POST { action:'reply',  id, message, status? }     emails the customer
@@ -99,6 +100,7 @@ async function list(deps, q, now) {
     if (t.status === 'open' && !t.first_response_at) counts.unanswered += 1;
   }
   const status = BUCKETS[q.status] ? String(q.status) : 'needs_reply';
+  if (q.counts) return json(200, { tickets: [], counts, bucket: status });
   const needle = String(q.q || '').trim().toLowerCase();
   let rows = all.filter(BUCKETS[status]);
   if (needle) {

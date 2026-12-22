@@ -4536,6 +4536,47 @@ const TK_STATUS = { open: 'Open', in_progress: 'In progress', waiting_customer: 
 const TK_COLOUR = { open: '#c98a36', in_progress: '#3f7fc4', waiting_customer: '#8a7a62', closed: '#5d9b55' };
 let tkOpenId = null;
 
+// Read-only ticket calls. Owner, 22 Dec 2026: "stuck at loading ticket". On a
+// poor line one request can hang for a minute while the next goes straight
+// through, so ask again after a few seconds, use whichever answers first and
+// give up with a message. GET only: a reply must never be sent twice.
+function tkGet(url, { again = [5000, 12000], giveUp = 30000, onSlow } = {}) {
+  return new Promise((resolve, reject) => {
+    const asked = [], timers = [];
+    let done = false, failed = 0, last = null;
+    const finish = (settle, value) => {
+      if (done) return;
+      done = true;
+      timers.forEach(clearTimeout);
+      asked.forEach((a) => a.abort());
+      settle(value);
+    };
+    const ask = async (retry) => {
+      if (done || asked.length > again.length) return;
+      const stop = new AbortController();
+      asked.push(stop);
+      if (retry && onSlow) onSlow();
+      try {
+        // Without cookies the browser uses a separate connection, so a retry is
+        // not stuck behind the stalled one. The signed token still identifies us.
+        const res = retry && adminToken
+          ? await fetch(url, { signal: stop.signal, credentials: 'omit' })
+          : await adminFetch(url, { signal: stop.signal });
+        const data = await res.json().catch(() => null);
+        if (res.ok && data) return finish(resolve, data);
+        last = new Error((data && data.error) || 'HTTP ' + res.status);
+        if (!retry && res.status >= 400 && res.status < 500) return finish(reject, last);
+      } catch (e) { last = e; }
+      failed += 1;
+      if (done || failed < asked.length) return;
+      if (asked.length > again.length) finish(reject, last); else ask(true);
+    };
+    again.forEach((ms) => timers.push(setTimeout(() => ask(true), ms)));
+    timers.push(setTimeout(() => finish(reject, new Error('no answer after ' + giveUp / 1000 + ' seconds. The internet connection to the website is slow right now.')), giveUp));
+    ask(false);
+  });
+}
+
 function tkWhen(iso) { return iso ? new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : ''; }
 function tkHours(iso) { return (new Date(iso).getTime() - Date.now()) / 3600000; }
 
@@ -4616,11 +4657,12 @@ async function tkAiPreview(btn) {
 
 async function tkSuggest(btn) {
   const orig = btn.textContent; btn.disabled = true; btn.textContent = 'Thinking…';
+  const id = tkOpenId;
   try {
-    const res = await adminFetch(TK_API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'suggest', id: tkOpenId }) });
+    const res = await adminFetch(TK_API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'suggest', id }) });
     const d = await res.json();
     if (!res.ok || d.ok === false) throw new Error(d.error || res.status);
-    await openTicket(tkOpenId);
+    if (tkOpenId === id) await openTicket(id);
   } catch (e) { btn.disabled = false; btn.textContent = orig; alert('Could not get a suggestion: ' + e.message); }
 }
 
@@ -4643,7 +4685,7 @@ async function refreshTicketBadge() {
   const b = document.getElementById('ticketsBadge');
   if (!b || !(adminToken || adminKey || adminCookieSession)) return;
   try {
-    const res = await adminFetch(TK_API + '?status=needs_reply');
+    const res = await adminFetch(TK_API + '?status=needs_reply&counts=1');
     const data = await res.json();
     if (!res.ok || !data.counts) return;
     const n = data.counts.needs_reply != null ? data.counts.needs_reply : data.counts.active;
@@ -5622,11 +5664,26 @@ function tkSortChanged() {
   if (tkLoaded) renderTicketList();
 }
 
-async function loadTickets() {
+let tkListTurn = 0, tkOpenTurn = 0;   // only the latest request may draw
+let tkListAt = 0;                     // when the list on screen was read; 0 = out of date
+
+// Back to the list already on screen at once; read it again behind it when it is old.
+function tkBack() {
+  if (!tkLoaded) { loadTickets(); return; }
+  tkOpenId = null;
+  tkOpenTurn += 1;
+  document.getElementById('tkDetail').style.display = 'none';
+  document.getElementById('tkList').style.display = '';
+  if (Date.now() - tkListAt > 120000) loadTickets({ keep: true });
+}
+
+async function loadTickets({ keep = false } = {}) {
   const list = document.getElementById('tkList');
   const msg = document.getElementById('tkMsg');
   const counts = document.getElementById('tkCounts');
   if (!list) return;
+  const turn = ++tkListTurn;
+  tkOpenTurn += 1;
   tkOpenId = null;
   document.getElementById('tkDetail').style.display = 'none';
   list.style.display = '';
@@ -5635,12 +5692,13 @@ async function loadTickets() {
   if (status === 'customer_replied') { const so = document.getElementById('tkSort'); if (so) so.value = 'customer'; }
   const q = document.getElementById('tkSearch').value.trim();
   msg.style.color = 'var(--cream-dim)';
-  msg.textContent = 'Loading…';
-  list.innerHTML = '';
+  msg.textContent = keep ? 'Refreshing…' : 'Loading…';
+  if (!keep) { list.innerHTML = ''; tkLoaded = null; }
   try {
-    const res = await adminFetch(TK_API + '?status=' + encodeURIComponent(status) + (q ? '&q=' + encodeURIComponent(q) : ''));
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+    const data = await tkGet(TK_API + '?status=' + encodeURIComponent(status) + (q ? '&q=' + encodeURIComponent(q) : ''), {
+      again: [9000, 20000], giveUp: 45000, onSlow: () => { if (turn === tkListTurn) msg.textContent = 'The connection is slow. Asking again…'; },
+    });
+    if (turn !== tkListTurn) return;
     if (data.table_missing) {
       counts.textContent = '';
       msg.style.color = 'var(--orange)';
@@ -5660,12 +5718,14 @@ async function loadTickets() {
     const b = document.getElementById('ticketsBadge');
     if (b) { b.textContent = c.needs_reply; b.style.background = c.overdue ? '#c93636' : '#c98a36'; b.style.display = c.needs_reply ? 'inline-block' : 'none'; }
     tkLoadAiBar();
-    if (!data.tickets.length) { tkLoaded = null; msg.textContent = q ? 'No tickets match that search.' : 'No tickets here.'; return; }
+    tkListAt = Date.now();
+    if (!data.tickets.length) { tkLoaded = null; list.innerHTML = ''; msg.textContent = q ? 'No tickets match that search.' : 'No tickets here.'; return; }
     tkLoaded = data.tickets;
     renderTicketList();
   } catch (e) {
+    if (turn !== tkListTurn) return;
     msg.style.color = '#e06060';
-    msg.textContent = 'Could not load tickets: ' + e.message;
+    msg.textContent = (keep ? 'Could not refresh the list: ' : 'Could not load tickets: ') + e.message + ' Press Reload to try again.';
   }
 }
 
@@ -5699,19 +5759,31 @@ function renderTicketList() {
   }
 }
 
-async function openTicket(id) {
+// Shows what the list already knows at once; the conversation follows.
+async function openTicket(id, note) {
   const box = document.getElementById('tkDetail');
+  const turn = ++tkOpenTurn;
   tkOpenId = id;
   document.getElementById('tkList').style.display = 'none';
   box.style.display = '';
-  box.innerHTML = '<div style="color:var(--cream-dim);font-size:0.98rem;">Loading ticket…</div>';
+  const t = (tkLoaded || []).find((x) => x.id === id);
+  box.innerHTML = '<button class="btn-outline" onclick="tkBack()" style="margin-bottom:.8rem;">← All tickets</button>'
+    + (note ? '<div style="color:#6dbf6d;font-size:0.98rem;margin-bottom:.6rem;">' + esc(note) + '</div>' : '')
+    + (t ? '<div class="tk-card" style="border:1px solid var(--border);border-radius:14px;padding:1.1rem 1.2rem;margin-bottom:.8rem;">'
+      + '<h3 style="margin:0;font-size:1.22rem;color:var(--gold);">' + esc(t.ticket_no) + ' — ' + esc(t.category_label) + '</h3>'
+      + '<div style="font-size:0.95rem;margin-top:.5rem;">' + esc(t.customer_name || t.customer_email || t.customer_phone || '') + ' · ' + esc(tkOrderLabel(t)) + '</div>'
+      + (t.order ? '<div style="margin-top:.4rem;">' + tkStageChip(t.order) + '</div>' : '')
+      + '<div style="font-size:1rem;margin-top:.5rem;">' + esc(t.preview) + (t.preview && t.preview.length >= 140 ? '…' : '') + '</div></div>' : '')
+    + '<div id="tkOpening" role="status" style="color:var(--cream-dim);font-size:0.98rem;">Loading the conversation…</div>';
+  const line = document.getElementById('tkOpening');
   try {
-    const res = await adminFetch(TK_API + '?id=' + encodeURIComponent(id));
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
-    renderTicketDetail(data);
+    const data = await tkGet(TK_API + '?id=' + encodeURIComponent(id), {
+      onSlow: () => { if (turn === tkOpenTurn) line.textContent = 'The connection is slow. Asking again…'; },
+    });
+    if (turn === tkOpenTurn) renderTicketDetail(data);
   } catch (e) {
-    box.innerHTML = '<div style="color:#e06060;font-size:0.98rem;">Could not open the ticket: ' + esc(e.message) + ' <button class="btn-outline" onclick="loadTickets()">← Back</button></div>';
+    if (turn !== tkOpenTurn) return;
+    line.innerHTML = '<span style="color:#e06060;">Could not load the conversation: ' + esc(e.message) + '</span> <button class="btn-outline" onclick="openTicket(tkOpenId)">Try again</button>';
   }
 }
 
@@ -5760,7 +5832,7 @@ function renderTicketDetail(d) {
       + '<span style="font-size:0.8rem;color:var(--cream-dim);">' + (sg.sent_at ? 'Sent automatically ' + esc(new Date(sg.sent_at).toLocaleString('en-IN')) : sg.auto_ok ? 'Safe for an automatic reply' : 'Needs a person: ' + esc(sg.auto_why || '')) + ' · check it before sending</span></div></div>'
     : (t.needs_reply ? '<div style="margin-top:1rem;"><button class="btn-outline" onclick="tkSuggest(this)">🤖 Suggest a reply</button></div>' : '');
   box.innerHTML =
-    '<button class="btn-outline" onclick="loadTickets()" style="margin-bottom:.8rem;">← All tickets</button>'
+    '<button class="btn-outline" onclick="tkBack()" style="margin-bottom:.8rem;">← All tickets</button>'
     + '<div class="tk-card" style="border:1px solid var(--border);border-radius:14px;padding:1.1rem 1.2rem;">'
     +   '<div style="display:flex;justify-content:space-between;gap:.8rem;flex-wrap:wrap;align-items:center;">'
     +     '<h3 style="margin:0;font-size:1.22rem;color:var(--gold);">' + esc(t.ticket_no) + ' — ' + esc(t.category_label) + '</h3>'
@@ -5827,15 +5899,19 @@ async function tkOpenEvidence(node) {
 async function tkAct(action, payload, btn) {
   const msg = document.getElementById('tkDetailMsg');
   const orig = btn ? btn.textContent : '';
+  const id = tkOpenId;
   if (btn) { btn.disabled = true; btn.textContent = '…'; }
   try {
-    const res = await adminFetch(TK_API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, id: tkOpenId, ...payload }) });
+    const res = await adminFetch(TK_API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, id, ...payload }) });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || data.ok === false) throw new Error(data.error || ('HTTP ' + res.status));
-    await openTicket(tkOpenId);
+    const done = action === 'reply' ? (data.emailed ? 'Reply sent and emailed to the customer.' : 'Reply saved (the customer has no email on file).') : 'Done.';
+    tkListAt = 0;
     refreshTicketBadge();
+    if (tkOpenId !== id) return;
+    await openTicket(id, done);
     const m = document.getElementById('tkDetailMsg');
-    if (m) { m.style.color = '#6dbf6d'; m.textContent = action === 'reply' ? (data.emailed ? 'Reply sent and emailed to the customer.' : 'Reply saved (the customer has no email on file).') : 'Done.'; }
+    if (m && tkOpenId === id) { m.style.color = '#6dbf6d'; m.textContent = done; }
   } catch (e) {
     if (btn) { btn.disabled = false; btn.textContent = orig; }
     if (msg) { msg.style.color = '#e06060'; msg.textContent = e.message; }

@@ -526,6 +526,9 @@ test('admin: most urgent first, and evidence is served only from the ticket own 
   assert.deepEqual(list.tickets.map((t) => t.order_id), ['o3', 'o2', 'o1', 'o4']);
   assert.equal(list.tickets[0].overdue, true);
   assert.equal(list.counts.overdue, 1);
+  // The badge asks for the numbers only.
+  const badge = JSON.parse((await call({ status: 'active', counts: '1' })).body);
+  assert.deepEqual([badge.tickets, badge.counts], [[], list.counts]);
 
   const id = s.db.tables.support_tickets[3].id;
   const ok = await call({ evidence: id, i: '0' });
