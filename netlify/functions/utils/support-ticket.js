@@ -82,6 +82,14 @@ function ownerEmail(env = process.env) {
   return String(env.SUPPORT_TICKET_EMAIL || OWNER_EMAIL_DEFAULT).trim();
 }
 
+// Staff who also get the "New ticket" email (owner, 23 Dec 2026). A Worker secret,
+// comma-separated: this repository is public, so no staff address belongs in it.
+function newTicketCopies(env = process.env) {
+  const owner = ownerEmail(env).toLowerCase();
+  return [...new Set(String(env.SUPPORT_TICKET_COPY_EMAILS || '').split(/[\s,;]+/).map((e) => e.trim().toLowerCase()))]
+    .filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e) && e !== owner);
+}
+
 // ── Identity ───────────────────────────────────────────────────────────────
 
 const TICKET_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no 0/O/1/I/L
@@ -447,7 +455,7 @@ module.exports = {
   OWNER_EMAIL_DEFAULT, RESPOND_HOURS, RESOLVE_HOURS, DELAY_REPEAT_HOURS, MAX_DELAY_NOTICES, REOPEN_WINDOW_DAYS,
   MAX_OPEN_PER_ORDER, MIN_MESSAGE, MAX_MESSAGE, MAX_FILES_PER_SUBMISSION, MAX_FILES_PER_TICKET,
   CATEGORIES, CATEGORY_BY_ID, STATUSES, STATUS_LABEL, ACTIVE, EVIDENCE_TYPES,
-  ownerEmail, newTicketNo, normTicketNo, contactMatches, cleanOrderId, parseNewTicket, parseGeneralTicket, parseFileMetas, cleanFileName,
+  ownerEmail, newTicketCopies, newTicketNo, normTicketNo, contactMatches, cleanOrderId, parseNewTicket, parseGeneralTicket, parseFileMetas, cleanFileName,
   enquiryOrderId, isEnquiry, orderOf,
   evidenceKey, isEvidenceKeyFor, evidenceKind, slaDates, delayNoticeDue, ownerNudgeDue, isOverdue, canReopen,
   publicTicket, fmtWhen,

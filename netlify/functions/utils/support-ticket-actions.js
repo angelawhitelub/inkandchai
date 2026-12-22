@@ -95,6 +95,17 @@ async function tellOwner(deps, mail) {
   return safe('owner email', () => deps.sendEmail({ to: deps.ownerEmail, subject: mail.subject, html: mail.html, attachments: mail.attachments }));
 }
 
+// A new ticket goes to the owner and to the staff listed for it, one email each
+// so nobody sees another's address and one failure does not stop the rest.
+async function tellTeamNewTicket(deps, mail) {
+  const copies = deps.newTicketCopies || [];
+  const [, ...sent] = await Promise.all([
+    tellOwner(deps, mail),
+    ...copies.map((to) => safe('staff email', () => deps.sendEmail({ to, subject: mail.subject, html: mail.html }))),
+  ]);
+  if (copies.length) console.log(`[support-ticket] new ticket emailed to ${sent.filter((r) => r && r.ok).length} of ${copies.length} staff`);
+}
+
 // ── Customer: open a ticket ────────────────────────────────────────────────
 
 // One new ticket per connection per window (owner, 25 Oct 2026). Counted by
@@ -191,7 +202,7 @@ async function createTicket(deps, body, { ipHash = null } = {}) {
 
   await Promise.all([
     sendBoth(deps, { to: ticket.customer_email, mail: T.customerConfirmation(ticket), wa: { phone: ticket.customer_phone, ...T.customerWhatsApp('received', ticket) } }),
-    tellOwner(deps, T.ownerNewTicket(ticket, order)),
+    tellTeamNewTicket(deps, T.ownerNewTicket(ticket, order)),
   ]);
 
   return ok({ ticket_no: ticket.ticket_no, respond_by: ticket.respond_by, due_at: ticket.due_at, uploads, evidence_error: evidenceError });
@@ -249,7 +260,7 @@ async function createGeneralTicket(deps, body, { ipHash = null } = {}) {
   await addEvent(deps, ticket.id, { actor: 'customer', kind: 'created', body: message });
   await Promise.all([
     sendBoth(deps, { to: ticket.customer_email, mail: T.customerConfirmation(ticket), wa: { phone: ticket.customer_phone, ...T.customerWhatsApp('received', ticket) } }),
-    tellOwner(deps, T.ownerNewTicket(ticket, null)),
+    tellTeamNewTicket(deps, T.ownerNewTicket(ticket, null)),
   ]);
   return ok({ ticket_no: ticket.ticket_no, respond_by: ticket.respond_by, due_at: ticket.due_at, uploads: [] });
 }

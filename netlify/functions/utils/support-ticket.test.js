@@ -641,3 +641,27 @@ test('the short code never confirms an order to a stranger, and the date alone g
   assert.equal(date.status, 404);
   assert.match(date.body.error, /order date/);
 });
+
+// Owner, 23 Dec 2026: a new staff member also gets the "New ticket" email.
+test('staff copies: a cleaned list, never the owner twice', () => {
+  const env = { SUPPORT_TICKET_EMAIL: 'owner@example.test', SUPPORT_TICKET_COPY_EMAILS: ' Staff@example.test, owner@example.test;staff@example.test\nnot-an-email ' };
+  assert.deepEqual(T.newTicketCopies(env), ['staff@example.test']);
+  assert.deepEqual(T.newTicketCopies({}), []);
+});
+
+test('a new ticket reaches the owner and the staff, each on their own; one failure does not stop the rest', async () => {
+  const s = setup();
+  s.deps.newTicketCopies = ['down@example.test', 'staff@example.test'];
+  const send = s.deps.sendEmail;
+  s.deps.sendEmail = async (m) => { if (m.to === 'down@example.test') throw new Error('mail down'); return send(m); };
+  const r = await A.createTicket(s.deps, valid());
+  assert.equal(r.status, 200);
+  const alert = s.mails.filter((m) => /New ticket/.test(m.subject));
+  assert.deepEqual(alert.map((m) => m.to).sort(), [T.OWNER_EMAIL_DEFAULT, 'staff@example.test'].sort());
+  assert.equal(alert[0].html, alert[1].html);
+  // Later messages on the ticket stay with the owner.
+  const before = s.mails.length;
+  await A.customerReply(s.deps, { ticket_no: r.body.ticket_no, contact: ORDER.customer_email, message: 'Any news on my order please?' });
+  assert.ok(s.mails.length > before);
+  assert.ok(!s.mails.slice(before).some((m) => m.to === 'staff@example.test'));
+});

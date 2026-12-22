@@ -20,6 +20,7 @@ function realDeps(env = process.env) {
     sendWhatsApp: (m) => require('./whatsapp').sendWhatsApp(m),
     whatsappOn: whatsappOn(env),
     ownerEmail: T.ownerEmail(env),
+    newTicketCopies: T.newTicketCopies(env),
     r2: {
       configured: r2EbookConfigured(env),
       // The bucket has no public base; the placeholder only satisfies the signer
