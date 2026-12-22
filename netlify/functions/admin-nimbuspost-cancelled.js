@@ -167,7 +167,7 @@ exports.handler = async (event) => {
       shipped_at: o.shipped_at,
       amount_inr: amount,
       advance_inr: advance,
-      payment: repl ? 'Replacement' : (prepaid ? (String(o.razorpay_payment_id).startsWith('pay_') ? 'Razorpay' : 'PhonePe') : 'COD'),
+      payment: repl ? 'Replacement' : (prepaid ? require('./utils/cashfree').gatewayLabel(o) : 'COD'),
       prepaid,
       is_replacement: repl,
       refund_due_inr: refundDue,

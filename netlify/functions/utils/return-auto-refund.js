@@ -139,7 +139,7 @@ async function handleReturnAwbDelivered(supabase, awb, { on = 'delivered' } = {}
       refund_status: 'manual_refund_pending',
       return_delivered_at: ret.return_delivered_at || new Date().toISOString(),
     }).eq('id', ret.id).eq('refund_status', 'refunding');
-    await ownerAlert(`📦 Return received — refund waiting for your OK\nOrder: ${oid}\nRefund due: ₹${amountRs.toLocaleString('en-IN')} (${paymentId.startsWith('pay_') ? 'Razorpay' : 'PhonePe'})\nCheck the books, then press 💸 Refund in admin → Returns. Nothing has been paid.`);
+    await ownerAlert(`📦 Return received — refund waiting for your OK\nOrder: ${oid}\nRefund due: ₹${amountRs.toLocaleString('en-IN')} (${require('./cashfree').gatewayLabel(paymentId)})\nCheck the books, then press 💸 Refund in admin → Returns. Nothing has been paid.`);
     return { matched: true, refunded: false, held: true };
   }
 
@@ -216,7 +216,7 @@ async function payReturnByPhonePe(supabase, ret, order, deps = {}) {
     await supabase.from('return_requests').update({
       refund_status: 'refunded', refunded_at: now(), refund_ref: refundRef,
     }).eq('id', ret.id);
-    await alert(`✅ Return refund issued\nOrder: ${oid}\n₹${amountRs} refunded to the customer's PhonePe payment (${refundRef}, ${state || 'accepted'}).`);
+    await alert(`✅ Return refund issued\nOrder: ${oid}\n₹${amountRs} refunded to the customer's ${require('./cashfree').gatewayLabel(order)} payment (${refundRef}, ${state || 'accepted'}).`);
     // The customer hears once PhonePe says COMPLETED, with the bank UTR, the
     // same rule as every other refund. PENDING (the usual first answer) is told
     // by phonepe-webhook, or by the hourly syncReturnRefunds if that is missed.
@@ -257,7 +257,7 @@ async function payReturnByPhonePe(supabase, ret, order, deps = {}) {
   try { res = await issue({ displayId, amountPaise, attempt }); }
   catch (e) { res = { ok: false, error: e.message }; }
   const refundRef = res.merchantRefundId || `REFUND-${displayId}-A${attempt}`;
-  if (!res.ok) return manual(`PhonePe: ${res.error || 'refused'}`, refundRef);
+  if (!res.ok) return manual(`${require('./cashfree').gatewayLabel(order)}: ${res.error || 'refused'}`, refundRef);
   return paid(refundRef, res.state, res.data);
 }
 

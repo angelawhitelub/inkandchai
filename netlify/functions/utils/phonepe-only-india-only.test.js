@@ -22,12 +22,14 @@ const call = async (name, body) => {
   return { status: r.statusCode, code: JSON.parse(r.body).code, error: JSON.parse(r.body).error };
 };
 
-test('checkout offers PhonePe and COD, no Razorpay and no country picker', () => {
+test('checkout offers PhonePe first and COD, no Razorpay and no country picker', () => {
   const html = read('public/checkout/index.html');
   assert.match(html, /name="payMethod" value="phonepe" checked/);
   assert.doesNotMatch(html, /value="razorpay"|checkout\.razorpay\.com|RAZORPAY_KEY_ID|doRazorpay/);
   assert.doesNotMatch(html, /id="ch-country"|src="\/js\/intl-countries/);
-  assert.match(html, /async function doPhonePe\(/);
+  assert.match(html, /async function doOnlinePay\(/);
+  // Cashfree is hidden until the server offers it (cashfree-create-order).
+  assert.match(html, /id="payCashfree" style="display:none;"/);
   assert.match(html, /async function doCOD\(/);
   assert.match(html, /We currently deliver within India only/);
 });

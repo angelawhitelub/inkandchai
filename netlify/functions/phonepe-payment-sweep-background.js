@@ -37,6 +37,7 @@ const { createClient } = require('@supabase/supabase-js');
 const { sendEmail } = require('./utils/email');
 const { requireAdmin } = require('./utils/admin-auth');
 const { getStore } = require('@netlify/blobs');
+const cashfree = require('./utils/cashfree');
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -112,9 +113,9 @@ function digestHtml(found, atRisk) {
   return `
     <div style="background:#0d0b08;color:#f0e8d8;font-family:Georgia,serif;max-width:720px;margin:0 auto;padding:32px;">
       <h1 style="color:#c9a84c;font-size:22px;font-weight:400;margin-bottom:4px;">Ink &amp; Chai</h1>
-      <h2 style="color:#f0e8d8;font-size:18px;font-weight:400;">PhonePe payments recovered</h2>
+      <h2 style="color:#f0e8d8;font-size:18px;font-weight:400;">Online payments recovered</h2>
       <p style="color:#a09080;line-height:1.7;font-size:14px;">
-        ${found.length} order${found.length === 1 ? ' was' : 's were'} paid on PhonePe but recorded here as unpaid.
+        ${found.length} order${found.length === 1 ? ' was' : 's were'} paid online but recorded here as unpaid.
         The payment has now been written to the order.
       </p>
       ${atRisk.length ? `
@@ -205,10 +206,16 @@ exports.handler = async (event) => {
     checked++;
     let data = {};
     try {
-      const res = await fetch(`${HOST()}/pg/checkout/v2/order/${encodeURIComponent(o.razorpay_order_id)}/status`,
-        { headers: { Authorization: 'O-Bearer ' + token } });
-      if (res.status === 404) continue;          // no PhonePe order — a genuine COD order
-      data = await res.json().catch(() => ({}));
+      if (cashfree.gatewayOf(o) === 'cashfree') {
+        const cr = await cashfree.getOrderStatus(o.razorpay_order_id);
+        if (!cr.ok) continue;
+        data = cr.data;
+      } else {
+        const res = await fetch(`${HOST()}/pg/checkout/v2/order/${encodeURIComponent(o.razorpay_order_id)}/status`,
+          { headers: { Authorization: 'O-Bearer ' + token } });
+        if (res.status === 404) continue;          // no PhonePe order — a genuine COD order
+        data = await res.json().catch(() => ({}));
+      }
     } catch (e) {
       failed++;
       console.error(`[phonepe-sweep] ${o.razorpay_order_id}: ${e.message}`);
@@ -275,7 +282,7 @@ exports.handler = async (event) => {
         to: process.env.STORE_OWNER_EMAIL,
         subject: atRisk.length
           ? `🚨 ${atRisk.length} paid order${atRisk.length === 1 ? '' : 's'} shipping as COD — convert in NimbusPost now`
-          : `✅ ${found.length} PhonePe payment${found.length === 1 ? '' : 's'} recovered`,
+          : `✅ ${found.length} online payment${found.length === 1 ? '' : 's'} recovered`,
         html: digestHtml(found, atRisk),
       });
     } catch (e) { console.error('[phonepe-sweep] digest email failed:', e.message); }

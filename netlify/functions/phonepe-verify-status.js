@@ -29,6 +29,7 @@ const { pushToNimbusOnce } = require('./utils/nimbus-push-once');
 const { generateCardForOrder, redeemScratchCardForOrder } = require('./utils/scratch-cards');
 const { notifyOrderCancelled } = require('./utils/order-cancelled-notification');
 const { notifyPaymentFailed } = require('./utils/payment-failed');
+const { gatewayLabel } = require('./utils/cashfree');
 
 let _tokenCache = { token: null, expiresAt: 0 };
 
@@ -75,7 +76,7 @@ function ownerNotifHtml(order) {
     </tr>`).join('');
   return `
     <div style="background:#0d0b08;color:#f0e8d8;font-family:Georgia,serif;max-width:600px;margin:0 auto;padding:32px;">
-      <h1 style="color:#c9a84c;font-size:22px;font-weight:400;">Ink &amp; Chai — ${isPartial ? '💰 New Partial COD (PhonePe)' : '💳 New PhonePe Payment'}</h1>
+      <h1 style="color:#c9a84c;font-size:22px;font-weight:400;">Ink &amp; Chai — ${isPartial ? `💰 New Partial COD (${gatewayLabel(order)})` : `💳 New ${gatewayLabel(order)} Payment`}</h1>
       <p style="color:#a09080;font-size:12px;margin-bottom:20px;">Order ID: <strong style="color:#c9a84c;">${order.razorpay_order_id || order.id}</strong></p>
       <table style="font-size:14px;line-height:2;color:#f0e8d8;margin-bottom:18px;">
         <tr><td style="color:#a09080;padding-right:18px;">Name</td><td>${order.customer_name || '—'}</td></tr>
@@ -117,8 +118,8 @@ function paidEmailHtml(order) {
       <h2 style="color:#f0e8d8;font-size:20px;font-weight:400;">${isPartial ? '✅ Booking payment received' : '✅ Payment received'}</h2>
       <p style="color:#a09080;line-height:1.8;margin:14px 0;">
         Hi ${order.customer_name?.split(' ')[0] || 'there'}, ${isPartial
-          ? `we received your 10% booking payment of <strong style="color:#c9a84c;">₹${total.toLocaleString('en-IN')}</strong> via PhonePe. Please pay the remaining <strong style="color:#c9a84c;">₹${balance.toLocaleString('en-IN')}</strong> on delivery. Full order value: ₹${fullTotal.toLocaleString('en-IN')}.`
-          : `we received your payment of <strong style="color:#c9a84c;">₹${total.toLocaleString('en-IN')}</strong> via PhonePe. Your books are being packed and we'll email a tracking link as soon as the courier picks them up.`}
+          ? `we received your 10% booking payment of <strong style="color:#c9a84c;">₹${total.toLocaleString('en-IN')}</strong> via ${gatewayLabel(order)}. Please pay the remaining <strong style="color:#c9a84c;">₹${balance.toLocaleString('en-IN')}</strong> on delivery. Full order value: ₹${fullTotal.toLocaleString('en-IN')}.`
+          : `we received your payment of <strong style="color:#c9a84c;">₹${total.toLocaleString('en-IN')}</strong> via ${gatewayLabel(order)}. Your books are being packed and we'll email a tracking link as soon as the courier picks them up.`}
       </p>
       <table style="width:100%;border-collapse:collapse;margin:18px 0;font-size:14px;">
         <thead><tr style="background:#1c1916;">
@@ -172,7 +173,7 @@ async function conversionValue(orderId, capturedPaise) {
   }
 }
 
-async function reconcilePaidOrder(orderId, phonepeTxnId, amount) {
+async function reconcilePaidOrder(orderId, phonepeTxnId, amount, context) {
   try {
     const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
 
@@ -192,6 +193,9 @@ async function reconcilePaidOrder(orderId, phonepeTxnId, amount) {
       // Webhook already handled it — nothing to do
       return;
     }
+    // Already paid and moved on (shipped, refunded…): opening the return link
+    // again must not set it back to "paid".
+    if (existing.razorpay_payment_id && !['pending', 'pending_phonepe', 'pending_partial_phonepe'].includes(existing.status)) return;
 
     const existingMeta = Array.isArray(existing.cart_items) ? existing.cart_items[0]?._payment : null;
     const isPartial = existingMeta?.mode === 'partial_cod' || existing.status === 'pending_partial_phonepe';
@@ -280,8 +284,8 @@ async function reconcilePaidOrder(orderId, phonepeTxnId, amount) {
       await sendEmail({
         to: ownerEmail,
         subject: isPartialFinal
-          ? `💰 Partial COD PhonePe — ₹${paidAmt.toLocaleString('en-IN')} paid · collect ₹${balanceFinal.toLocaleString('en-IN')} — ${order.razorpay_order_id}`
-          : `💳 PhonePe payment received — ${order.razorpay_order_id} · ₹${paidAmt.toLocaleString('en-IN')}`,
+          ? `💰 Partial COD ${gatewayLabel(order)} — ₹${paidAmt.toLocaleString('en-IN')} paid · collect ₹${balanceFinal.toLocaleString('en-IN')} — ${order.razorpay_order_id}`
+          : `💳 ${gatewayLabel(order)} payment received — ${order.razorpay_order_id} · ₹${paidAmt.toLocaleString('en-IN')}`,
         html: ownerNotifHtml(order),
       });
     }
@@ -312,7 +316,24 @@ async function reconcilePaidOrder(orderId, phonepeTxnId, amount) {
   }
 }
 
-exports.handler = async (event, context) => {
+/** The gateway's own answer: { state, amount, orderId, paymentDetails[] }. */
+async function askGateway(gateway, id, host) {
+  if (gateway === 'cashfree') {
+    const r = await require('./utils/cashfree').getOrderStatus(id);
+    if (!r.ok) console.warn(`[cashfree] status ${id}: HTTP ${r.status}`);
+    return r.ok ? r.data : {};
+  }
+  const token = await getAccessToken(host);
+  const res = await fetch(`${host}/pg/checkout/v2/order/${encodeURIComponent(id)}/status`, {
+    headers: { 'Authorization': 'O-Bearer ' + token },
+  });
+  return res.json().catch(() => ({}));
+}
+
+exports.handler = (event, context) => verify(event, context, 'phonepe');
+exports.verify = verify;
+
+async function verify(event, context, gateway) {
   const id = event.queryStringParameters?.id;
   const siteUrl = process.env.SITE_URL || 'https://inkandchai.in';
   const host = process.env.PHONEPE_HOST || 'https://api.phonepe.com/apis';
@@ -322,11 +343,7 @@ exports.handler = async (event, context) => {
   }
 
   try {
-    const token = await getAccessToken(host);
-    const res = await fetch(`${host}/pg/checkout/v2/order/${encodeURIComponent(id)}/status`, {
-      headers: { 'Authorization': 'O-Bearer ' + token },
-    });
-    const data = await res.json().catch(() => ({}));
+    const data = await askGateway(gateway, id, host);
     const state = (data.state || '').toUpperCase();
     // Pull PhonePe txn id + amount if available (used to enrich the row)
     const txnId = data.paymentDetails?.[0]?.transactionId
@@ -337,7 +354,7 @@ exports.handler = async (event, context) => {
 
     if (state === 'COMPLETED') {
       // Safety net: update DB + email if the webhook hasn't arrived yet.
-      await reconcilePaidOrder(id, txnId, amount);
+      await reconcilePaidOrder(id, txnId, amount, context);
       // Carry the order value back in the URL for the Google Ads conversion.
       // The success page used to read it from localStorage, which is empty
       // whenever the customer returns in a different browser context than the
@@ -374,11 +391,11 @@ exports.handler = async (event, context) => {
             .update({ status: 'cancelled' })
             .eq('razorpay_order_id', id);
           await notifyPaymentFailed(supabase, existing, () => notifyOrderCancelled({ ...existing, status: 'cancelled' }, {
-            reason: `PhonePe reported the payment as ${state}. Your order has been cancelled.`,
+            reason: `${gatewayLabel(existing)} reported the payment as ${state}. Your order has been cancelled.`,
             skipRefund: true,     // payment failed — nothing was captured, nothing to refund
             paymentFailed: true,  // don't email the owner about a failed checkout
           }));
-          console.log(`Auto-cancelled order ${id} — PhonePe state: ${state}`);
+          console.log(`Auto-cancelled order ${id} — ${gateway} state: ${state}`);
         }
       } catch (cancelErr) {
         console.error('Failed to auto-cancel order on payment failure:', cancelErr.message);
@@ -387,15 +404,15 @@ exports.handler = async (event, context) => {
 
     return {
       statusCode: 302,
-      headers: { Location: `${siteUrl}/checkout/?failed=1&id=${encodeURIComponent(id)}&code=${encodeURIComponent(state || 'UNKNOWN')}` },
+      headers: { Location: `${siteUrl}/checkout/?failed=1&id=${encodeURIComponent(id)}&code=${encodeURIComponent(data.detail || state || 'UNKNOWN')}` },
       body: '',
     };
   } catch (err) {
-    console.error('PhonePe v2 status error:', err);
+    console.error(`${gateway} status error:`, err);
     return {
       statusCode: 302,
       headers: { Location: `${siteUrl}/checkout/?failed=1&id=${encodeURIComponent(id)}` },
       body: '',
     };
   }
-};
+}

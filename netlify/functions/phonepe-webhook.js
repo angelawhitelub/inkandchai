@@ -36,6 +36,7 @@ const { settleReturnRefundEvent } = require('./utils/return-auto-refund');
 const { pushToNimbusOnce } = require('./utils/nimbus-push-once');
 const { PAYMENT_FAILED_REASON, notifyPaymentFailed } = require('./utils/payment-failed');
 const { isLinkPayment, baseOrderId, settleByPage } = require('./utils/phonepe-link');
+const { gatewayLabel } = require('./utils/cashfree');
 
 const CORS = {
   'Access-Control-Allow-Origin':  '*',
@@ -157,7 +158,7 @@ function ownerNotifHtml(order) {
     </tr>`).join('');
   return `
     <div style="background:#0d0b08;color:#f0e8d8;font-family:Georgia,serif;max-width:600px;margin:0 auto;padding:32px;">
-      <h1 style="color:#c9a84c;font-size:22px;font-weight:400;">Ink &amp; Chai — ${isPartial ? '💰 New Partial COD (PhonePe)' : '💳 New PhonePe Payment'}</h1>
+      <h1 style="color:#c9a84c;font-size:22px;font-weight:400;">Ink &amp; Chai — ${isPartial ? `💰 New Partial COD (${gatewayLabel(order)})` : `💳 New ${gatewayLabel(order)} Payment`}</h1>
       <p style="color:#a09080;font-size:12px;margin-bottom:20px;">Order ID: <strong style="color:#c9a84c;">${order.razorpay_order_id || order.id}</strong></p>
       <table style="font-size:14px;line-height:2;color:#f0e8d8;margin-bottom:18px;">
         <tr><td style="color:#a09080;padding-right:18px;">Name</td><td>${order.customer_name || '—'}</td></tr>
@@ -199,8 +200,8 @@ function paidEmailHtml(order) {
       <h2 style="color:#f0e8d8;font-size:20px;font-weight:400;">${isPartial ? '✅ Booking payment received' : '✅ Payment received'}</h2>
       <p style="color:#a09080;line-height:1.8;margin:14px 0;">
         Hi ${order.customer_name?.split(' ')[0] || 'there'}, ${isPartial
-          ? `we received your 10% booking payment of <strong style="color:#c9a84c;">₹${total.toLocaleString('en-IN')}</strong> via PhonePe. Please pay the remaining <strong style="color:#c9a84c;">₹${balance.toLocaleString('en-IN')}</strong> on delivery.`
-          : `we received your payment of <strong style="color:#c9a84c;">₹${total.toLocaleString('en-IN')}</strong> via PhonePe. Your books are being packed and we'll email a tracking link as soon as the courier picks them up.`}
+          ? `we received your 10% booking payment of <strong style="color:#c9a84c;">₹${total.toLocaleString('en-IN')}</strong> via ${gatewayLabel(order)}. Please pay the remaining <strong style="color:#c9a84c;">₹${balance.toLocaleString('en-IN')}</strong> on delivery.`
+          : `we received your payment of <strong style="color:#c9a84c;">₹${total.toLocaleString('en-IN')}</strong> via ${gatewayLabel(order)}. Your books are being packed and we'll email a tracking link as soon as the courier picks them up.`}
       </p>
       <table style="width:100%;border-collapse:collapse;margin:18px 0;font-size:14px;">
         <thead><tr style="background:#1c1916;">
@@ -239,7 +240,12 @@ exports.handler = async (event) => {
   let body;
   try { body = JSON.parse(event.body); }
   catch { return { statusCode: 200, headers: CORS, body: JSON.stringify({ ignored: 'bad-json' }) }; }
+  return processEvent(body);
+};
+exports.processEvent = processEvent;
 
+/** An event already proved genuine. cashfree-webhook sends its own here too. */
+async function processEvent(body) {
   const eventType = body.event || body.type || '';
   const payload   = body.payload || body.data || body;
   const isRefundEvent = String(eventType).toLowerCase().includes('refund');
@@ -479,8 +485,8 @@ exports.handler = async (event) => {
         await sendEmail({
           to: ownerEmail,
           subject: isPartialNotif
-            ? `💰 Partial COD PhonePe — ₹${paidAmt.toLocaleString('en-IN')} paid · collect ₹${balanceNotif.toLocaleString('en-IN')} — ${order.razorpay_order_id}`
-            : `💳 PhonePe payment received — ${order.razorpay_order_id} · ₹${paidAmt.toLocaleString('en-IN')}`,
+            ? `💰 Partial COD ${gatewayLabel(order)} — ₹${paidAmt.toLocaleString('en-IN')} paid · collect ₹${balanceNotif.toLocaleString('en-IN')} — ${order.razorpay_order_id}`
+            : `💳 ${gatewayLabel(order)} payment received — ${order.razorpay_order_id} · ₹${paidAmt.toLocaleString('en-IN')}`,
           html: ownerNotifHtml(order),
         });
       }
@@ -514,7 +520,7 @@ exports.handler = async (event) => {
     console.error('phonepe-webhook error:', err);
     return { statusCode: 200, headers: CORS, body: JSON.stringify({ ignored: 'internal-error', message: err.message }) };
   }
-};
+}
 
 exports._test = {
   refundMerchantIdFromPayload,

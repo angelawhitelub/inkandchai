@@ -28,6 +28,7 @@ const { coverAndTitleHtml } = require('./utils/order-cover');
 const { requireAdmin } = require('./utils/admin-auth');
 const { notifyOrderCancelled } = require('./utils/order-cancelled-notification');
 const { notifyPaymentFailed } = require('./utils/payment-failed');
+const cashfree = require('./utils/cashfree');
 
 const CORS = {
   'Access-Control-Allow-Origin':  '*',
@@ -83,8 +84,8 @@ function paidEmailHtml(order) {
       <h2 style="color:#f0e8d8;font-size:20px;font-weight:400;">${isPartial ? '✅ Booking payment received' : '✅ Payment received'}</h2>
       <p style="color:#a09080;line-height:1.8;margin:14px 0;">
         Hi ${order.customer_name?.split(' ')[0] || 'there'}, ${isPartial
-          ? `we received your 10% booking payment of <strong style="color:#c9a84c;">₹${total.toLocaleString('en-IN')}</strong> via PhonePe. Please pay the remaining <strong style="color:#c9a84c;">₹${balance.toLocaleString('en-IN')}</strong> on delivery.`
-          : `we received your payment of <strong style="color:#c9a84c;">₹${total.toLocaleString('en-IN')}</strong> via PhonePe.`}
+          ? `we received your 10% booking payment of <strong style="color:#c9a84c;">₹${total.toLocaleString('en-IN')}</strong> via ${cashfree.gatewayLabel(order)}. Please pay the remaining <strong style="color:#c9a84c;">₹${balance.toLocaleString('en-IN')}</strong> on delivery.`
+          : `we received your payment of <strong style="color:#c9a84c;">₹${total.toLocaleString('en-IN')}</strong> via ${cashfree.gatewayLabel(order)}.`}
       </p>
       <table style="width:100%;border-collapse:collapse;margin:18px 0;font-size:14px;">
         <thead><tr style="background:#1c1916;">
@@ -123,10 +124,17 @@ async function reconcileOne(supabase, host, token, orderId) {
   // On COMPLETED → mark partial_cod_pending. On FAILED/CANCELLED → cancel the order.
 
   // Hit PhonePe v2 status endpoint
-  const res = await fetch(`${host}/pg/checkout/v2/order/${encodeURIComponent(orderId)}/status`, {
-    headers: { 'Authorization': 'O-Bearer ' + token },
-  });
-  const data = await res.json().catch(() => ({}));
+  // (or Cashfree, for an order started there; its answer has the same shape)
+  let res, data;
+  if (cashfree.gatewayOf(existing) === 'cashfree') {
+    res = await cashfree.getOrderStatus(orderId);
+    data = res.data || {};
+  } else {
+    res = await fetch(`${host}/pg/checkout/v2/order/${encodeURIComponent(orderId)}/status`, {
+      headers: { 'Authorization': 'O-Bearer ' + token },
+    });
+    data = await res.json().catch(() => ({}));
+  }
   const state = (data.state || '').toUpperCase();
 
   // A lookup that FAILED is not an order that is pending. Without this, a 404
@@ -199,7 +207,7 @@ async function reconcileOne(supabase, host, token, orderId) {
     if (ownerEmail && order) {
       await sendEmail({
         to: ownerEmail,
-        subject: `💳 PhonePe payment received — ${order.razorpay_order_id} · ₹${((order.amount_paise||0)/100).toLocaleString('en-IN')}`,
+        subject: `💳 ${cashfree.gatewayLabel(order)} payment received — ${order.razorpay_order_id} · ₹${((order.amount_paise||0)/100).toLocaleString('en-IN')}`,
         html: paidEmailHtml(order),
       });
     }
@@ -213,7 +221,7 @@ async function reconcileOne(supabase, host, token, orderId) {
     if (CANCELABLE.has(existing.status)) {
       await supabase.from('orders').update({ status: 'cancelled' }).eq('razorpay_order_id', orderId);
       await notifyPaymentFailed(supabase, existing, () => notifyOrderCancelled({ ...existing, status: 'cancelled' }, {
-        reason: `PhonePe reported the payment as ${state}. Your order has been cancelled.`,
+        reason: `${cashfree.gatewayLabel(existing)} reported the payment as ${state}. Your order has been cancelled.`,
         skipRefund: true,     // unpaid/pending order — nothing was captured
         paymentFailed: true,  // don't email the owner about a failed checkout
       }));

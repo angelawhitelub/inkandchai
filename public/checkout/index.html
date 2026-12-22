@@ -661,13 +661,21 @@ gtag('config', 'G-ZPZDFWMDP6');
         <!-- This customer's cashback: applied / waiting for delivery (applyCashbackUi). -->
         <div id="myCashbackNote" class="my-cashback" role="status" style="display:none;"></div>
 
-        <!-- Online payments go through PhonePe only (owner, 22 Dec 2026); COD below -->
+        <!-- Online payments: PhonePe, and Cashfree when it is switched on (cashfree-create-order) -->
         <div class="pay-methods" role="radiogroup" aria-label="Payment method">
           <label class="pay-method active" data-method="phonepe">
             <input type="radio" name="payMethod" value="phonepe" checked/>
             <div class="pay-method-icon" style="background:#5f259f;color:#fff;font-weight:700;">P</div>
             <div class="pay-method-body">
               <div class="pay-method-title">PhonePe <span class="pay-method-badge">Recommended</span></div>
+              <div class="pay-method-sub">UPI · Cards · Wallets · NetBanking</div>
+            </div>
+          </label>
+          <label class="pay-method" data-method="cashfree" id="payCashfree" style="display:none;">
+            <input type="radio" name="payMethod" value="cashfree"/>
+            <div class="pay-method-icon" style="background:#0b7a5b;color:#fff;font-weight:700;">C</div>
+            <div class="pay-method-body">
+              <div class="pay-method-title">Cashfree</div>
               <div class="pay-method-sub">UPI · Cards · Wallets · NetBanking</div>
             </div>
           </label>
@@ -2250,6 +2258,28 @@ function selectedPayMethod() {
   const sel = document.querySelector('input[name="payMethod"]:checked');
   return sel ? sel.value : 'phonepe';
 }
+// Cashfree appears only while the server offers it.
+let _cashfreeOn = false;
+fetch('/.netlify/functions/cashfree-create-order').then(r => (r.ok ? r.json() : {})).then(d => {
+  _cashfreeOn = !!d.enabled;
+  const el = document.getElementById('payCashfree');
+  if (el && _cashfreeOn) el.style.display = '';
+}).catch(() => {});
+
+// Cashfree's page is opened by its own script, loaded only when it is needed.
+let _cashfreeSdk = null;
+function loadCashfree() {
+  if (!_cashfreeSdk) {
+    _cashfreeSdk = new Promise((ok, bad) => {
+      const s = document.createElement('script');
+      s.src = 'https://sdk.cashfree.com/js/v3/cashfree.js';
+      s.onload = () => (typeof Cashfree === 'function' ? ok(Cashfree) : bad(new Error('the payment page could not be loaded')));
+      s.onerror = () => { _cashfreeSdk = null; s.remove(); bad(new Error('the payment page could not be loaded')); };
+      document.head.appendChild(s);
+    });
+  }
+  return _cashfreeSdk;
+}
 document.addEventListener('change', e => {
   if (e.target?.name === 'payMethod') {
     document.querySelectorAll('.pay-method').forEach(m => m.classList.remove('active'));
@@ -2763,7 +2793,7 @@ async function submitOrder(method) {
   await saveAbandonedCheckout('open');
 
   if (method === 'online') {
-    await doPhonePe(addr);
+    await doOnlinePay(addr);
   } else if (method === 'partial') {
     await doPartialPayment(addr);
   } else {
@@ -2797,11 +2827,12 @@ async function doPartialPayment(addr) {
       if (typeof renderSummary === 'function') renderSummary();
     }
   }
-  await doPhonePe(addr, 'partial');
+  await doOnlinePay(addr, 'partial');
 }
 
-// ── PhonePe Standard Checkout ──────────────────────────────────────────────
-async function doPhonePe(addr, paymentMode = 'online') {
+// ── Online payment: PhonePe or Cashfree, whichever is picked ───────────────
+async function doOnlinePay(addr, paymentMode = 'online') {
+  const viaCashfree = _cashfreeOn && selectedPayMethod() === 'cashfree';
   const cart = getCart();
   const totals = orderTotals(cart, 'online');
   const partial = partialPaymentTotals(cart);
@@ -2814,7 +2845,9 @@ async function doPhonePe(addr, paymentMode = 'online') {
     rate: partial.rate,
   } : {};
   try {
-    const res = await fetch('/.netlify/functions/phonepe-create-order', {
+    // Before the order is made, so a blocked script leaves no unpaid order behind.
+    const sdk = viaCashfree ? await loadCashfree() : null;
+    const res = await fetch(viaCashfree ? '/.netlify/functions/cashfree-create-order' : '/.netlify/functions/phonepe-create-order', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -2827,8 +2860,8 @@ async function doPhonePe(addr, paymentMode = 'online') {
       }),
     });
     const data = await res.json();
-    if (!res.ok || !data.success || !data.redirect_url) {
-      throw new Error(data.error || 'Could not start PhonePe checkout');
+    if (!res.ok || !data.success || !(data.redirect_url || data.payment_session_id)) {
+      throw new Error(data.error || 'Could not start the payment');
     }
     // Stash the order value so the conversion on return (post-redirect) has revenue.
     try {
@@ -2841,11 +2874,17 @@ async function doPhonePe(addr, paymentMode = 'online') {
         created_at: Date.now(),
       }));
     } catch(e) {}
-    // PhonePe takes over from here. The webhook + /phonepe-verify-status route
-    // handle confirmation and the redirect back to /checkout/?paid=1&id=…
+    // The gateway takes over from here. Its webhook and *-verify-status handle
+    // confirmation and the redirect back to /checkout/?paid=1&id=…
+    if (viaCashfree) {
+      const r = await sdk({ mode: data.mode }).checkout({ paymentSessionId: data.payment_session_id, redirectTarget: '_self' });
+      if (r && r.error) throw new Error(r.error.message || 'the payment page did not open');
+      return;
+    }
     window.location.href = data.redirect_url;
   } catch (e) {
-    alert('PhonePe checkout failed: ' + e.message + '. Please try again, or choose Cash on Delivery.');
+    const other = viaCashfree ? 'choose PhonePe' : _cashfreeOn ? 'choose Cashfree' : 'choose Cash on Delivery';
+    alert((viaCashfree ? 'Cashfree' : 'PhonePe') + ' checkout failed: ' + e.message + '. Please try again, or ' + other + '.');
     setLoading(false);
   }
 }
@@ -3332,7 +3371,9 @@ function fireConfetti(valuePaise) {
   if (p.get('failed') === '1') {
     try { localStorage.removeItem('iac_google_reviews_pending'); } catch {}
     const code = p.get('code') || '';
-    setTimeout(() => alert('PhonePe payment was cancelled or failed' + (code ? ' (' + code + ')' : '') + '. Please try again or use Cash on Delivery.'), 100);
+    setTimeout(() => alert(code === 'PENDING'
+      ? 'We have not had confirmation of your payment yet. If money has left your account, please do not pay again: we will message you once it is confirmed. If you did not pay, you can try again.'
+      : 'Your online payment was not completed. Please try again or use Cash on Delivery.'), 100);
     history.replaceState({}, '', '/checkout/');
   }
 })();

@@ -63,7 +63,9 @@ async function issuePhonePeRefund({ displayId, amountPaise, attempt = 0 }) {
   // id cannot be reconstructed later, so a refund that completed under it became
   // invisible and the order looked unrefunded forever.
   const merchantRefundId = refundIdForAttempt(displayId, attempt);
-  const refundBody = {
+  const cashfree = require('./cashfree');
+  const viaCashfree = await cashfree.gatewayFor(displayId) === 'cashfree';
+  const refundBody = viaCashfree ? null : {
     merchantRefundId,
     // A link payment (WhatsApp, Pay Later) has its own id at PhonePe.
     originalMerchantOrderId: await require('./phonepe-link').refundOrderId(displayId),
@@ -81,11 +83,13 @@ async function issuePhonePeRefund({ displayId, amountPaise, attempt = 0 }) {
     return { ok: r.ok, status: r.status, data };
   }
 
-  let auth = await getAccessToken(host);
-  let res = await call(auth);
+  let auth = viaCashfree ? null : await getAccessToken(host);
+  let res = viaCashfree
+    ? await cashfree.issueRefund({ orderId: displayId, refundId: merchantRefundId, amountPaise: Math.round(amountPaise) })
+    : await call(auth);
 
   // Warm-Lambda bad-token guard: drop cache and retry once with a fresh token.
-  if (!res.ok && /authorization|unauthori[sz]ed|invalid token/i.test(JSON.stringify(res.data))) {
+  if (!viaCashfree && !res.ok && /authorization|unauthori[sz]ed|invalid token/i.test(JSON.stringify(res.data))) {
     _tokenCache = { authorization: null, expiresAt: 0 };
     auth = await getAccessToken(host);
     res = await call(auth);
@@ -101,7 +105,7 @@ async function issuePhonePeRefund({ displayId, amountPaise, attempt = 0 }) {
 
   const state = String(res.data.state || res.data.status || '').toUpperCase();
   if (state === 'FAILED') {
-    return { ok: false, merchantRefundId, error: res.data.message || 'PhonePe rejected the refund' };
+    return { ok: false, merchantRefundId, error: res.data.message || 'The payment gateway rejected the refund' };
   }
   // PhonePe usually returns PENDING first; the webhook/status API moves it to COMPLETED.
   const nextStatus = state === 'COMPLETED' ? 'refunded' : 'refund_pending';

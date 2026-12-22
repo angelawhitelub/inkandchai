@@ -173,7 +173,7 @@ function refundOnCancel(order, original) {
     const done = require('./prior-refund').priorRefundRs(order);
     return { via: 'manual', amount_rs: done ? Math.max(0, Math.round((rs(order.amount_paise) - done) * 100) / 100) : rs(order.amount_paise), message: `part refunded already${done ? ' (₹' + done + ')' : ''}; refund the rest by hand` };
   }
-  return { via: 'gateway', amount_rs: rs(order.amount_paise), message: String(order.razorpay_payment_id).startsWith('pay_') ? 'Razorpay' : 'PhonePe' };
+  return { via: 'gateway', amount_rs: rs(order.amount_paise), message: require('./cashfree').gatewayLabel(order) };
 }
 
 const moved = (s) => statusImpliesMovement(s) || pickupState(s) === 'moved';

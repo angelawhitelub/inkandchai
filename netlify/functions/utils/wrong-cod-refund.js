@@ -286,7 +286,7 @@ async function performWrongCodRefund({ supabase, order, source = 'unknown', deps
   if (usedAttempt != null) done.refund_attempts = usedAttempt;
   await supabase.from('orders').update(done).eq('id', order.id);
   await notifyOwnerRefund(order, verdict.amountPaise, {
-    provider: pid.startsWith('pay_') ? 'Razorpay' : 'PhonePe',
+    provider: require('./cashfree').gatewayLabel(pid),
     reason: `wrong COD collected on a prepaid order (refunded via ${source})`,
     refundId: ref,
   }).catch(() => {});

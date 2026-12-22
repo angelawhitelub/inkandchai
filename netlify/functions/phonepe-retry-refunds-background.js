@@ -39,6 +39,7 @@ const {
   getRefundStatus, getOrderStatus, refundStateFromOrder, issueRefund, refundUtrFrom,
 } = require('./utils/phonepe-core');
 const { refundOrderId } = require('./utils/phonepe-link');
+const cashfree = require('./utils/cashfree');
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -98,9 +99,11 @@ async function processOrder(supabase, order, force = false, reconcileOnly = fals
   let gatewayRef = order.phonepe_refund_id || null;  // PhonePe's own refundId
   let matchedRefundId = null;
   let refundUtr = order.refund_utr || null;           // bank-visible reference
+  let unsure = '';
+  cashfree.remember(order);   // paid at Cashfree or PhonePe; saves a lookup per call
   for (const rid of knownRefundIds(order)) {
     let s;
-    try { s = await getRefundStatus(rid); } catch (e) { continue; }
+    try { s = await getRefundStatus(rid); } catch (e) { unsure = e.message; continue; }
     const st = s.state || s.data?.state || null;
     if (!st) continue;                        // 400 / not found — id never landed
     if (s.data?.refundId) gatewayRef = s.data.refundId;
@@ -178,6 +181,10 @@ async function processOrder(supabase, order, force = false, reconcileOnly = fals
   if (isManualRefundOnly(order)) {
     return { order: displayId, result: 'rto_manual_only' };
   }
+
+  // An earlier refund could not be checked, so it may have gone through. Sending
+  // another now could pay a part refund twice; the next run asks again.
+  if (unsure) return { order: displayId, result: 'status_unknown', error: unsure };
 
   const attempts = Number(order.refund_attempts) || 0;
   if (!force && attempts >= MAX_ATTEMPTS) return { order: displayId, result: 'max_attempts' };
@@ -367,7 +374,7 @@ exports.handler = async (event) => {
       .filter(o => isPhonePePayment(o.razorpay_payment_id))
       .filter(o => !neverCapturedPayment(o));
 
-      const summary = { scanned: candidates.length, skipped_never_captured: (rows || []).filter(o => isPhonePePayment(o.razorpay_payment_id) && neverCapturedPayment(o)).length, reconciled_completed: 0, retried_completed: 0, retried_pending: 0, retry_failed: 0, retry_error: 0, still_pending: 0, max_attempts: 0, skip_no_amount: 0, reconcile_only: 0, rto_manual_only: 0, never_captured: 0 };
+      const summary = { scanned: candidates.length, skipped_never_captured: (rows || []).filter(o => isPhonePePayment(o.razorpay_payment_id) && neverCapturedPayment(o)).length, reconciled_completed: 0, retried_completed: 0, retried_pending: 0, retry_failed: 0, retry_error: 0, still_pending: 0, max_attempts: 0, skip_no_amount: 0, reconcile_only: 0, rto_manual_only: 0, never_captured: 0, status_unknown: 0 };
     const details = [];
     for (const order of candidates) {
       let r;

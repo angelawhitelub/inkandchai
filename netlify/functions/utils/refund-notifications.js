@@ -74,7 +74,7 @@ function ownerRefundEmailHtml(order, amtPaise, { provider, refundId, state, item
       <tr><td style="color:#a09080;padding-right:16px;">Order</td><td><strong style="color:#c9a84c;">${oid}</strong></td></tr>
       <tr><td style="color:#a09080;padding-right:16px;">Customer</td><td>${order.customer_name || '—'}</td></tr>
       <tr><td style="color:#a09080;padding-right:16px;">Amount</td><td><strong style="color:#6dbf6d;">${amt}</strong></td></tr>
-      <tr><td style="color:#a09080;padding-right:16px;">Via</td><td>${provider || (String(order.razorpay_payment_id||'').startsWith('pay_') ? 'Razorpay' : 'PhonePe')}</td></tr>
+      <tr><td style="color:#a09080;padding-right:16px;">Via</td><td>${provider || require('./cashfree').gatewayLabel(order)}</td></tr>
       ${refundId ? `<tr><td style="color:#a09080;padding-right:16px;">Refund ref</td><td style="font-family:Menlo,Consolas,monospace;">${refundId}</td></tr>` : ''}
       ${covers ? `<tr><td style="color:#a09080;padding-right:16px;">Covers</td><td>${covers}</td></tr>` : ''}
       <tr><td style="color:#a09080;padding-right:16px;">Status</td><td>${stateLabel(state)}</td></tr>
@@ -343,7 +343,7 @@ async function sendRefundInitiated(order, amountPaise, { supabase, state, refund
 
   // Notify the store owner too — same success+dedup gate as the customer, so the
   // owner is emailed exactly once, only when a refund has actually been issued.
-  const ownerProvider = String(order.razorpay_payment_id || '').startsWith('pay_') ? 'Razorpay' : 'PhonePe';
+  const ownerProvider = require('./cashfree').gatewayLabel(order);
   const ownerPromise = notifyOwnerRefund(order, amountPaise, {
     provider: ownerProvider,
     // Prefer the gateway's own reference (PhonePe refundId / Razorpay rfnd_…)

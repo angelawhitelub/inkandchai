@@ -26,6 +26,7 @@ const { refundUtrFrom } = require('./utils/phonepe-core');
 const { requireAdmin } = require('./utils/admin-auth');
 const { keepStatusOnPartial } = require('./utils/prior-refund');
 const { refundIdForAttempt } = require('./utils/refund-id');
+const cashfree = require('./utils/cashfree');
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -78,6 +79,7 @@ async function getAccessToken(host) {
 }
 
 async function getRefundStatus(host, authorization, merchantRefundId) {
+  if (!authorization) return cashfree.getRefundStatus(merchantRefundId);   // a Cashfree order
   const res = await fetch(
     `${host}/pg/payments/v2/refund/${encodeURIComponent(merchantRefundId)}/status`,
     {
@@ -153,7 +155,7 @@ exports.handler = async (event) => {
     }
 
     if (order.status === 'partially_refunded') {
-      return { statusCode: 400, headers: CORS, body: JSON.stringify({ error: 'A partial refund was already issued on this order — issue a remaining-balance refund directly in the PhonePe dashboard.' }) };
+      return { statusCode: 400, headers: CORS, body: JSON.stringify({ error: 'A partial refund was already issued on this order — issue a remaining-balance refund directly in the payment gateway dashboard.' }) };
     }
 
     // Default to what the order is actually owed: a customer who cancelled after
@@ -178,10 +180,13 @@ exports.handler = async (event) => {
     // invisible to every later check and the order looked unrefunded forever.
     const refundAttempt = Math.max(0, Number(order.refund_attempts) || 0);
     const merchantRefundId = refundIdForAttempt(displayId, refundAttempt);
-    const authorization = await getAccessToken(host);
+    // Paid through Cashfree: same rules and records, asked of Cashfree.
+    const viaCashfree = cashfree.gatewayOf(order) === 'cashfree';
+    const gatewayName = cashfree.gatewayLabel(order);
+    const authorization = viaCashfree ? null : await getAccessToken(host);
 
     // A link payment (WhatsApp, Pay Later) has its own id at PhonePe.
-    const phonePeOrderId = await require('./utils/phonepe-link').refundOrderId(displayId, { db: supabase });
+    const phonePeOrderId = viaCashfree ? displayId : await require('./utils/phonepe-link').refundOrderId(displayId, { db: supabase });
     const refundBody = {
       merchantRefundId,
       originalMerchantOrderId: phonePeOrderId,
@@ -190,6 +195,7 @@ exports.handler = async (event) => {
     const refundHeaders = phonePeHeaders(authorization);
 
     async function callRefund(path) {
+      if (viaCashfree) return cashfree.issueRefund({ orderId: displayId, refundId: merchantRefundId, amountPaise });
       const r = await fetch(`${host}${path}`, {
         method: 'POST',
         headers: refundHeaders,
@@ -204,7 +210,7 @@ exports.handler = async (event) => {
     let refundRes = await callRefund('/pg/payments/v2/refund');
     // If PhonePe rejected our auth (e.g. we handed out a cached bad-format token
     // from a warm Lambda), drop the cache and retry once with a fresh token.
-    if (!refundRes.ok && /authorization|unauthori[sz]ed|invalid token/i.test(JSON.stringify(refundRes.data))) {
+    if (!viaCashfree && !refundRes.ok && /authorization|unauthori[sz]ed|invalid token/i.test(JSON.stringify(refundRes.data))) {
       console.warn('PhonePe rejected authorization — clearing token cache and retrying once');
       _tokenCache = { authorization: null, expiresAt: 0 };
       const freshAuth = await getAccessToken(host);
@@ -216,18 +222,18 @@ exports.handler = async (event) => {
       let d; try { d = text ? JSON.parse(text) : {}; } catch { d = { message: text }; }
       refundRes = { ok: r.ok, status: r.status, data: d };
     }
-    if (!refundRes.ok && /api mapping not found/i.test(JSON.stringify(refundRes.data))) {
+    if (!viaCashfree && !refundRes.ok && /api mapping not found/i.test(JSON.stringify(refundRes.data))) {
       console.warn('PhonePe v2 refund returned ApiMappingNotFound, falling back to v1');
       refundRes = await callRefund('/pg/v1/refund');
     }
     const refundData = refundRes.data;
-    console.log('PhonePe refund response:', refundRes.status, JSON.stringify(refundData).slice(0, 400));
+    console.log(`${gatewayName} refund response:`, refundRes.status, JSON.stringify(refundData).slice(0, 400));
 
     // ── DIAGNOSTIC: if refund was rejected for auth, test the SAME token against
     // a read-only order-status call. If that succeeds, the token is valid and the
     // problem is refund-specific (PhonePe merchant refund API not enabled). If it
     // also 401s, the OAuth credentials themselves are wrong/unscoped. ──────────
-    if (!refundRes.ok && /authorization|unauthori[sz]ed/i.test(JSON.stringify(refundData))) {
+    if (!viaCashfree && !refundRes.ok && /authorization|unauthori[sz]ed/i.test(JSON.stringify(refundData))) {
       try {
         const probe = await fetch(`${host}/pg/checkout/v2/order/${encodeURIComponent(phonePeOrderId)}/status`, {
           method: 'GET', headers: phonePeHeaders(await getAccessToken(host)),
@@ -270,7 +276,7 @@ exports.handler = async (event) => {
                 state,
                 amount: `₹${rupees(amountPaise)}`,
                 is_full: isFullRefund,
-                message: `${isFullRefund ? 'Full refund' : 'Partial refund'} of ₹${rupees(amountPaise)} is ${state.toLowerCase()} at PhonePe.`,
+                message: `${isFullRefund ? 'Full refund' : 'Partial refund'} of ₹${rupees(amountPaise)} is ${state.toLowerCase()} at ${gatewayName}.`,
               }),
             };
           }
@@ -278,7 +284,7 @@ exports.handler = async (event) => {
       }
 
       const failMsg = refundData.message || refundData.error || refundData.errorCode ||
-        `PhonePe refund API returned HTTP ${refundRes.status}: ${JSON.stringify(refundData).slice(0, 200)}`;
+        `${gatewayName} refund API returned HTTP ${refundRes.status}: ${JSON.stringify(refundData).slice(0, 200)}`;
       // Record the failure so the scheduled retry job re-attempts it later.
       await supabase.from('orders').update({
         status: 'refund_failed', refund_id: merchantRefundId, refund_state: 'FAILED',
@@ -322,10 +328,10 @@ exports.handler = async (event) => {
       await supabase.from('orders').update({
         status: 'refund_failed', refund_id: merchantRefundId, refund_state: 'FAILED',
         refund_attempts: (Number(order.refund_attempts) || 0) + 1,
-        refund_last_error: String(refundData.message || 'PhonePe rejected the refund').slice(0, 300),
+        refund_last_error: String(refundData.message || `${gatewayName} rejected the refund`).slice(0, 300),
         refund_updated_at: new Date().toISOString(),
       }).eq('id', order.id).then(() => {}, () => {});
-      throw new Error('PhonePe rejected the refund: ' + (refundData.message || JSON.stringify(refundData).slice(0, 200)));
+      throw new Error(`${gatewayName} rejected the refund: ` + (refundData.message || JSON.stringify(refundData).slice(0, 200)));
     }
 
     // A part refund on an order still to ship keeps its status, pending or
@@ -421,7 +427,7 @@ exports.handler = async (event) => {
           ? `Full refund of ₹${rupees(amountPaise)} completed.`
           : nextStatus === 'partially_refunded'
             ? `Partial refund of ₹${rupees(amountPaise)} completed.`
-          : `Refund of ₹${rupees(amountPaise)} accepted by PhonePe and is ${String(refundState || 'PENDING').toLowerCase()}.`,
+          : `Refund of ₹${rupees(amountPaise)} accepted by ${gatewayName} and is ${String(refundState || 'PENDING').toLowerCase()}.`,
       }),
     };
   } catch (err) {

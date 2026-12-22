@@ -4,7 +4,12 @@
  * Mirrors the exact, working request shape used in phonepe-refund.js:
  *   - Only Content-Type + Authorization headers (extra headers break PG-V2 auth).
  *   - Authorization MUST use the literal "O-Bearer" prefix (PhonePe's SDK hardcodes it).
+ *
+ * getRefundStatus, getOrderStatus and issueRefund ask Cashfree instead when the
+ * order was paid there (utils/cashfree gatewayFor); the answer has the same shape.
  */
+
+const cashfree = require('./cashfree');
 
 let _tokenCache = { authorization: null, expiresAt: 0 };
 
@@ -45,6 +50,7 @@ async function getAccessToken(host = phonePeHost(), force = false) {
 // GET the current state of a refund we previously created (by our merchantRefundId).
 // Returns { ok, status, state, data }. state ∈ PENDING|CONFIRMED|COMPLETED|FAILED|'' .
 async function getRefundStatus(merchantRefundId, host = phonePeHost()) {
+  if (await cashfree.gatewayFor(cashfree.orderOfRefund(merchantRefundId)) === 'cashfree') return cashfree.getRefundStatus(merchantRefundId);
   const auth = await getAccessToken(host);
   const res = await fetch(
     `${host}/pg/payments/v2/refund/${encodeURIComponent(merchantRefundId)}/status`,
@@ -89,6 +95,7 @@ function refundUtrFrom(data) {
 // GET the order's overall status (includes refund transactions). Used as a
 // double-refund guard when we have no stored merchantRefundId for an order.
 async function getOrderStatus(merchantOrderId, host = phonePeHost()) {
+  if (await cashfree.gatewayFor(merchantOrderId) === 'cashfree') return cashfree.getOrderStatus(merchantOrderId);
   const auth = await getAccessToken(host);
   const res = await fetch(
     `${host}/pg/checkout/v2/order/${encodeURIComponent(merchantOrderId)}/status?details=true`,
@@ -122,6 +129,9 @@ function refundStateFromOrder(orderData) {
 // Create a refund. Tries v2, retries once on auth error with a fresh token,
 // falls back to legacy v1 on ApiMappingNotFound. Returns { ok, status, state, data }.
 async function issueRefund({ merchantRefundId, originalMerchantOrderId, amountPaise }, host = phonePeHost()) {
+  if (await cashfree.gatewayFor(originalMerchantOrderId) === 'cashfree') {
+    return cashfree.issueRefund({ orderId: originalMerchantOrderId, refundId: merchantRefundId, amountPaise });
+  }
   const refundBody = { merchantRefundId, originalMerchantOrderId, amount: amountPaise };
   async function call(path, auth) {
     const r = await fetch(`${host}${path}`, {

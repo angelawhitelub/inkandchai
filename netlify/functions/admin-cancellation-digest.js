@@ -39,7 +39,7 @@ function esc(v) {
 
 function paidVia(o) {
   if (!o.razorpay_payment_id) return 'COD';
-  return String(o.razorpay_payment_id).startsWith('pay_') ? 'Razorpay' : 'PhonePe';
+  return require('./utils/cashfree').gatewayLabel(o);
 }
 
 // What the customer is actually owed. Mirrors the NP-cancelled sweep: a free

@@ -355,7 +355,7 @@ async function maybeAutoRefund(order) {
     }).eq('id', row.id);
     console.log(`[AUTO-REFUND] ${displayId} → ${res.state} (${res.nextStatus}) refundId=${res.merchantRefundId}`);
     // Tell the customer their money is on its way + email the owner.
-    await notifyRefundIssued(row, amountPaise, res.merchantRefundId, { provider: 'PhonePe', state: res.state });
+    await notifyRefundIssued(row, amountPaise, res.merchantRefundId, { provider: require('./cashfree').gatewayLabel(row), state: res.state });
   } else {
     // Leave it at refund_pending so the admin sees it and can retry manually.
     console.error(`[AUTO-REFUND] ${displayId} failed: ${res.error} — left as refund_pending for manual retry`);
@@ -427,7 +427,7 @@ function ownerCancelledEmailHtml(order, reason, refundResult) {
     </tr>`).join('');
   const total = moneyFromPaise(order.amount_paise);
   const paidVia = order.razorpay_payment_id
-    ? (String(order.razorpay_payment_id).startsWith('pay_') ? 'Razorpay' : 'PhonePe')
+    ? require('./cashfree').gatewayLabel(order)
     : 'Cash on Delivery';
   const refundLine = refundResult && refundResult.ok
     ? `<p style="color:#6dbf6d;font-size:13px;">💛 Auto-refund initiated — ref: <strong style="color:#c9a84c;">${refundResult.merchantRefundId || '—'}</strong> · state: ${refundResult.state || '—'}</p>`

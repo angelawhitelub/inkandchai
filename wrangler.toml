@@ -126,6 +126,11 @@ __filename = "'/var/task/netlify/functions/handler.js'"
 # is 400; raise this toward that only if the margin proves unnecessary.
 PHONEPE_SWEEP_MAX = "300"
 
+# Cashfree as a second online option at checkout (utils/cashfree). "on" needs the
+# keys (scripts/set-cashfree-keys.sh) and inkandchai.in approved under Cashfree →
+# Developers → Whitelisting. Refunds of paid orders work either way.
+CASHFREE_CHECKOUT = "off"
+
 # Automatic prepaid RTO refunds (rto-auto-refund-scheduled): paid minus both
 # shipping legs, issued only after the courier's own tracking shows the parcel
 # delivered back to us. "off" stops every automatic refund; the admin tab's

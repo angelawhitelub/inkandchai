@@ -147,7 +147,12 @@ async function getAccessToken(host) {
   return _tokenCache.token;
 }
 
-exports.handler = async (event) => {
+exports.handler = (event) => checkout(event, 'phonepe');
+exports.checkout = checkout;
+
+/** gateway 'cashfree' (cashfree-create-order) differs only in the last step. */
+async function checkout(event, gateway) {
+  const cashfree = gateway === 'cashfree' ? require('./utils/cashfree') : null;
   if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: CORS, body: '' };
   if (event.httpMethod !== 'POST')    return { statusCode: 405, headers: CORS, body: 'Method Not Allowed' };
 
@@ -156,7 +161,7 @@ exports.handler = async (event) => {
   const host         = process.env.PHONEPE_HOST || 'https://api.phonepe.com/apis';
   const siteUrl      = process.env.SITE_URL || 'https://inkandchai.in';
 
-  if (!clientId || !clientSecret) {
+  if (!cashfree && (!clientId || !clientSecret)) {
     return { statusCode: 500, headers: CORS, body: JSON.stringify({
       error: 'PhonePe v2 credentials not configured. Set PHONEPE_CLIENT_ID + PHONEPE_CLIENT_SECRET in Netlify env vars (from PhonePe Business → Developer Settings → API Keys).'
     }) };
@@ -201,6 +206,9 @@ exports.handler = async (event) => {
     return { statusCode: 400, headers: CORS, body: JSON.stringify({ error: 'No catalogue items in cart' }) };
   }
   const cart        = priced.cart;
+  // Which gateway to ask about this order until it is paid (utils/cashfree).
+  delete cart[0]._gateway;
+  if (cashfree) cart[0]._gateway = 'cashfree';
   const countryBlock = await findCountryBlock(cart, { headers: event.headers });
   if (countryBlock.blocked) {
     return { statusCode: 400, headers: CORS, body: JSON.stringify(countryBlock) };
@@ -334,6 +342,17 @@ exports.handler = async (event) => {
 
   // ── 2. Get OAuth token + create the payment ──────────────────────────────
   try {
+    if (cashfree) {
+      const o = await cashfree.createOrder({
+        orderId, amountPaise, name: customer.name, phone: customer.phone, email: customer.email,
+        returnUrl: `${siteUrl}/.netlify/functions/cashfree-verify-status?id=${encodeURIComponent(orderId)}`,
+        notifyUrl: `${siteUrl}/.netlify/functions/cashfree-webhook`,
+      });
+      return { statusCode: 200, headers: CORS, body: JSON.stringify({
+        success: true, order_id: orderId, payment_session_id: o.sessionId, mode: o.mode, server_cart: cart,
+      }) };
+    }
+
     const token = await getAccessToken(host);
 
     const payload = {
@@ -389,11 +408,11 @@ exports.handler = async (event) => {
     };
 
   } catch (err) {
-    console.error('PhonePe network/auth error:', err);
+    console.error(`${gateway} network/auth error:`, err);
     return {
       statusCode: 502,
       headers: CORS,
-      body: JSON.stringify({ error: err.message || 'PhonePe checkout failed' }),
+      body: JSON.stringify({ error: err.message || 'Online payment could not be started' }),
     };
   }
-};
+}

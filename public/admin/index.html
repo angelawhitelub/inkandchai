@@ -1527,7 +1527,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
       🗑 Delete Filtered
     </button>
     <button class="btn-outline" onclick="bulkReconcilePhonePe(this)" style="padding:0.45rem 1rem;font-size:0.58rem;margin-left:0.2rem;border-color:rgba(95,37,159,0.5);color:#a275d6;" title="Re-check every order stuck on 'pending_phonepe' from the last 30 days">
-      🔄 Re-check All Pending PhonePe
+      🔄 Re-check All Pending Payments
     </button>
     <button class="btn-outline" onclick="retryFailedRefunds(this)" style="padding:0.45rem 1rem;font-size:0.58rem;margin-left:0.2rem;border-color:rgba(214,120,60,0.6);color:#e0904a;" title="Re-check PhonePe refund status for every order owed a refund and re-attempt any that failed (money-safe: never double-refunds). Also runs automatically every 4 hours.">
       🔁 Retry Failed Refunds
@@ -8876,7 +8876,7 @@ function orderMoneyBreakdownHtml(o, payInfo) {
   lines.push(row('Order total', '₹' + money(payInfo.full), true));
   if (!isPartialOrder(o)) {
     const pid = String(o.razorpay_payment_id || '');
-    const via = pid.startsWith('pay_') ? ' (Razorpay)' : pid ? ' (PhonePe)' : '';
+    const via = pid.startsWith('pay_') ? ' (Razorpay)' : pid.startsWith('cf_') ? ' (Cashfree)' : pid ? ' (PhonePe)' : '';
     if (payInfo.paid > 0) lines.push(row(`Paid online${via}`, '₹' + money(payInfo.paid)));
     if (payInfo.balance > 0) lines.push(row(payInfo.method === 'Prepaid (awaiting)' ? 'Awaiting payment' : 'Collect on delivery', '₹' + money(payInfo.balance)));
   }
@@ -9793,12 +9793,12 @@ async function fetchWaStatus(orders) {
   }
 }
 
-// Razorpay / PhonePe when this order can be refunded through the gateway, else ''.
+// Razorpay / PhonePe / Cashfree when this order can be refunded through the gateway, else ''.
 function refundGateway(o) {
   const pid = String(o.razorpay_payment_id || '');
   const REFUNDABLE = ['paid','confirmed','shipped','out_for_delivery','delivered','refund_pending','refund_failed','partially_refunded','cancelled','rto','undelivered','lost'];
   if (!pid || !REFUNDABLE.includes(o.status) || !o.amount_paise) return '';
-  return pid.startsWith('pay_') ? 'Razorpay' : 'PhonePe';   // PhonePe ids start with OM/T
+  return pid.startsWith('pay_') ? 'Razorpay' : pid.startsWith('cf_') ? 'Cashfree' : 'PhonePe';   // PhonePe ids start with OM/T
 }
 
 function refundStateHtml(o) {
@@ -9980,8 +9980,8 @@ function _drawTable() {
           <option value="refunded">Refunded</option>
         </select>
         ${o.tracking_id ? `<div style="margin-top:0.4rem;font-size:0.6rem;color:var(--cream-dim);">${esc(o.courier_name||'')} · <a href="${esc(o.tracking_url||'#')}" target="_blank" style="color:var(--gold);font-family:Menlo,Consolas,monospace;">${esc(o.tracking_id)}</a></div>` : ''}
-        ${['pending_phonepe','pending_partial_phonepe'].includes(o.status) ? `<button onclick="reconcilePhonePe('${esc(o.razorpay_order_id||o.id)}', this)" title="Re-check PhonePe and mark paid if completed"
-          style="display:block;margin-top:0.5rem;background:rgba(95,37,159,0.12);border:1px solid rgba(95,37,159,0.5);color:#a275d6;padding:0.32rem 0.7rem;font-size:0.55rem;letter-spacing:0.18em;text-transform:uppercase;cursor:pointer;font-family:'Manrope',sans-serif;">🔄 Re-check PhonePe</button>` : ''}
+        ${['pending_phonepe','pending_partial_phonepe'].includes(o.status) ? `<button onclick="reconcilePhonePe('${esc(o.razorpay_order_id||o.id)}', this)" title="Ask the payment gateway and mark paid if completed"
+          style="display:block;margin-top:0.5rem;background:rgba(95,37,159,0.12);border:1px solid rgba(95,37,159,0.5);color:#a275d6;padding:0.32rem 0.7rem;font-size:0.55rem;letter-spacing:0.18em;text-transform:uppercase;cursor:pointer;font-family:'Manrope',sans-serif;">🔄 Re-check payment</button>` : ''}
         ${(() => {
           const via = refundGateway(o);
           if (!via) return '';
@@ -9996,7 +9996,7 @@ function _drawTable() {
         ${(['refund_failed','refund_pending'].includes(String(o.status||'').toLowerCase()) && !String(o.razorpay_payment_id||'').startsWith('pay_')) ? (() => {
           const attempts = Number(o.refund_attempts) || 0;
           const capped = attempts >= 10;
-          const err = o.refund_last_error ? esc(String(o.refund_last_error)) : (String(o.status).toLowerCase()==='refund_pending' ? 'Accepted by PhonePe, awaiting completion' : 'No reason recorded by PhonePe');
+          const err = o.refund_last_error ? esc(String(o.refund_last_error)) : (String(o.status).toLowerCase()==='refund_pending' ? 'Accepted, awaiting completion' : 'No reason recorded');
           return `<div style="margin-top:0.5rem;padding:0.4rem 0.55rem;background:rgba(224,80,80,0.06);border:1px solid rgba(224,80,80,0.3);font-size:0.56rem;line-height:1.5;color:var(--cream-dim);">
             <div style="color:#e06060;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;font-size:0.5rem;margin-bottom:2px;">Refund ${esc(String(o.status).replace(/_/g,' '))} · ${attempts} attempt${attempts===1?'':'s'}${capped ? ' · CAPPED' : ''}</div>
             <div title="${err}" style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${err}</div>
@@ -18341,7 +18341,7 @@ function openRefundModal(orderId, fullAmtRupees, customerName, opts) {
   if (!customerName) customerName = ord?.customer_name || '';
   // Route + label by payment provider. Razorpay ids start with pay_; PhonePe OM/T.
   const isRazorpay = String(ord?.razorpay_payment_id || '').startsWith('pay_');
-  const provider   = isRazorpay ? 'Razorpay' : 'PhonePe';
+  const provider   = isRazorpay ? 'Razorpay' : String(ord?.razorpay_payment_id || '').startsWith('cf_') ? 'Cashfree' : 'PhonePe';
   const existing = document.getElementById('iacRefundModal');
   if (existing) existing.remove();
 
@@ -19204,13 +19204,15 @@ async function iacSubmitRefund(orderId, fullAmtRupees, gateway) {
     show('Lost track of which gateway this order used (the list refreshed underneath). Hit Refresh, then open the refund again.');
     return;
   }
+  // phonepe-refund also serves Cashfree orders (cf_ ids).
+  const isCashfree = String(ord?.razorpay_payment_id || '').startsWith('cf_');
   const endpoint = isRazorpay ? '/.netlify/functions/razorpay-refund' : '/.netlify/functions/phonepe-refund';
 
   const confirmText = partial
     ? `Refund ₹${money(payload.amount_rupees)} (partial) for ${orderId}?` +
       (isRazorpay
         ? `\n\nRazorpay allows further partial refunds later if needed.`
-        : `\n\nThis is a one-shot partial — after this, any remaining balance must be refunded via the PhonePe dashboard.`)
+        : `\n\nThis is a one-shot partial — after this, any remaining balance must be refunded in the payment gateway's own dashboard.`)
     : `Refund full ₹${money(fullAmtRupees)} for ${orderId}?`;
   if (!confirm(confirmText)) return;
 
@@ -19267,8 +19269,8 @@ async function iacSubmitRefund(orderId, fullAmtRupees, gateway) {
   } catch (err) {
     // Name the gateway that actually failed. This line used to say PhonePe
     // unconditionally, so a Razorpay failure pointed at the wrong dashboard.
-    show(`Refund failed: ${err.message}. If the ${isRazorpay ? 'Razorpay' : 'PhonePe'} API is unavailable, `
-       + `process manually at ${isRazorpay ? 'dashboard.razorpay.com' : 'business.phonepe.com'}`);
+    show(`Refund failed: ${err.message}. If the ${isRazorpay ? 'Razorpay' : isCashfree ? 'Cashfree' : 'PhonePe'} API is unavailable, `
+       + `process manually at ${isRazorpay ? 'dashboard.razorpay.com' : isCashfree ? 'merchant.cashfree.com' : 'business.phonepe.com'}`);
     btn.disabled = false;
     btn.textContent = 'Issue Refund';
   }
