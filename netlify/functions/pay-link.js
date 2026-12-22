@@ -25,7 +25,7 @@ const page = (title, inner, { status = 200, refresh = '' } = {}) => ({
 .card{background:#fff;border:1px solid #e6dccb;border-radius:14px;max-width:440px;width:100%;padding:28px;text-align:center;box-sizing:border-box}
 .shop{color:#8a6a2f;font-size:15px;margin:0 0 14px}h1{font-weight:400;font-size:22px;margin:0 0 10px}p{color:#6b5a48;margin:0 0 16px;overflow-wrap:anywhere}
 .amt{font-size:34px;color:#2b2118;margin:4px 0 12px}.note{background:#fbf3e0;border-radius:10px;padding:10px 12px;font-size:14px}
-button{background:#5f259f;color:#fff;border:0;border-radius:10px;padding:14px 22px;font:600 17px/1.3 system-ui,sans-serif;cursor:pointer;width:100%}
+button{background:#5f259f;color:#fff;border:0;border-radius:10px;padding:14px 22px;font:600 17px/1.3 system-ui,sans-serif;cursor:pointer;width:100%;display:flex;align-items:center;justify-content:center;gap:12px}button img{border-radius:50%;box-shadow:0 0 0 2px #fff;flex:none}
 .small{font-size:13px;margin:14px 0 0}a{color:#8a6a2f}</style></head><body><main class="card"><p class="shop">Ink &amp; Chai</p>${inner}</main></body></html>`,
 });
 const HELP = '<p class="small">Need help? Reply to us on WhatsApp or write to <a href="mailto:support@inkandchai.in">support@inkandchai.in</a>.</p>';
@@ -35,7 +35,7 @@ const payForm = (t, note) => page(`Pay for order ${t.id}`, `
 <div class="amt">${rupees(t.due)}</div>
 <p>Order ${esc(t.id)}<br>${esc(String(t.books || '').slice(0, 300))}</p>
 ${note ? `<p class="note">${esc(note)}</p>` : ''}
-<form method="post"><button type="submit">Pay ${rupees(t.due)} with PhonePe</button></form>
+<form method="post"><button type="submit"><img src="/images/pay/phonepe.webp" width="30" height="30" alt="">Pay ${rupees(t.due)} with PhonePe</button></form>
 <p class="small">UPI, cards, wallets and net banking.</p>${HELP}`);
 const paidPage = (t) => page('Payment received', `<h1>✅ Payment received</h1><div class="amt">${rupees(t.due)}</div>
 <p>Thank you! Order ${esc(t.id)} is paid.${t.kind === 'bot' ? ' We will send your tracking link on WhatsApp once it ships.' : ''}</p>
