@@ -16,6 +16,7 @@
  */
 
 const T = require('./support-ticket');
+const Team = require('./ticket-team');
 const { findOrderByRef, parseOrderRef, DATE_HINT } = require('./order-ref');
 
 const TICKETS = 'support_tickets';
@@ -50,11 +51,17 @@ async function safe(label, fn) {
 
 async function addEvent(deps, ticketId, ev) {
   return safe('event', async () => {
-    const { error } = await deps.db.from(EVENTS).insert({
+    const at = nowOf(deps);
+    const row = {
       ticket_id: ticketId, actor: ev.actor, kind: ev.kind, body: ev.body || null,
       attachments: ev.attachments || [], internal: !!ev.internal,
-      created_at: new Date(nowOf(deps)).toISOString(),
-    });
+      created_at: new Date(at).toISOString(),
+    };
+    // deps.by = the signed-in person (utils/ticket-team). Saved in the same insert, private.
+    const named = deps.by && ev.actor === 'staff' && ev.action;
+    const { error } = await deps.db.from(EVENTS).insert(named
+      ? [row, { ticket_id: ticketId, actor: 'staff', kind: 'status', body: Team.line(ev.action, deps.by), attachments: [], internal: true, created_at: new Date(at + 1).toISOString() }]
+      : row);
     if (error) throw error;
   });
 }
@@ -424,7 +431,7 @@ async function staffReply(deps, { id, message, status }) {
   const patch = { status: next, last_staff_at: iso, updated_at: iso, ...(ticket.first_response_at ? {} : { first_response_at: iso }) };
   const { error: upErr } = await deps.db.from(TICKETS).update(patch).eq('id', ticket.id);
   if (upErr) return fail(500, upErr.message);
-  await addEvent(deps, ticket.id, { actor: 'staff', kind: 'message', body: text });
+  await addEvent(deps, ticket.id, { actor: 'staff', kind: 'message', body: text, action: 'reply' });
   const t = { ...ticket, ...patch };
   await sendBoth(deps, { to: t.customer_email, mail: T.customerReply(t, text) });
   return ok({ status: next, emailed: !!t.customer_email });
@@ -435,7 +442,7 @@ async function staffNote(deps, { id, body }) {
   if (error) return error;
   const text = String(body || '').trim();
   if (!text) return fail(400, 'Write the note first.');
-  await addEvent(deps, ticket.id, { actor: 'staff', kind: 'note', body: text, internal: true });
+  await addEvent(deps, ticket.id, { actor: 'staff', kind: 'note', body: text, internal: true, action: 'note' });
   return ok();
 }
 
@@ -447,7 +454,7 @@ async function staffSetStatus(deps, { id, status }) {
   const iso = new Date(nowOf(deps)).toISOString();
   const { error: upErr } = await deps.db.from(TICKETS).update({ status, updated_at: iso, last_staff_at: iso }).eq('id', ticket.id);
   if (upErr) return fail(500, upErr.message);
-  await addEvent(deps, ticket.id, { actor: 'staff', kind: 'status', body: `Status set to ${T.STATUS_LABEL[status]}.`, internal: true });
+  await addEvent(deps, ticket.id, { actor: 'staff', kind: 'status', body: `Status set to ${T.STATUS_LABEL[status]}.`, internal: true, action: 'status' });
   return ok({ status });
 }
 
@@ -462,7 +469,7 @@ async function staffClose(deps, { id, resolution }) {
   const patch = { status: 'closed', resolution: text.slice(0, 2000), closed_at: iso, updated_at: iso, last_staff_at: iso, ...(ticket.first_response_at ? {} : { first_response_at: iso }) };
   const { error: upErr } = await deps.db.from(TICKETS).update(patch).eq('id', ticket.id);
   if (upErr) return fail(500, upErr.message);
-  await addEvent(deps, ticket.id, { actor: 'staff', kind: 'status', body: `Closed: ${patch.resolution}` });
+  await addEvent(deps, ticket.id, { actor: 'staff', kind: 'status', body: `Closed: ${patch.resolution}`, action: 'close' });
   const t = { ...ticket, ...patch };
   await sendBoth(deps, { to: t.customer_email, mail: T.customerClosed(t), wa: { phone: t.customer_phone, ...T.customerWhatsApp('closed', t) } });
   return ok({ status: 'closed' });
@@ -483,7 +490,7 @@ async function staffReopen(deps, { id }) {
   }).eq('id', ticket.id);
   if (upErr && String(upErr.message || '').includes(ONE_OPEN_INDEX)) return fail(409, `Order ${ticket.order_id} already has an open ticket. Close that one first, or continue there.`);
   if (upErr) return fail(500, upErr.message);
-  await addEvent(deps, ticket.id, { actor: 'staff', kind: 'status', body: 'Reopened by staff.', internal: true });
+  await addEvent(deps, ticket.id, { actor: 'staff', kind: 'status', body: 'Reopened by staff.', internal: true, action: 'reopen' });
   return ok({ status: 'open' });
 }
 

@@ -5,6 +5,7 @@
  *        needs_reply (default) = unresolved and no staff reply since the customer last wrote
  *        &counts=1 leaves the tickets out (the badge asks every 3 minutes)
  *   GET  ?id=<uuid>                              → { ticket, events, order }
+ *   GET  ?team=today|yesterday|7d|month|last_month → (owner) replies and resolved tickets per person
  *   GET  ?evidence=<uuid>&i=<n>                  → the n-th attached file, streamed
  *   POST { action:'reply',  id, message, status? }     emails the customer
  *   POST { action:'note',   id, body }                 internal, never shown to the customer
@@ -23,6 +24,7 @@ const T = require('./utils/support-ticket');
 const A = require('./utils/support-ticket-actions');
 const D = require('./utils/support-ticket-deps');
 const AI = require('./utils/support-ticket-ai');
+const Team = require('./utils/ticket-team');
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -127,7 +129,7 @@ async function detail(deps, id, now) {
   const suggestion = await readSuggestion(deps, ticket);
   return json(200, {
     ticket: { ...decorate(ticket, now), needs_reply: AI.needsReply(ticket, lastReply) },
-    events: events.map((e) => ({ ...e, attachments: (e.attachments || []).map((a) => ({ name: a.name, type: a.type, size: a.size, index: (ticket.evidence || []).findIndex((x) => x.key === a.key) })) })),
+    events: Team.foldNames(events).map((e) => ({ ...e, attachments: (e.attachments || []).map((a) => ({ name: a.name, type: a.type, size: a.size, index: (ticket.evidence || []).findIndex((x) => x.key === a.key) })) })),
     order: order ? {
       ...AI.orderSummary(order, now),
       amount: Math.round((Number(order.amount_paise) || 0) / 100), prepaid: !!order.razorpay_payment_id, refund_state: order.refund_state || null,
@@ -227,6 +229,13 @@ async function handle(event, injected) {
         if (!UUID.test(q.id)) return json(400, { error: 'Bad id' });
         return await detail(deps, q.id, now);
       }
+      if (q.team) {
+        const p = getAdminPayload(event);
+        if (p && p.role && p.role !== 'owner') return json(403, { error: 'Only the owner can see this.' });
+        const rec = await Team.teamRecord(deps.db, String(q.team), now);
+        for (const x of rec.people) for (const t of x.tickets) t.category_label = (T.CATEGORY_BY_ID[t.category] || {}).label || t.category;
+        return json(200, rec);
+      }
       return await list(deps, q, now);
     }
     if (event.httpMethod !== 'POST') return json(405, { error: 'Method Not Allowed' });
@@ -238,7 +247,7 @@ async function handle(event, injected) {
     if (body.action === 'suggest') return await suggest(deps, body, now);
     const run = { reply: A.staffReply, note: A.staffNote, status: A.staffSetStatus, close: A.staffClose, reopen: A.staffReopen }[body.action];
     if (!run) return json(400, { error: 'Unknown action' });
-    const res = await run(deps, body);
+    const res = await run({ ...deps, by: Team.personOf(getAdminPayload(event)) }, body);
     return json(res.status, res.body);
   } catch (e) {
     console.error('[admin-support-tickets]', e);

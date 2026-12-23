@@ -3034,7 +3034,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
     /* Owner, 3 Dec 2026: "increase font size, improve visibility". The admin
        runs at 70-80% on a laptop, so the ticket screens get their own 1.2x on
        top, plus solid-tinted chips and coloured message blocks. */
-    #tab-tickets #tkList, #tab-tickets #tkDetail, #tab-tickets #tkCounts, #tab-tickets #tkAiBar, #tab-tickets #tkMsg { zoom:1.2; }
+    #tab-tickets #tkList, #tab-tickets #tkDetail, #tab-tickets #tkCounts, #tab-tickets #tkAiBar, #tab-tickets #tkTeam, #tab-tickets #tkMsg { zoom:1.2; }
     #tab-tickets .tk-label { font-size:0.8rem; letter-spacing:.12em; text-transform:uppercase; color:var(--gold); font-weight:800; margin-bottom:.15rem; }
     #tab-tickets .tk-ev-customer { background:rgba(201,138,54,.08); border-radius:0 10px 10px 0; }
     #tab-tickets .tk-ev-staff { background:rgba(93,155,85,.09); border-radius:0 10px 10px 0; }
@@ -3078,6 +3078,19 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
       </div>
     </div>
     <div id="tkCounts" style="font-size:0.88rem;color:var(--cream-dim);margin-bottom:0.7rem;"></div>
+    <div id="tkTeam" class="owner-only" style="font-size:0.9rem;margin-bottom:0.7rem;border:1px solid var(--border);border-radius:10px;padding:.6rem .8rem;">
+      <div style="display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;">
+        <strong>👥 Tickets resolved by your team</strong>
+        <select id="tkTeamPeriod" onchange="tkLoadTeam()" aria-label="Period" style="background:var(--bg3);border:1px solid var(--border);color:var(--white);padding:0.35rem 0.6rem;font-size:0.86rem;border-radius:6px;outline:none;">
+          <option value="today">Today</option>
+          <option value="yesterday">Yesterday</option>
+          <option value="7d">Last 7 days</option>
+          <option value="month">This month</option>
+          <option value="last_month">Last month</option>
+        </select>
+      </div>
+      <div id="tkTeamBody" style="margin-top:.5rem;"></div>
+    </div>
     <div id="tkAiBar" style="display:none;font-size:0.86rem;color:var(--cream-dim);margin-bottom:0.7rem;border:1px solid var(--border);border-radius:10px;padding:.55rem .8rem;"></div>
     <div id="tkMsg" style="font-size:0.88rem;color:var(--cream-dim);margin-bottom:0.7rem;"></div>
     <div id="tkList"></div>
@@ -5677,11 +5690,42 @@ function tkBack() {
   if (Date.now() - tkListAt > 120000) loadTickets({ keep: true });
 }
 
+// Who replied to and resolved tickets (owner only; the server refuses staff).
+let tkTeamTurn = 0;
+const tkPerson = (by) => by === 'owner' ? 'You (owner)' : by;
+async function tkLoadTeam() {
+  const body = document.getElementById('tkTeamBody');
+  if (!body || adminRole !== 'owner') return;
+  const turn = ++tkTeamTurn;
+  const sel = document.getElementById('tkTeamPeriod');
+  if (!body.innerHTML) body.textContent = 'Loading…';
+  try {
+    const d = await tkGet(TK_API + '?team=' + encodeURIComponent(sel.value));
+    if (turn === tkTeamTurn) body.innerHTML = tkTeamHtml(d, sel.options[sel.selectedIndex].text);
+  } catch (e) {
+    if (turn === tkTeamTurn) body.innerHTML = '<span style="color:#e06060;">Could not load the record: ' + esc(e.message) + '</span>';
+  }
+}
+function tkTeamHtml(d, label) {
+  const small = 'font-size:0.82rem;color:var(--cream-dim);';
+  const foot = '<div style="' + small + 'margin-top:.4rem;">Counted since 23 Dec 2026. Automatic replies and closes are not counted.</div>';
+  if (!(d.people || []).length) return 'No ticket replied to or resolved: ' + esc(label.toLowerCase()) + '.' + foot;
+  const td = 'padding:.3rem .9rem .3rem 0;text-align:left;';
+  const day = (x) => new Date(x + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  return '<table style="border-collapse:collapse;"><thead><tr style="' + small + '"><th style="' + td + '">Person</th><th style="' + td + '">Resolved</th><th style="' + td + '" title="Closed, then opened again by the customer or by you">Reopened after</th><th style="' + td + '">Replies sent</th></tr></thead><tbody>'
+    + d.people.map((p) => '<tr><td style="' + td + '">' + esc(tkPerson(p.by)) + '</td><td style="' + td + 'font-weight:700;">' + p.resolved + '</td><td style="' + td + '">' + p.came_back + '</td><td style="' + td + '">' + p.replies + '</td></tr>').join('') + '</tbody></table>'
+    + d.people.filter((p) => p.tickets.length || p.days.length > 1).map((p) => '<details style="margin-top:.4rem;"><summary style="cursor:pointer;">' + esc(tkPerson(p.by)) + ': ' + (p.days.length > 1 ? 'day by day and ' : '') + 'tickets resolved</summary>'
+      + (p.days.length > 1 ? '<div style="margin:.4rem 0;line-height:1.7;">' + p.days.map((x) => '<div>' + esc(day(x.day)) + ': <strong>' + x.resolved + '</strong> resolved, ' + x.replies + ' ' + (x.replies === 1 ? 'reply' : 'replies') + '</div>').join('') + '</div>' : '')
+      + p.tickets.map((t) => '<div style="margin:.35rem 0;"><a href="#" onclick="openTicket(\'' + esc(t.id) + '\');return false;" style="color:var(--gold);">' + esc(t.ticket_no) + '</a> · ' + esc(t.category_label || '') + ' · ' + esc(tkWhen(t.closed_at)) + '<div style="' + small + '">' + esc(t.resolution) + '</div></div>').join('') + '</details>').join('')
+    + foot;
+}
+
 async function loadTickets({ keep = false } = {}) {
   const list = document.getElementById('tkList');
   const msg = document.getElementById('tkMsg');
   const counts = document.getElementById('tkCounts');
   if (!list) return;
+  tkLoadTeam();
   const turn = ++tkListTurn;
   tkOpenTurn += 1;
   tkOpenId = null;
@@ -5816,7 +5860,7 @@ function renderTicketDetail(d) {
     const colour = e.internal ? '#c98a36' : e.actor === 'customer' ? 'var(--gold)' : e.actor === 'staff' ? '#5d9b55' : 'var(--cream-dim)';
     const files = (e.attachments || []).length ? '<div style="font-size:0.83rem;color:var(--cream-dim);margin-top:.2rem;">📎 ' + e.attachments.map(a => esc(a.name)).join(', ') + '</div>' : '';
     return '<div class="' + (e.internal ? '' : e.actor === 'customer' ? 'tk-ev-customer' : e.actor === 'staff' ? 'tk-ev-staff' : '') + '" style="border-left:4px solid ' + colour + ';padding:.55rem .9rem;margin:.55rem 0;' + (e.internal ? 'background:rgba(201,138,54,.07);' : '') + '">'
-      + '<div style="font-size:0.86rem;color:var(--cream-dim);">' + (e.internal ? '🔒 internal note · ' : '') + '<strong style="color:' + colour + ';">' + who + '</strong> · ' + esc(new Date(e.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })) + '</div>'
+      + '<div style="font-size:0.86rem;color:var(--cream-dim);">' + (e.internal ? '🔒 internal note · ' : '') + '<strong style="color:' + colour + ';">' + who + '</strong>' + (e.by ? ' (' + esc(e.by === 'owner' ? 'owner' : e.by) + ')' : '') + ' · ' + esc(new Date(e.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })) + '</div>'
       + (e.body ? '<div style="font-size:1.02rem;white-space:pre-wrap;margin-top:.15rem;">' + esc(e.body) + '</div>' : '') + files + '</div>';
   }).join('');
   const inputCss = 'width:100%;background:var(--bg3);border:1px solid var(--border);color:var(--white);padding:.55rem .7rem;font-size:0.98rem;border-radius:8px;outline:none;';
