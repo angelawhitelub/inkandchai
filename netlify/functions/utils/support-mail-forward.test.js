@@ -98,6 +98,12 @@ test('gives up on one bad email after 8 tries, a huge one goes as a note, and a 
   s.deps.refuse = true;
   for (let i = 0; i < 9; i += 1) { await run(s.deps); s.clock.now += 300e3; }
   assert.equal(s.told.length, 1);
+  const all = setup([{ id: 'x1', from: 'a@gmail.com', at }, { id: 'x2', from: 'b@gmail.com', at }]);
+  all.deps.refuse = true;
+  for (let i = 0; i < 12; i += 1) { await assert.rejects(run(all.deps), /refuses to send/); all.clock.now += 300e3; }
+  assert.equal(all.told.length, 0, 'not one owner email per customer');
+  all.deps.refuse = false;
+  assert.equal((await run(all.deps)).forwarded, 2);
   const big = setup([{ id: 'big', from: 'a@gmail.com', at, size: 25e6 }]);
   await run(big.deps);
   assert.ok(!big.msgs[0].read && big.sent.length === 1);

@@ -82,6 +82,7 @@ async function run(deps, { dryRun = false, hours } = {}) {
 
   const tries = state.tries || {};
   let oldestOpen = 0;
+  let lastError = '';
   const seen = (id, what) => deps.store.setJSON(`m/${id}`, what, { ttl: SEEN_TTL });
   for (let i = 0; i < ids.length; i += 8) {
     const batch = await Promise.all(ids.slice(i, i + 8).map((id) => look(id).catch((e) => (e.status === 404 ? null : { id, at: since, error: e }))));
@@ -106,6 +107,7 @@ async function run(deps, { dryRun = false, hours } = {}) {
         out.forwarded += 1;
       } catch (e) {
         out.failed += 1;
+        lastError = e.message;
         tries[m.id] = (tries[m.id] || 0) + 1;
         console.error(`[support-mail-forward] ${m.id} try ${tries[m.id]}: ${e.message}`);
         if (tries[m.id] < MAX_TRIES) { oldestOpen = Math.min(oldestOpen || m.at, m.at); continue; }
@@ -115,6 +117,9 @@ async function run(deps, { dryRun = false, hours } = {}) {
       }
     }
   }
+  // Nothing at all went through: that is Gmail refusing us, not a bad email.
+  // Count no tries, keep the place, and let the handler tell the owner once.
+  if (out.failed > 1 && !out.forwarded) throw new Error(`Gmail refuses to send: ${lastError}`);
   if (!dryRun) await deps.store.setJSON('state', { ...state, checked: oldestOpen ? Math.min(now, oldestOpen) : now, tries, down_since: null, told: null });
   return out;
 }
