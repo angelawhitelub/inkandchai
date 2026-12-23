@@ -105,7 +105,14 @@ function parseAddress(value) {
   // Working copy with the pincode and any "pin/pincode" label stripped out.
   // Cut the pincode by position first, so an identical run of digits earlier
   // in the street line survives.
-  let work = pincode ? raw.slice(0, index) + ' ' + raw.slice(index + pincode.length) : raw;
+  // Lines typed AFTER "..., State, 700023" (a landmark, "Second number: ...")
+  // belong to the street. Left in place they were read as the state, and
+  // NimbusPost refused the order ("State must not contain digits", 23 Dec 2026).
+  const after = pincode ? raw.slice(index + pincode.length) : '';
+  const tail = /^[\s,.]*\n\s*\S/.test(after) ? after.replace(/\s*\n\s*/g, ', ').replace(/^[\s,.]+|[\s,]+$/g, '') : '';
+  let work = !pincode ? raw
+    : tail ? raw.slice(0, index).replace(/[\s,\-–]+$/, '')
+    : raw.slice(0, index) + ' ' + after;
   // Refused as ambiguous: the tail still ends in a pincode, which would
   // otherwise be read as the state.
   if (!pincode && candidates.length > 1) work = work.replace(/,\s*[1-9]\d{5}\s*$/, '');
@@ -128,6 +135,7 @@ function parseAddress(value) {
   } else {
     address = parts.join(', ') || work;   // keep whole line; city/state come from pincode
   }
+  if (tail) address = [address, tail].filter(Boolean).join(', ');
   // Belt and braces: never emit a blank address line, whatever the input shape.
   if (!address.trim()) address = [work, city, state].map(s => String(s || '').trim()).filter(Boolean).join(', ');
   return {

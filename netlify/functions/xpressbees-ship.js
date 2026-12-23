@@ -13,6 +13,7 @@
  *   { action: "candidates", days: 30 }     list what is bookable now, book nothing
  *                                          (the admin "Book on XpressBees" button)
  *   { dry_run: true }                      build + quote, book nothing
+ *   { panel_ship: true }                   one the Sales Channel put in the panel's Pending is shipped there
  *   { action: "serviceability" }           rates for the first order only
  *   { force: true }                        re-book an order that has a tracking id
  *   { cancel_existing: true }              void the current AWB first, then re-book
@@ -676,7 +677,7 @@ exports.handler = async (event) => {
     const out = await processOrders(ids, {
       dry_run: !!body.dry_run, force: body.force,
       cancel_existing: body.cancel_existing, suffix, with_payload: !!body.dry_run,
-      released_elsewhere: releasedFrom(body, ids),
+      released_elsewhere: releasedFrom(body, ids), panel_ship: body.panel_ship === true,
     });
     if (out.skipped.length === ids.length && out.skipped.every(s => s.kind === 'missing')) {
       return json(404, { error: 'No orders found for given IDs' });

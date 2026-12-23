@@ -121,3 +121,14 @@ test('a single pincode anywhere is still found', () => {
   assert.equal(parseAddress('Flat 3 Sector 9 Rohini Delhi 110085 near metro').pincode, '110085');
   assert.equal(parseAddress('House No A-68 , Near Kendriya Bhandar Pin code 110021').pincodeProblem, '');
 });
+
+// 24 Dec 2026: orders sat unshipped because the line typed after the pincode
+// was read as the state ("State must not contain digits"). Made-up addresses.
+test('lines after the pincode join the street; city and state stay right', () => {
+  const a = parseAddress('12 Example Lane, Test Nagar, Pune, Maharashtra, 411001\nSAMPLE BUILDING 3RD FLOOR');
+  assert.deepEqual([a.address, a.city, a.state, a.pincode], ['12 Example Lane, Test Nagar, SAMPLE BUILDING 3RD FLOOR', 'Pune', 'Maharashtra', '411001']);
+  const b = parseAddress('Flat 1, Tower 2 , Sample Heights, Pune, Maharashtra, 411001\nSecond number: 9000000000');
+  assert.deepEqual([b.address, b.city, b.state], ['Flat 1, Tower 2, Sample Heights, Second number: 9000000000', 'Pune', 'Maharashtra']);
+  const c = parseAddress('Sample House, Pune, Maharashtra - 411001\n');
+  assert.deepEqual([c.address, c.city, c.pincode], ['Sample House', 'Pune', '411001']);
+});

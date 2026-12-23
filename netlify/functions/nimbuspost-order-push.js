@@ -289,6 +289,24 @@ async function pushOrder(order, apiKey) {
   return data;
 }
 
+/** Adds NimbusPost's rows for these order numbers (plain and suffixed) to rowsByNumber. */
+async function addRowsByNumber(rowsByNumber, ids, suffix, deps = {}) {
+  const v2 = require('./utils/nimbuspost-v2');
+  if (!deps.listOrders && !v2.configured()) return;
+  const list = deps.listOrders || ((q) => v2.listOrders(v2.makeV2Caller(), q, { max: 500, pageSize: 200 }));
+  const now = Date.now();
+  for (let i = 0; i < ids.length; i += 20) {
+    const numbers = ids.slice(i, i + 20).flatMap((id) => [id, id + suffix, (id + suffix).toUpperCase()]);
+    const rows = await list({ order_number: [...new Set(numbers)].join(','), date_from: new Date(now - 89 * 86400e3).toISOString(), date_to: new Date(now).toISOString() });
+    for (const r of rows || []) {
+      const n = normalizeOrderNumber(r && r.order_number);
+      if (!n) continue;
+      if (!rowsByNumber.has(n)) rowsByNumber.set(n, []);
+      rowsByNumber.get(n).push({ cancelled: /cancel/i.test(`${r.status_tab || ''} ${r.order_status || ''}`) });
+    }
+  }
+}
+
 async function suffixRun({ body, orders, apiKey, supabase, heldPreorders = [], guard = () => null }) {
   const suffix = String(body.suffix || '').trim();
   if (!/^-[A-Za-z0-9]{1,3}$/.test(suffix)) {
@@ -301,6 +319,15 @@ async function suffixRun({ body, orders, apiKey, supabase, heldPreorders = [], g
   const rowsByNumber = new Map();
   const sample = [];
   await getExistingOrderNumbers(apiKey, { pages: Number(body.scan_pages) || 20, rowsByNumber, sample });
+
+  // Pushed weeks ago: older than the panel pages just read. NimbusPost's own
+  // lookup by number says whether that draft was cancelled (24 Dec 2026: five
+  // overdue orders could never be pushed again). No answer changes nothing.
+  const unseen = orders.filter((o) => o.nimbus_pushed_at && !rowsByNumber.has(normalizeOrderNumber(o.razorpay_order_id || o.id)));
+  if (unseen.length) {
+    try { await addRowsByNumber(rowsByNumber, unseen.map((o) => String(o.razorpay_order_id || o.id)), suffix); }
+    catch (e) { console.warn('[nimbuspost-order-push] lookup by number skipped:', e.message); }
+  }
 
   const plan = [];
   const skipped = { has_awb: [], blocked: [], live_in_panel: [], suffix_taken: [], pushed_before_not_found: [], preorder: heldPreorders };
@@ -493,3 +520,5 @@ exports.handler = async (event) => {
     return { statusCode: 500, headers: CORS, body: JSON.stringify({ error: err.message }) };
   }
 };
+
+exports.addRowsByNumber = addRowsByNumber;
