@@ -7,7 +7,9 @@
  *
  * Only customer mail leaves the mailbox. Sign-in codes, payment companies,
  * couriers, newsletters and our own notices stay where they are: the same
- * mailbox gets those, and the care team reads theirs outside the company.
+ * mailbox gets those, and the care team reads theirs outside the company. On
+ * 23 Dec a list of known companies let 39 Cashfree emails through (their other
+ * domain), so a business address now counts only if it has an order with us.
  * The addresses live in the secret SUPPORT_MAIL_FORWARD_TO, never in this
  * (public) repository. Empty = nothing is forwarded.
  */
@@ -20,8 +22,10 @@ const HEADERS = ['From', 'To', 'Cc', 'Delivered-To', 'Reply-To', 'Subject', 'Dat
 const OWN = /@(?:[a-z0-9-]+\.)*(?:inkandchai\.in|paperbound\.in)$/;
 const PERSONAL = /@(?:gmail|googlemail|yahoo|ymail|rocketmail|outlook|hotmail|live|msn|icloud|me|mac|aol|proton|protonmail|pm|rediffmail|rediff|zohomail|gmx|fastmail|tutanota|yandex)\.[a-z.]{2,8}$/;
 const ROBOT = /^(?:no[-_.]?reply|do[-_.]?not[-_.]?reply|donotreply|mailer-daemon|postmaster|bounces?|notifications?|notify|alerts?|updates?|news(?:letter)?s?|marketing|promo(?:tions)?|mailer|info-?mailer|automated|system)(?:[-_.+0-9a-z]*)@/;
-// Companies we deal with. Their people write too (disputes, KYC), and that is for the owner.
-const COMPANY = /@(?:[a-z0-9-]+\.)*(?:razorpay|phonepe|cashfree|paytm|payu|ccavenue|stripe|paypal|xpressbees|nimbuspost|dtdc|delhivery|ekartlogistics|shadowfax|bluedart|ithinklogistics|shiprocket|indiapost|google|googlemail-noreply|youtube|facebook|facebookmail|meta|metamail|instagram|whatsapp|cloudflare|github|supabase|openai|anthropic|netlify|shopify|mailjet|amazonaws|amazon|flipkart|meesho|godaddy|hostinger|namecheap|microsoft|apple|linkedin|twitter|x|zoho|tidio|hdfcbank|icicibank|axisbank|kotak|sbi|yesbank|idfcfirstbank|indusind|bankofbaroda|pnb|gst|incometax|incometaxindiaefiling|nic|gov)\.(?:com|in|io|co|net|org|co\.in|bank\.in|gov\.in|nic\.in|ai|so)$/;
+const COLLEGE = /\.(?:edu|ac|edu\.[a-z]{2}|ac\.[a-z]{2})$/;
+// Companies we deal with, by any of their domains (cashfreemail.com, gocashfree.com).
+// Their people write too (disputes, KYC), and that is for the owner.
+const COMPANY = /@[^@]*(?:razorpay|phonepe|cashfree|paytm|payu|ccavenue|stripe|paypal|xpressbees|nimbuspost|dtdc|delhivery|ekart|shadowfax|bluedart|ithink|shiprocket|indiapost|google|youtube|facebook|instagram|whatsapp|cloudflare|github|supabase|openai|anthropic|shopify|mailjet|amazon|flipkart|meesho)/;
 const SECRETIVE = /\b(?:otp|one[- ]time|verification code|security code|passcode|password reset|reset your password|security alert|new sign[- ]?in|log[- ]?in attempt)\b/i;
 
 function forwardTo(env = process.env) {
@@ -60,7 +64,7 @@ function nameOf(value) {
   return decodeWords(String(value || '').replace(/<[^>]*>/g, '')).replace(/["\r\n]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80);
 }
 
-/** { ok, why }: is this a customer writing to support? */
+/** { ok, why, ask }: is this a customer? `ask`: only if this address has an order. */
 function isCustomerMail(h, { support, team = [] }) {
   const from = addressOf(h.from);
   if (!from) return { ok: false, why: 'no sender' };
@@ -77,7 +81,8 @@ function isCustomerMail(h, { support, team = [] }) {
   if (PERSONAL.test(from)) return { ok: true, why: 'personal email address' };
   if (COMPANY.test(from)) return { ok: false, why: 'company we deal with' };
   if (SECRETIVE.test(decodeWords(h.subject))) return { ok: false, why: 'looks like a sign-in code' };
-  return { ok: true, why: 'other address' };
+  if (COLLEGE.test(from)) return { ok: true, why: 'college address' };
+  return { ok: false, ask: true, why: 'business address with no order' };
 }
 
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));

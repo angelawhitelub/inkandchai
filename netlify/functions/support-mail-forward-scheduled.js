@@ -40,6 +40,11 @@ async function sendRaw(token, bytes) {
 
 const realDeps = () => ({
   connect, sendRaw, gmail: G.gmailFetch, now: () => Date.now(), env: process.env,
+  hasOrder: async (email) => {
+    const { data, error } = await G.supabase().from('orders').select('id').ilike('customer_email', email.replace(/[\\%_]/g, '\\$&')).limit(1);
+    if (error) throw error;
+    return !!(data && data.length);
+  },
   store: require('@netlify/blobs').getStore('support-mail-forward'),
   tellOwner: (subject, html) => {
     const to = process.env.STORE_OWNER_EMAIL || process.env.ADMIN_EMAIL;
@@ -75,11 +80,17 @@ async function run(deps, { dryRun = false, hours } = {}) {
   const ids = await listSince(deps, token, since);
   const out = { ok: true, on: to.length > 0, support, looked_at: ids.length, forwarded: 0, left: 0, failed: 0, preview: [] };
 
+  // The owner's own emails to the shop are not customer mail either.
+  const team = [...to, deps.env.STORE_OWNER_EMAIL, deps.env.ADMIN_EMAIL].map((e) => String(e || '').trim().toLowerCase()).filter(Boolean);
+  const judge = async (h) => {
+    const v = F.isCustomerMail(h, { support, team });
+    return v.ask && await deps.hasOrder(F.addressOf(h.from)) ? { ok: true, why: 'business address with an order' } : v;
+  };
   const look = async (id) => {
     if (!dryRun && await deps.store.get(`m/${id}`)) return null;
     const m = await deps.gmail(metaPath(id), token);
     const h = F.headerMap(m.payload && m.payload.headers);
-    return { id, h, size: Number(m.sizeEstimate) || 0, at: Number(m.internalDate) || now, verdict: F.isCustomerMail(h, { support, team: to }) };
+    return { id, h, size: Number(m.sizeEstimate) || 0, at: Number(m.internalDate) || now, verdict: await judge(h) };
   };
 
   const tries = state.tries || {};

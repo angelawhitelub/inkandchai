@@ -14,11 +14,11 @@ const mail = (from, more = {}) => ({ from, to: S, 'delivered-to': S, subject: 'W
 const ok = (from, more) => F.isCustomerMail(mail(from, more), { support: S, team: TEAM }).ok;
 
 test('customers go through, everything else stays in the mailbox', () => {
-  for (const f of ['Asha <asha@gmail.com>', 'r@yahoo.co.in', 'x@rediffmail.com', 'Library <librarian@college.edu.in>', 'someone@smallshop.in']) assert.ok(ok(f), f);
+  for (const f of ['Asha <asha@gmail.com>', 'r@yahoo.co.in', 'x@rediffmail.com', 'Library <librarian@college.edu.in>', 'student@pmec.ac.in']) assert.ok(ok(f), f);
   assert.ok(ok('a@gmail.com', { to: 'refunds@inkandchai.in' }));
   assert.ok(ok('a@gmail.com', { subject: 'password reset link not coming' }), 'a customer may write about passwords');
   for (const f of ['Ink <noreply@inkandchai.in>', 'no-reply@accounts.google.com', 'Risk <risk@razorpay.com>', 'merchant@business.phonepe.com', 'care@example.test',
-    'mailer-daemon@googlemail.com', 'updates@shop.example', 'agent@xpressbees.com', 'notifications@github.com', '']) assert.ok(!ok(f), f);
+    'mailer-daemon@googlemail.com', 'updates@shop.example', 'agent@xpressbees.com', 'notifications@github.com', 'care@cashfreemail.com', 'kyc@gocashfree.com', 'rep@business.fb.com', 'sales@didww.example', '']) assert.ok(!ok(f), f);
   assert.ok(!ok('a@gmail.com', { 'auto-submitted': 'auto-replied' }));
   assert.ok(ok('a@gmail.com', { 'auto-submitted': 'no' }));
   assert.ok(!ok('team@brand.example', { 'list-unsubscribe': '<mailto:x>' }));
@@ -53,7 +53,7 @@ test('the forwarded email keeps the message and photos byte for byte', () => {
 function setup(msgs, env = { SUPPORT_MAIL_FORWARD_TO: TEAM[0] }) {
   const kv = new Map(); const sent = []; const told = []; const clock = { now: Date.parse('2026-12-23T12:00:00Z') };
   const deps = {
-    env, now: () => clock.now, connect: async () => ({ token: 't', support: S }),
+    env, now: () => clock.now, hasOrder: async (e) => e === 'buyer@smallshop.in', connect: async () => ({ token: 't', support: S }),
     store: { get: async (k) => (kv.has(k) ? kv.get(k) : null), setJSON: async (k, v) => { kv.set(k, v); } },
     tellOwner: async (s) => { told.push(s); },
     sendRaw: async (t, b) => { if (deps.refuse) throw new Error('Gmail send 500'); sent.push(b.toString('utf8')); return 'id'; },
@@ -81,6 +81,15 @@ test('each customer email goes once, and a failed one is tried again', async () 
   assert.equal((await run(s.deps)).forwarded, 0);
   assert.deepEqual(s.sent.map((x) => x.match(/body of (\w+)/)[1]), ['m1', 'm3']);
   assert.ok(!s.msgs[1].read, 'other mail is never opened');
+});
+
+test('a business address goes through only if it has an order; the owner and companies never', async () => {
+  const at = Date.parse('2026-12-23T11:00:00Z');
+  const s = setup([{ id: 'b1', from: 'buyer@smallshop.in', at }, { id: 'b2', from: 'sales@pitch.example', at: at + 1 }, { id: 'b3', from: 'care@cashfreemail.com', at: at + 2 }, { id: 'b4', from: 'Owner@gmail.com', at: at + 3 }],
+    { SUPPORT_MAIL_FORWARD_TO: TEAM[0], STORE_OWNER_EMAIL: 'owner@gmail.com' });
+  s.deps.hasOrder = async (e) => { if (/cashfree/.test(e)) throw new Error('never asked'); return e === 'buyer@smallshop.in'; };
+  assert.equal((await run(s.deps)).forwarded, 1);
+  assert.deepEqual(s.sent.map((x) => x.match(/body of (\w+)/)[1]), ['b1']);
 });
 
 test('off without an address; a preview sends and saves nothing', async () => {
