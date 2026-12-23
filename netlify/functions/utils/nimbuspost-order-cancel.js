@@ -41,9 +41,10 @@ function numberVariants(orderNumber) {
   return [...out];
 }
 
-/** Our IC-… number from a NimbusPost order_number (suffix stripped), upper case. */
+/** Our IC-… number from a NimbusPost order_number (suffix stripped), upper case.
+ *  At most two digits: an order code can itself be C1234, and that one never shipped. */
 function baseNumber(n) {
-  return String(n || '').trim().toUpperCase().replace(/-C\d*$/, '');
+  return String(n || '').trim().toUpperCase().replace(/-C\d{0,2}$/, '');
 }
 
 function rowStatus(r) {

@@ -40,9 +40,9 @@ const CACHE_MS = 90 * 1000;
 
 const COURIERS = new Set(['xpressbees', 'nimbuspost', 'ekart', 'delhivery', 'ithink', 'shiprocket', 'dtdc']);
 
-/** Panel order numbers carry re-import suffixes (-P, -C1, -R2, -D). */
+/** Panel order numbers carry re-import suffixes (-P, -C1, -R2, -D). Not -C1234: that is an order code. */
 function baseOrderNumber(n) {
-  return String(n || '').trim().toUpperCase().replace(/-(P|C\d*|D|R\d*)$/i, '');
+  return String(n || '').trim().toUpperCase().replace(/-(P|C\d{0,2}|D|R\d{0,2})$/i, '');
 }
 
 function panelState(row) {

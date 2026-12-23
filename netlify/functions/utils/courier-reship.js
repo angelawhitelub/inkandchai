@@ -139,7 +139,7 @@ async function reshipOrder(sb, o, { awb, now = new Date() } = {}) {
 const NP_DEAD = /cancel|void/i;
 const NP_SUFFIXES = ['', '-C', '-C1', '-C2', '-C3'];
 const NP_LOOKBACK_DAYS = 89;
-const npBase = (n) => String(n || '').trim().toUpperCase().replace(/-C\d*$/, '');
+const npBase = (n) => String(n || '').trim().toUpperCase().replace(/-C\d{0,2}$/, '');
 
 /**
  * Map base order number -> [{ awb, status, courier, number }] of NimbusPost
