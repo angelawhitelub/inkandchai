@@ -54,6 +54,9 @@ const GST = 0.18;
 const BUFFER = 200;
 const GAP_MS = 1100;
 const DAYS = 7;                       // owner, 30 Nov: only orders of the last 7 days
+// Every number an order can have in NimbusPost. The search is case-sensitive and
+// re-pushes go in as '-c' (24 Dec 2026: six were in New and never found).
+const NUMBERS = ['', '-c', '-c1', '-c2', '-c3', '-C', '-C1', '-C2', '-C3'];
 const UNSHIPPED = ['paid', 'confirmed', 'cod_pending', 'partial_cod_pending', 'replacement_pending'];
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -119,7 +122,7 @@ async function listShippable({ call, supabase }, deps = {}) {
   // they are fetched by order number (plain and push suffixes).
   const reshipIds = (ready || []).filter((o) => o.reship).map((o) => String(o.order_id).toUpperCase());
   for (let i = 0; i < reshipIds.length; i += 20) {
-    const numbers = reshipIds.slice(i, i + 20).flatMap((id) => ['', '-C', '-C1', '-C2', '-C3'].map((x) => id + x));
+    const numbers = reshipIds.slice(i, i + 20).flatMap((id) => NUMBERS.map((x) => id + x));
     const more = await (deps.listOrders || v2.listOrders)(call, {
       order_number: numbers.join(','), date_from: new Date(now - 89 * 86400e3).toISOString(), date_to: new Date(now).toISOString(),
     }, { max: 500, pageSize: 200 });
@@ -322,7 +325,7 @@ async function shipNamed({ call, supabase }, ids, deps = {}) {
   const want = [...new Set((ids || []).map((s) => String(s).trim().toUpperCase()).filter(Boolean))];
   const rows = [];
   for (let i = 0; i < want.length; i += 20) {
-    const numbers = want.slice(i, i + 20).flatMap((id) => ['', '-C', '-C1', '-C2', '-C3'].map((x) => id + x));
+    const numbers = want.slice(i, i + 20).flatMap((id) => NUMBERS.map((x) => id + x));
     rows.push(...((await (deps.listOrders || v2.listOrders)(call, {
       order_number: numbers.join(','), date_from: new Date(now - 89 * 86400e3).toISOString(), date_to: new Date(now).toISOString(),
     }, { max: 500, pageSize: 200 })) || []));

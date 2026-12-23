@@ -121,7 +121,7 @@ test('list: a courier-cancelled order\'s old New draft is fetched by number, out
     listCandidates: async () => ({ ready: [{ order_id: 'IC-NEW' }, { order_id: 'IC-20261114-XTYZS', reship: true }] }),
   });
   assert.deepEqual(r.list.map((x) => x.order_id).sort(), ['IC-20261114-XTYZS', 'IC-NEW']);
-  assert.match(asked[1].order_number, /^IC-20261114-XTYZS,IC-20261114-XTYZS-C,/);
+  for (const x of ['', '-c', '-c3', '-C']) assert.ok(asked[1].order_number.split(',').includes('IC-20261114-XTYZS' + x), x);   // the search is case-sensitive
 });
 
 function npStub(log, { fail, wallet = 'ok' } = {}) {
@@ -250,7 +250,7 @@ test('shipNamed: books only the named New rows (DT first, DTDC on refusal), repo
     ]; },
     saveAwb: async (sb, a) => { saved.push(a); return { ok: true, notified: true }; },
   });
-  assert.ok(listed[0].split(',').includes('IC-20261208-AAAAA-C'));                  // pushed suffixes looked up too
+  assert.ok(listed[0].split(',').includes('IC-20261208-AAAAA-c') && listed[0].split(',').includes('IC-20261208-AAAAA-C'));                  // pushed suffixes looked up too
   assert.deepEqual(out.booked.map((b) => [b.order_id, b.awb, b.key]), [['IC-20261208-AAAAA', 'AWB-np-IC-20261208-AAAAA', 'dt'], ['IC-20261208-BBBBB', 'AWB-np-IC-20261208-BBBBB', 'dtdc']]);
   assert.deepEqual(saved.map((s) => s.order_id), ['IC-20261208-AAAAA', 'IC-20261208-BBBBB']);
   assert.deepEqual(out.failed.map((x) => [x.order_id, x.kind]), [['IC-20261208-CCCCC', 'no_service']]);
