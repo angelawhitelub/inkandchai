@@ -3,14 +3,15 @@
  * and np order pushed the same shall be done with np. the program shall
  * recharge with the amount required via cod remittance then should first
  * attempt to ship via delhivery surface dt, then with dtdc surface and lastly
- * with ekart." Shadowfax added as the 4th choice the same night.
+ * with ekart." Shadowfax added as the 4th choice the same night, Delhivery
+ * Surface DT Stressed as the 5th on 24 Dec 2026.
  *
  *   list   NimbusPost orders waiting in New (no AWB) whose order is ours, still
  *          unshipped, not held (pre-order / handling time / cancel asked) and
  *          passes the booking guard (no AWB anywhere, XpressBees panel not
  *          booked). One NimbusPost copy per order.
  *   quote  POST /v2/serviceability per order: which of Delhivery Surface DT,
- *          DTDC Surface, Ekart, Shadowfax serve it, and the price (GST-exclusive, so
+ *          DTDC Surface, Ekart, Shadowfax, DT Stressed serve it, and the price (GST-exclusive, so
  *          +18% for the wallet).
  *   fund   GET /v2/wallet/balance; if short, recharge the shortfall + buffer
  *          from COD remittance: POST /finance/api/v1/remittance/recharge
@@ -32,6 +33,8 @@ const PREFERRED = [
   { key: 'ekart', id: '6a0d96ef27ad772d357b22b8', code: 'ekart-15', name: 'Ekart' },
   // 4th, owner 30 Nov: the plain "Shadowfax", not "Shadowfax-Surface 1 K.G".
   { key: 'sfx', id: '6a0d96ef27ad772d357b22b6', code: 'shadowfax-4', name: 'Shadowfax' },
+  // 5th and last, owner 24 Dec 2026 ("delhivery surface stressed dt").
+  { key: 'dts', id: '6a0d96ef27ad772d357b230a', code: 'delhivery-370', name: 'Delhivery Surface DT_Stressed' },
 ];
 // Amazon channel orders (owner, 9 Dec 2026): "ship amazon channel orders in
 // nimbuspost from today onwards ... no amazon order shall be shipped via ekart

@@ -3,12 +3,13 @@ const assert = require('node:assert/strict');
 const np = require('./np-auto-ship');
 const auto = require('../xpressbees-auto-ship').lib;
 
-const [DT, DTDC, EKART, SFX] = np.PREFERRED;
+const [DT, DTDC, EKART, SFX, DTS] = np.PREFERRED;
 const avail = (...cs) => cs.map((c, i) => ({ courierId: c.id, courierName: c.name, result: { totalPaise: 5000 + i * 1000 } }));
 
-test('couriers are tried Delhivery Surface DT, then DTDC Surface, then Ekart; others ignored', () => {
-  const r = np.rankCouriers([{ courierId: 'x', courierName: 'Bluedart Brand' }, ...avail(SFX, EKART, DTDC, DT)]);
-  assert.deepEqual(r.map((c) => c.key), ['dt', 'dtdc', 'ekart', 'sfx']);
+test('couriers are tried Delhivery Surface DT, DTDC Surface, Ekart, Shadowfax, DT Stressed; others ignored', () => {
+  const r = np.rankCouriers([{ courierId: 'x', courierName: 'Bluedart Brand' }, { courierId: 'y', courierName: 'Delhivery Surface DT 5 Kg' }, ...avail(DTS, SFX, EKART, DTDC, DT)]);
+  assert.deepEqual(r.map((c) => c.key), ['dt', 'dtdc', 'ekart', 'sfx', 'dts']);
+  assert.deepEqual(np.rankCouriers([{ courierCode: 'delhivery-370', courierName: 'Delhivery Surface DT_Stressed' }]).map((c) => c.key), ['dts']);
   // Shadowfax-Surface 1 K.G is a different courier and is not used.
   assert.deepEqual(np.rankCouriers([{ courierId: '6a0d96ef27ad772d357b22d6', courierCode: 'shadowfax-1-kg-245', courierName: 'Shadowfax-Surface 1 K.G' }]), []);
   assert.deepEqual(np.rankCouriers(avail(SFX)).map((c) => c.name), ['Shadowfax']);
@@ -161,7 +162,7 @@ test('auto-ship goes on to NimbusPost: list, price, recharge, book DT first', as
   assert.deepEqual(log, ['np list', 'np quote 3', 'np fund 118 dry=false int=false', 'np book IC-1', 'np book IC-2']);
   assert.equal(job.auto.npb.booked.length, 2);
   const lines = auto.summaryLines(job);
-  assert.ok(lines.some((l) => /NimbusPost: 3 order\(s\) waiting in New, <b>3<\/b> ready/.test(l) && /not served by DT\/DTDC\/Ekart\/Shadowfax/.test(l)), lines.join('\n'));
+  assert.ok(lines.some((l) => /NimbusPost: 3 order\(s\) waiting in New, <b>3<\/b> ready/.test(l) && /not served by DT\/DTDC\/Ekart\/Shadowfax\/DT Stressed/.test(l)), lines.join('\n'));
   assert.ok(lines.some((l) => /NimbusPost booked <b>2<\/b> \(Delhivery Surface DT 2\)/.test(l)), lines.join('\n'));
   assert.ok(lines.some((l) => /<b>recharged<\/b> ₹218 from COD remittance/.test(l)), lines.join('\n'));
 });

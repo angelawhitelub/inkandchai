@@ -538,7 +538,7 @@ exports.handler = async (event) => {
     // The v1 create-shipment call below refuses every order since NimbusPost
     // changed it ("Consignee name is required", 13 Dec 2026). Booking now goes
     // the way Auto-ship does: push into NimbusPost's New tab, then
-    // /v2/shipments/book on Delhivery Surface DT > DTDC > Ekart > Shadowfax.
+    // /v2/shipments/book on Delhivery Surface DT > DTDC > Ekart > Shadowfax > DT Stressed.
     if (action !== 'serviceability' && !forceCourierId && v2.configured()) {
       return json(200, await shipViaV2(event, supabase, orders));
     }

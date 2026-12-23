@@ -31,6 +31,12 @@ const KINDS = [
     action: 'The Sales Channel already imported these. Ship them from the panel (Orders → Pending → Ship) so they are not booked twice.',
   },
   {
+    kind: 'capacity',
+    test: /capacity (is )?(exceeded|full)/i,
+    title: 'XpressBees is full there today',
+    action: 'XpressBees takes no more parcels for that area today. Auto-ship tries Air, then NimbusPost; or book again tomorrow.',
+  },
+  {
     kind: 'no_service',
     test: /^Courier \S+ is not serviceable for this pincode/i,
     title: 'The chosen service is not offered at this pincode',

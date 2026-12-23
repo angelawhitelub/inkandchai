@@ -21,7 +21,7 @@
  * Header: X-Admin-Key / X-Admin-Token
  * Env: XPRESSBEES_EMAIL, XPRESSBEES_PASSWORD, SUPABASE_URL, SUPABASE_SERVICE_KEY
  *      XPRESSBEES_PICKUP_* (see utils/xpressbees.js pickupFromEnv)
- * Service: always Surface Xpressbees 0.5 K.G (surfaceCourier).
+ * Service: Surface Xpressbees 0.5 K.G, else Air Xpressbees 0.5 K.G (xbCouriers).
  */
 
 const { createClient } = require('@supabase/supabase-js');
@@ -116,20 +116,24 @@ const CANCELLABLE = /^\s*(pending pickup|booked|manifested?|awaiting pickup|data
 const trackUrl = (awb) => buildTrackingUrl({ courier: 'xpressbees', awb });
 
 /**
- * Every parcel goes on Surface Xpressbees 0.5 K.G, whatever is in it (owner,
- * 22 Dec 2026: "ship orders at 0.5kg surface only always, remove 1kg and
- * further"). There is no other choice to pass in: 1 K.G / 5 K.G by book count
- * (9-22 Dec) and "cheapest service" are gone. Not offered for the pincode -> the
- * "not serviceable ... Available:" refusal, which auto-ship sends on to NimbusPost.
+ * Every parcel goes on a 0.5 kg service, whatever is in it (owner, 22 Dec 2026:
+ * "ship orders at 0.5kg surface only always, remove 1kg and further"; 24 Dec:
+ * "first priority is surface xb 0.5 then air xb 0.5, then shift to np"). There
+ * is no other choice to pass in: 1 K.G / 5 K.G and "cheapest service" are gone.
+ * Returns the ones offered, in that order. Neither offered -> the "not
+ * serviceable ... Available:" refusal, which auto-ship sends on to NimbusPost.
  */
-const SURFACE_05 = '1';
-function surfaceCourier(quotes) {
+const XB_ORDER = ['1', '6'];   // Surface Xpressbees 0.5 K.G, Air Xpressbees 0.5 K.G
+function xbCouriers(quotes) {
   const usable = (quotes || []).filter(q => q && (q.id || q.id === 0));
-  if (!usable.length) return null;
-  const hit = usable.find(q => String(q.id) === SURFACE_05);
-  if (!hit) throw new Error(`Courier ${SURFACE_05} is not serviceable for this pincode. Available: ${usable.map(q => `${q.id}=${q.name}`).join(', ')}`);
-  return hit;
+  if (!usable.length) return [];
+  const hits = XB_ORDER.map(id => usable.find(q => String(q.id) === id)).filter(Boolean);
+  if (!hits.length) throw new Error(`Courier ${XB_ORDER.join('/')} is not serviceable for this pincode. Available: ${usable.map(q => `${q.id}=${q.name}`).join(', ')}`);
+  return hits;
 }
+// Refusals that certainly booked nothing and that the next service (or, in
+// auto-ship, NimbusPost) may not share.
+const TRY_NEXT = new Set(['capacity', 'no_service', 'pincode']);
 
 async function buildOrder(order, suffix = '') {
   const orderId = order.razorpay_order_id || order.id;
@@ -238,7 +242,7 @@ const STICKY_FAILURES = new Set(['no_service', 'pincode', 'address', 'phone']);
 function quoteSig(order, suffix) {
   const fields = ['customer_address', 'customer_phone', 'customer_name', 'cart_items', 'amount_paise',
     'advance_paid_paise', 'status', 'source', 'razorpay_payment_id'];
-  const raw = JSON.stringify([fields.map((f) => order[f] ?? null), suffix || '', pickupPincodeSafe(), 'surface05']);
+  const raw = JSON.stringify([fields.map((f) => order[f] ?? null), suffix || '', pickupPincodeSafe(), 'surface05-air05']);
   return require('node:crypto').createHash('sha1').update(raw).digest('hex');
 }
 function pickupPincodeSafe() { try { return xb.pickupFromEnv().pincode; } catch { return ''; } }
@@ -418,9 +422,9 @@ async function processOrders(ids, opts = {}) {
         failed.push({ ...saved.failure, cached: true });
         return;
       }
-      let built, courier;
-      if (saved && saved.built && saved.courier) {
-        ({ built, courier } = saved);
+      let built, couriers;
+      if (saved && saved.built && saved.couriers) {
+        ({ built, couriers } = saved);
       } else {
         built = await buildOrder(order, orderSuffix);
         const quotes = await xb.serviceability({
@@ -429,11 +433,11 @@ async function processOrders(ids, opts = {}) {
           orderAmount: built.payload.order_amount,
           weight: built.payload.package_weight, length: BOX.length, breadth: BOX.breadth, height: BOX.height,
         });
-        courier = surfaceCourier(quotes);
-        if (!courier) throw new Error(`No XpressBees service is serviceable for pincode ${built._meta.pincode}`);
-        courier = { id: courier.id, name: courier.name, total_charges: courier.total_charges };
-        if (sig) await writeQuote(store, orderId, { sig, built, courier });
+        couriers = xbCouriers(quotes).map(c => ({ id: c.id, name: c.name, total_charges: c.total_charges }));
+        if (!couriers.length) throw new Error(`No XpressBees service is serviceable for pincode ${built._meta.pincode}`);
+        if (sig) await writeQuote(store, orderId, { sig, built, couriers });
       }
+      let courier = couriers[0];
 
       if (opts.dry_run) {
         booked.push({ ...built._meta, dry_run: true, cached: !!saved, courier_charges: courier.total_charges,
@@ -443,16 +447,28 @@ async function processOrders(ids, opts = {}) {
 
       stage = 'book';
       let res, via = 'api';
-      try {
-        res = await xb.book({ ...built.payload, courier_id: String(courier.id) });
-      } catch (bookErr) {
-        // The Sales Channel already imported this order into the panel's
-        // Pending, so the API refuses the number. Auto-ship (panel_ship) then
-        // ships that row with the panel's own Ship call -- one order, one parcel.
-        if (!opts.panel_ship || describeFailure(orderId, String(bookErr.message || bookErr)).kind !== 'in_panel' || built._meta.booked_as !== orderId) throw bookErr;
+      const bookOn = async (c) => {
+        if (via === 'api') {
+          try {
+            return await xb.book({ ...built.payload, courier_id: String(c.id) });
+          } catch (bookErr) {
+            // The Sales Channel already imported this order into the panel's
+            // Pending, so the API refuses the number. Auto-ship (panel_ship) then
+            // ships that row with the panel's own Ship call -- one order, one parcel.
+            if (!opts.panel_ship || describeFailure(orderId, String(bookErr.message || bookErr)).kind !== 'in_panel' || built._meta.booked_as !== orderId) throw bookErr;
+            via = 'panel';
+          }
+        }
         const call = opts.panelCall || require('./admin-xpressbees-labels').lib.makeCaller({});
-        res = await require('./utils/xpressbees-panel-ship').shipPendingRow(call, orderId, courier.id);
-        via = 'panel';
+        return require('./utils/xpressbees-panel-ship').shipPendingRow(call, orderId, c.id);
+      };
+      // Surface refused (full for the day, or not there after all): Air next.
+      for (let i = 0; !res; i++) {
+        courier = couriers[i];
+        try { res = await bookOn(courier); }
+        catch (e) {
+          if (i + 1 >= couriers.length || !TRY_NEXT.has(describeFailure(orderId, String(e.message || e)).kind)) throw e;
+        }
       }
 
       const awb = res.awb_number;
@@ -652,7 +668,7 @@ exports.handler = async (event) => {
       return json(200, {
         order_id: built._meta.order_id, pincode: built._meta.pincode,
         payment_type: built.payload.payment_type,
-        chosen: surfaceCourier(quotes),
+        chosen: xbCouriers(quotes)[0] || null,
         couriers: quotes,
       });
     }
@@ -692,4 +708,4 @@ module.exports.jobCall       = jobCall;
 module.exports.listCandidates = listCandidates;
 module.exports.reshipSuffix = reshipSuffix;
 module.exports.quoteSig      = quoteSig;
-module.exports.surfaceCourier = surfaceCourier;
+module.exports.xbCouriers = xbCouriers;

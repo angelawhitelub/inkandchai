@@ -11,9 +11,9 @@
  *            shipped-elsewhere rows leave the XpressBees panel's Pending.
  *   list     the same order set as the button (listCandidates, 7 days, holds
  *            for pre-orders / handling time / fresh orders respected).
- *   preview  every order priced on Surface Xpressbees 0.5 kg (the button's
- *            recommended service), 30 per alarm, books nothing. Quotes are
- *            saved 12 h, so the booking reuses them.
+ *   preview  every order priced on Surface Xpressbees 0.5 kg, else Air 0.5 kg
+ *            (xpressbees-ship xbCouriers), 30 per alarm, books nothing. Quotes
+ *            are saved 12 h, so the booking reuses them.
  *   fund     wallet balance vs that freight + ₹200 buffer; a shortfall is
  *            recharged FROM THE COD REMITTANCE (no card, no bank). At least
  *            ₹1,000 (the panel's remittance minimum), never more than the
@@ -24,7 +24,7 @@
  *            refused by the API ("Order number already in use"); that row is
  *            then shipped with the panel's own Ship call (panel_ship).
  *   np       orders XpressBees cannot serve (it does not deliver to the pincode,
- *            or Surface 0.5 kg is not offered there) are pushed to NimbusPost
+ *            offers neither 0.5 kg service, or is full there) are pushed to NimbusPost
  *            (owner chose auto-push), 25 per alarm, with xb_unserviceable.
  * Then one email to the owner with every step, and the result in KV
  * `auto-ship:last` for the admin card.
@@ -68,7 +68,9 @@ function skipScheduled(mark, now = Date.now()) {
 const BUFFER = 200;
 const DAYS = 7;                       // owner, 30 Nov: only orders of the last 7 days
 const CHUNK = { preview: 30, book: 12, np: 25, npq: 20, npb: 12 };   // npq/npb: NimbusPost allows 60 calls a minute
-const UNSERVICEABLE = new Set(['pincode', 'no_service']);
+// Not XpressBees' to ship: on to NimbusPost. 'capacity' (24 Dec): it refuses the
+// same areas night after night, and those orders sat unshipped for weeks.
+const UNSERVICEABLE = new Set(['pincode', 'no_service', 'capacity']);
 const VERIFY_DELAY = 3 * 60 * 1000;   // XpressBees showed late AWBs within minutes
 const NP_WAIT = 2 * 60 * 1000;        // pushed orders reach NimbusPost's New tab
 
@@ -444,7 +446,7 @@ const RED = (s) => `<b style="color:#b42318">${s}</b>`;
 function failReasons(failed) {
   const groups = new Map();
   for (const f of failed || []) {
-    const key = UNSERVICEABLE.has(f.kind) ? 'XpressBees does not deliver there (→ NimbusPost)'
+    const key = UNSERVICEABLE.has(f.kind) ? (f.kind === 'capacity' ? 'XpressBees is full there today (→ NimbusPost)' : 'XpressBees does not deliver there (→ NimbusPost)')
       : f.kind === 'other' ? String(f.error || 'unknown').replace(/^XpressBees (panel Ship|booking) failed:\s*/i, '').slice(0, 80)
       : (f.title || f.kind || 'unknown');
     groups.set(key, (groups.get(key) || 0) + 1);
@@ -461,7 +463,7 @@ function summaryLines(job) {
   if (!a.clear) out.push('1. Panel clean-up: not reached.');
   else if (!c.ok) out.push(`1. Panel clean-up: ${RED('failed')} (${esc(c.error)}) — carried on.`);
   else out.push(`1. Panel clean-up: ${dry ? `would remove ${c.to_cancel}` : `removed ${c.cleared}`} cancelled / shipped-elsewhere row(s) from XpressBees Pending${c.failed ? `, ${c.failed} could not be removed` : ''}.`);
-  out.push(`2. Checked ${a.checked || 0} order(s) on Surface 0.5 kg: <b>${a.serviceable || 0}</b> serviceable (${rs(a.freight)} freight), ${a.unserviceable || 0} not serviceable${a.unserviceable ? ` (${a.no_pincode || 0} XpressBees does not deliver to, ${a.no_surface || 0} where Surface 0.5 kg is not offered)` : ''}, ${a.other_failed || 0} with another problem${a.already ? `, ${a.already} already booked` : ''}${(job.held || []).length ? `, ${job.held.length} held (pre-order / handling time / just placed)` : ''}.`);
+  out.push(`2. Checked ${a.checked || 0} order(s) on Surface / Air 0.5 kg: <b>${a.serviceable || 0}</b> serviceable (${rs(a.freight)} freight), ${a.unserviceable || 0} not serviceable${a.unserviceable ? ` (${a.no_pincode || 0} XpressBees does not deliver to, ${a.no_surface || 0} where neither 0.5 kg service is offered)` : ''}, ${a.other_failed || 0} with another problem${a.already ? `, ${a.already} already booked` : ''}${(job.held || []).length ? `, ${job.held.length} held (pre-order / handling time / just placed)` : ''}.`);
   if (!a.fund) out.push('3. Wallet: not reached.');
   else if (f.reason === 'nothing_to_book') out.push('3. Wallet: nothing to book, not checked.');
   else if (f.interrupted) out.push(`3. Wallet: ${RED(esc(f.error))}`);
@@ -487,7 +489,7 @@ function summaryLines(job) {
   return out;
 }
 
-const NP_NAMES = { dt: 'Delhivery Surface DT', dtdc: 'DTDC Surface', ekart: 'Ekart', sfx: 'Shadowfax' };
+const NP_NAMES = { dt: 'Delhivery Surface DT', dtdc: 'DTDC Surface', ekart: 'Ekart', sfx: 'Shadowfax', dts: 'Delhivery Surface DT Stressed' };
 const byCourier = (counts) => Object.entries(counts || {}).map(([k, n]) => `${NP_NAMES[k] || k} ${n}`).join(', ');
 
 /** Pure: lines 6-8, the NimbusPost half. */
@@ -498,7 +500,7 @@ function npLines(job) {
   const out = [];
   if (!l) { out.push(`6. NimbusPost shipping: ${a.np_error ? RED(esc(a.np_error)) : 'not reached'}.`); return out; }
   const skip = [l.not_ready && `${l.not_ready} not ours / already shipped / held / cancelled`, l.duplicate && `${l.duplicate} duplicate copies`, l.blocked && `${l.blocked} blocked by the booking guard (${esc((l.blocked_eg || []).join('; '))})`].filter(Boolean).join(', ');
-  out.push(`6. NimbusPost: ${l.new_in_np} order(s) waiting in New, <b>${l.ready}</b> ready to ship${l.amazon ? ` incl. ${l.amazon} Amazon (never Ekart)` : ''}${skip ? ` (left: ${skip})` : ''}${q ? `; priced ${q.shippable}: ${byCourier(q.first)}${q.none.length ? `, ${RED(`${q.none.length} not served by DT/DTDC/Ekart/Shadowfax`)} (${esc(q.none.slice(0, 8).join(', '))})` : ''}${q.errors.length ? `, ${q.errors.length} price check failed` : ''} — ${rs(q.freight)} with GST` : ''}.`);
+  out.push(`6. NimbusPost: ${l.new_in_np} order(s) waiting in New, <b>${l.ready}</b> ready to ship${l.amazon ? ` incl. ${l.amazon} Amazon (never Ekart)` : ''}${skip ? ` (left: ${skip})` : ''}${q ? `; priced ${q.shippable}: ${byCourier(q.first)}${q.none.length ? `, ${RED(`${q.none.length} not served by DT/DTDC/Ekart/Shadowfax/DT Stressed`)} (${esc(q.none.slice(0, 8).join(', '))})` : ''}${q.errors.length ? `, ${q.errors.length} price check failed` : ''} — ${rs(q.freight)} with GST` : ''}.`);
   if (!f) { if (a.np_error) out.push(`7. NimbusPost: ${RED(esc(a.np_error))}`); return out; }
   if (f.balance == null) out.push(`7. NimbusPost wallet: ${RED(esc(f.error || 'could not be read'))}.`);
   else if (f.interrupted) out.push(`7. NimbusPost wallet: ${RED(esc(f.error))}`);
@@ -530,7 +532,7 @@ function npTables(a) {
     + b.booked.map((x) => `<tr>${[esc(x.order_id), esc(x.awb), esc(x.courier), x.price != null ? rs(x.price) : '', x.saved ? (x.notified ? 'yes' : RED('NO')) : RED('AWB not saved')].map(TD).join('')}</tr>`).join('') + '</table>';
   const failed = b.failed.filter((x) => x.kind !== 'not_sent');
   if (failed.length) h += `<h3>NimbusPost not booked (${failed.length})</h3>` + failed.map((x) => `${esc(x.order_id)} — ${esc(String(x.error || x.kind).slice(0, 200))}`).join('<br>');
-  if (none.length) h += `<p><b>Left in NimbusPost New, no Delhivery DT / DTDC / Ekart / Shadowfax there</b> (ship by hand): ${esc(none.join(', '))}</p>`;
+  if (none.length) h += `<p><b>Left in NimbusPost New, no Delhivery DT / DTDC / Ekart / Shadowfax / DT Stressed there</b> (no courier delivers; ship by hand): ${esc(none.join(', '))}</p>`;
   return h;
 }
 

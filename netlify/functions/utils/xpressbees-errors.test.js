@@ -15,6 +15,7 @@ test('real XpressBees refusals land in the right group', () => {
   assert.equal(k('Cannot determine a 10-digit phone for IC-1 (got "123")'), 'phone');
   assert.equal(k('XpressBees login failed: invalid credentials'), 'auth');
   assert.equal(k('XpressBees booking failed: Insufficient wallet balance'), 'wallet');
+  assert.equal(k('XpressBees booking failed: Capacity exceeded for today. Please try again later'), 'capacity');   // 23 Dec 2026
   assert.equal(k('XpressBees booking failed: something new'), 'other');
 });
 

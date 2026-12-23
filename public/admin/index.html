@@ -1451,7 +1451,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
         <span>Auto-ship: <strong id="autoShipState">…</strong></span>
       </label>
     </div>
-    <p class="hint" style="margin:0.45rem 0 0.7rem;">Every night at 9:00 PM: <b>1</b> removes cancelled / shipped-elsewhere rows from the XpressBees panel's Pending, <b>2</b> prices every unshipped order of the <b>last 7 days</b> on Surface Xpressbees 0.5 kg (same holds as the 🐝 Book button), <b>3</b> if the wallet is short of that freight + ₹200, recharges the difference <b>from COD remittance</b> (at least ₹1,000, never more than the remittance due), <b>4</b> books them — customers get the shipped WhatsApp + email, <b>5</b> pushes the orders XpressBees cannot serve to the NimbusPost panel, <b>6</b> prices every ready order of the last 7 days waiting in NimbusPost's New tab, <b>7</b> if the NimbusPost wallet is short of that (+18% GST) + ₹200, recharges the difference <b>from NimbusPost COD remittance</b>, <b>8</b> books them on <b>Delhivery Surface DT</b>, else <b>DTDC Surface</b>, else <b>Ekart</b>, else <b>Shadowfax</b> — customers get the shipped WhatsApp + email. You get one email with every step. Address / phone problems are left for you.</p>
+    <p class="hint" style="margin:0.45rem 0 0.7rem;">Every night at 9:00 PM: <b>1</b> removes cancelled / shipped-elsewhere rows from the XpressBees panel's Pending, <b>2</b> prices every unshipped order of the <b>last 7 days</b> on Surface Xpressbees 0.5 kg, else Air 0.5 kg (same holds as the 🐝 Book button), <b>3</b> if the wallet is short of that freight + ₹200, recharges the difference <b>from COD remittance</b> (at least ₹1,000, never more than the remittance due), <b>4</b> books them — customers get the shipped WhatsApp + email, <b>5</b> pushes the orders XpressBees cannot serve, or is full for that day, to the NimbusPost panel, <b>6</b> prices every ready order of the last 7 days waiting in NimbusPost's New tab, <b>7</b> if the NimbusPost wallet is short of that (+18% GST) + ₹200, recharges the difference <b>from NimbusPost COD remittance</b>, <b>8</b> books them on <b>Delhivery Surface DT</b>, else <b>DTDC Surface</b>, else <b>Ekart</b>, else <b>Shadowfax</b>, else <b>Delhivery Surface DT Stressed</b> — customers get the shipped WhatsApp + email. You get one email with every step. Address / phone problems are left for you.</p>
     <div style="display:flex;gap:0.6rem;flex-wrap:wrap;align-items:center;">
       <button class="btn-outline" type="button" id="autoShipDryBtn" onclick="autoShipStart(true)" title="Runs every step as a check only: no panel rows removed, no recharge, nothing booked or pushed, nobody messaged.">🔍 Dry run now (changes nothing)</button>
       <button class="btn-outline" type="button" id="autoShipRunBtn" onclick="autoShipStart(false)" style="border-color:rgba(228,0,43,0.55);color:#ff6a5e;" title="Runs the real thing now: recharges, books and notifies customers. Started before 9 PM, tonight's 9 PM run is skipped (it runs again tomorrow).">▶ Auto-ship now (for real)</button>
@@ -10642,7 +10642,7 @@ async function createReturnOrder(orderId, btn) {
 
 // Ship a single order via NimbusPost
 async function npShipOrder(orderId, btn) {
-  if (!confirm(`Create NimbusPost shipment for ${orderId}?\n\nCourier is chosen by your priority ladder (Delhivery Surface DT → Xpressbees Surface → DTDC → Amazon → Shadowfax) and an AWB is generated. If none of these serve the pincode, the order is left unshipped.`)) return;
+  if (!confirm(`Create NimbusPost shipment for ${orderId}?\n\nCourier is chosen by your priority ladder (Delhivery Surface DT → DTDC → Ekart → Shadowfax → Delhivery Surface DT Stressed) and an AWB is generated. If none of these serve the pincode, the order is left unshipped.`)) return;
 
   const origText = btn ? btn.innerHTML : '';
   if (btn) { btn.disabled = true; btn.innerHTML = '⏳ Creating…'; }
@@ -10701,7 +10701,7 @@ async function npBulkShip(btn) {
   const proceed = confirm(
     `🚀 Create All NimbusPost Shipments\n\n` +
     `${unshipped.length} shipment(s) will be created in NimbusPost.\n` +
-    `Couriers are assigned by your priority ladder (Delhivery Surface DT → Xpressbees Surface → DTDC → Amazon → Shadowfax); orders none of them serve are left unshipped.\n` +
+    `Couriers are assigned by your priority ladder (Delhivery Surface DT → DTDC → Ekart → Shadowfax → Delhivery Surface DT Stressed); orders none of them serve are left unshipped.\n` +
     `You can then manage labels, pickup and dispatch from NimbusPost.\n\n` +
     `Continue?`
   );
@@ -14240,7 +14240,7 @@ async function loadAutoShip() {
 async function autoShipToggle(box) {
   const on = !!box.checked;
   const msg = on
-    ? 'Turn Auto-ship ON?\n\nEvery night at 9:00 PM it will, without asking:\n• remove cancelled rows from the XpressBees panel\n• recharge the XpressBees wallet from your COD remittance if it is short (at least ₹1,000, up to the remittance due)\n• book every serviceable unshipped order on XpressBees and send customers the shipped WhatsApp + email\n• push the orders XpressBees cannot serve to NimbusPost\n• recharge the NimbusPost wallet from its COD remittance if short, and book the orders waiting in NimbusPost on Delhivery Surface DT, else DTDC Surface, else Ekart, else Shadowfax (customers notified)'
+    ? 'Turn Auto-ship ON?\n\nEvery night at 9:00 PM it will, without asking:\n• remove cancelled rows from the XpressBees panel\n• recharge the XpressBees wallet from your COD remittance if it is short (at least ₹1,000, up to the remittance due)\n• book every serviceable unshipped order on XpressBees and send customers the shipped WhatsApp + email\n• push the orders XpressBees cannot serve to NimbusPost\n• recharge the NimbusPost wallet from its COD remittance if short, and book the orders waiting in NimbusPost on Delhivery Surface DT, else DTDC Surface, else Ekart, else Shadowfax, else DT Stressed (customers notified)'
     : 'Turn Auto-ship OFF?\n\nNothing runs at 9 PM until you turn it back on.';
   if (!confirm(msg)) { box.checked = !on; return; }
   box.disabled = true;
@@ -14250,7 +14250,7 @@ async function autoShipToggle(box) {
 }
 async function autoShipStart(dry) {
   const beforeNine = (() => { const p = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', hour12: false }).format(new Date()); return Number(p) < 21; })();
-  if (!dry && !confirm('Run Auto-ship for real NOW?\n\n' + (beforeNine ? "Tonight's 9 PM run will be skipped (it runs again tomorrow).\n\n" : '') + 'It removes cancelled panel rows, may recharge the wallet from COD remittance, books every serviceable order on XpressBees (customers are notified), pushes the rest to NimbusPost, then recharges NimbusPost from its COD remittance if short and books the orders waiting there on Delhivery DT / DTDC / Ekart / Shadowfax (customers notified).')) return;
+  if (!dry && !confirm('Run Auto-ship for real NOW?\n\n' + (beforeNine ? "Tonight's 9 PM run will be skipped (it runs again tomorrow).\n\n" : '') + 'It removes cancelled panel rows, may recharge the wallet from COD remittance, books every serviceable order on XpressBees (customers are notified), pushes the rest to NimbusPost, then recharges NimbusPost from its COD remittance if short and books the orders waiting there on Delhivery DT / DTDC / Ekart / Shadowfax / DT Stressed (customers notified).')) return;
   try { await autoShipCall({ action: 'start', dry_run: !!dry }); }
   catch (e) { alert('Could not start: ' + e.message); }
   loadAutoShip();
@@ -21016,7 +21016,7 @@ async function xbBookOpen() {
   xbbChooser();
 }
 
-// Step 1: choose what to book. The service is always Surface 0.5 kg.
+// Step 1: choose what to book. The service is Surface 0.5 kg, else Air 0.5 kg.
 function xbbChooser() {
   const selected = getSelectedOrders().map(o => o.razorpay_order_id || o.id).filter(Boolean);
   const radio = (name, value, checked, label, hint) =>
@@ -21029,7 +21029,7 @@ function xbbChooser() {
     (selected.length ? radio('xbbScope', 'selected', true, 'The ' + selected.length + ' order(s) ticked in the table') : '') +
     radio('xbbScope', 'all', !selected.length, 'Every unshipped order from the last <input id="xbbDays" type="number" min="1" max="120" value="30" style="width:3.5rem;background:var(--bg2);color:var(--cream);border:1px solid var(--border);padding:0 0.3rem;"> days', 'No AWB yet, still waiting to ship. Orders placed in the last 30 minutes are held back.') +
     '<div style="' + DL_SEC + '">Service</div>' +
-    '<p style="font-size:0.78rem;margin:0;">Always <b>Surface Xpressbees 0.5 kg</b>, however many books. Orders where it is not offered are listed and not booked.</p>' +
+    '<p style="font-size:0.78rem;margin:0;"><b>Surface Xpressbees 0.5 kg</b>, however many books; <b>Air 0.5 kg</b> where Surface is not offered or is full that day. Orders neither can take are listed and not booked.</p>' +
     '<div style="display:flex;gap:0.6rem;justify-content:flex-end;margin-top:1.1rem;">' +
       '<button class="btn-outline" onclick="xbbClose()">Cancel</button>' +
       '<button class="btn-green" onclick="xbbPreview()">Check prices (books nothing)</button>' +

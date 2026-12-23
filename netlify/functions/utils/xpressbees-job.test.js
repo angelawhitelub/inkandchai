@@ -163,3 +163,68 @@ test('five books: quoted and booked at 400 g on Surface 0.5 kg, whatever courier
   assert.equal(out.booked.length, 1, JSON.stringify(out));
   assert.deepEqual([seen.weight, seen.book.courier_id, seen.book.package_weight], [400, '1', 400]);
 });
+
+// Owner, 24 Dec 2026: "first priority is surface xb 0.5 then air xb 0.5".
+const BOTH = [{ id: '6', name: 'Air Xpressbees 0.5 K.G', total_charges: 80 }, ...QUOTE];
+const FULL = 'XpressBees booking failed: Capacity exceeded for today. Please try again later';
+async function bookWith(t, { quotes = BOTH, refuse = {}, opts = {}, n = 78 }) {
+  const tried = [];
+  stubXb(t, { book: async (p) => {
+    tried.push(p.courier_id);
+    if (refuse[p.courier_id]) throw new Error(refuse[p.courier_id]);
+    return { awb_number: 'AWB' + p.courier_id };
+  } });
+  t.mock.method(xb, 'serviceability', async () => quotes);
+  const row = order(n);
+  const db = fakeDb([row]);
+  const out = await ship.processOrders([row.razorpay_order_id], { supabase: db, quoteStore: null, bookingGuard: () => null, ...opts });
+  return { out, tried, saved: db.updates.find((u) => u.patch.tracking_id) };
+}
+
+test('Surface full for the day: booked on Air, once, and Air is what the order records', async (t) => {
+  const { out, tried, saved } = await bookWith(t, { refuse: { 1: FULL } });
+  assert.deepEqual(tried, ['1', '6']);
+  assert.equal(out.booked.length, 1, JSON.stringify(out));
+  assert.deepEqual([out.booked[0].courier_name, out.booked[0].courier_charges], ['Air Xpressbees 0.5 K.G', 80]);
+  assert.deepEqual([saved.patch.tracking_id, saved.patch.courier_name], ['AWB6', 'Air Xpressbees 0.5 K.G']);
+});
+
+test('Surface not offered: Air is quoted and booked', async (t) => {
+  const { out, tried } = await bookWith(t, { quotes: [BOTH[0]] });
+  assert.deepEqual([tried, out.booked.length], [['6'], 1]);
+});
+
+test('Surface works: Air is never tried', async (t) => {
+  assert.deepEqual((await bookWith(t, {})).tried, ['1']);
+});
+
+test('both full: one failure, kind capacity (auto-ship sends it to NimbusPost)', async (t) => {
+  const { out, tried } = await bookWith(t, { refuse: { 1: FULL, 6: FULL } });
+  assert.deepEqual([tried, out.booked.length, out.failed.map((f) => f.kind)], [['1', '6'], 0, ['capacity']]);
+});
+
+// A second try after an unclear answer could book the parcel twice.
+test('a timeout, an empty wallet or a bad address never moves on to Air', async (t) => {
+  for (const [msg, kind] of [['XpressBees booking failed: timed out', 'network'], ['XpressBees booking failed: Insufficient wallet balance', 'wallet'],
+    ['XpressBees booking failed: The Consignee Address field must be at least 5 characters in length.', 'address'], ['XpressBees booking failed: something new', 'other']]) {
+    await t.test(kind, async (t2) => {
+      const { out, tried } = await bookWith(t2, { refuse: { 1: msg } });
+      assert.deepEqual([tried, out.failed.map((f) => f.kind)], [['1'], [kind]]);
+    });
+  }
+});
+
+test('an order already in the panel: Surface then Air, both with the panel Ship, one API try', async (t) => {
+  require('./xpressbees-panel-ship')._reset();
+  const tried = [];
+  const panelCall = async (path, o = {}) => {
+    if (path.startsWith('/shipment/list')) return { httpStatus: 200, data: { data: { records: [] } } };
+    if (path.startsWith('/order/list')) return { httpStatus: 200, data: { data: { records: [{ id: 9, order_id: 'order_T78', fulfillment_status: 'new', awb_numbers: '' }] } } };
+    if (path.startsWith('/warehouse/list')) return { httpStatus: 200, data: { data: { records: [{ id: 1, is_default: '1' }] } } };
+    tried.push(`${o.body.courier_id}${o.body.request_auto_pickup === 'yes' ? '' : ' no pickup'}`);
+    return { httpStatus: 200, data: o.body.courier_id === 6 ? { status: true, data: { status: 'booked', awb_number: 'P6' } } : { status: false, message: 'Capacity exceeded for today. Please try again later' } };
+  };
+  const { out, tried: api } = await bookWith(t, { refuse: { 1: 'XpressBees booking failed: Order number already in use.' }, opts: { panel_ship: true, panelCall } });
+  assert.deepEqual([api, tried], [['1'], ['1', '1 no pickup', '6']]);
+  assert.deepEqual(out.booked.map((b) => [b.awb, b.via, b.courier_name]), [['P6', 'panel', 'Air Xpressbees 0.5 K.G']], JSON.stringify(out));
+});
