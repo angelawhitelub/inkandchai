@@ -22,9 +22,13 @@ const call = async (name, body) => {
   return { status: r.statusCode, code: JSON.parse(r.body).code, error: JSON.parse(r.body).error };
 };
 
-test('checkout offers PhonePe first and COD, no Razorpay and no country picker', () => {
+test('checkout offers Cashfree above PhonePe, and COD; no Razorpay and no country picker', () => {
   const html = read('public/checkout/index.html');
+  // Owner, 23 Dec 2026: "move cashfree to upward and down phonepe". PhonePe is
+  // the ticked one in the page itself, so checkout works if Cashfree is off.
+  assert.ok(html.indexOf('data-method="cashfree"') < html.indexOf('data-method="phonepe"'));
   assert.match(html, /name="payMethod" value="phonepe" checked/);
+  assert.match(html, /if \(!_payMethodChosen\) \{\s+el\.querySelector\('input'\)\.checked = true;/);
   assert.doesNotMatch(html, /value="razorpay"|checkout\.razorpay\.com|RAZORPAY_KEY_ID|doRazorpay/);
   assert.doesNotMatch(html, /id="ch-country"|src="\/js\/intl-countries/);
   assert.match(html, /async function doOnlinePay\(/);

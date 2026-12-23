@@ -662,21 +662,21 @@ gtag('config', 'G-ZPZDFWMDP6');
         <!-- This customer's cashback: applied / waiting for delivery (applyCashbackUi). -->
         <div id="myCashbackNote" class="my-cashback" role="status" style="display:none;"></div>
 
-        <!-- Online payments: PhonePe, and Cashfree when it is switched on (cashfree-create-order) -->
+        <!-- Online payments: Cashfree on top and ticked while the server offers it (owner, 23 Dec 2026), then PhonePe. PhonePe stays ticked here so checkout works without Cashfree. -->
         <div class="pay-methods" role="radiogroup" aria-label="Payment method">
-          <label class="pay-method active" data-method="phonepe">
-            <input type="radio" name="payMethod" value="phonepe" checked/>
-            <div class="pay-method-icon"><img src="/images/pay/phonepe.webp?v=2" width="36" height="36" alt=""/></div>
-            <div class="pay-method-body">
-              <div class="pay-method-title">PhonePe <span class="pay-method-badge">Recommended</span></div>
-              <div class="pay-method-sub">UPI · Cards · Wallets · NetBanking</div>
-            </div>
-          </label>
           <label class="pay-method" data-method="cashfree" id="payCashfree" style="display:none;">
             <input type="radio" name="payMethod" value="cashfree"/>
             <div class="pay-method-icon"><img src="/images/pay/cashfree.svg?v=2" width="36" height="36" alt=""/></div>
             <div class="pay-method-body">
               <div class="pay-method-title">Cashfree</div>
+              <div class="pay-method-sub">UPI · Cards · Wallets · NetBanking</div>
+            </div>
+          </label>
+          <label class="pay-method active" data-method="phonepe">
+            <input type="radio" name="payMethod" value="phonepe" checked/>
+            <div class="pay-method-icon"><img src="/images/pay/phonepe.webp?v=2" width="36" height="36" alt=""/></div>
+            <div class="pay-method-body">
+              <div class="pay-method-title">PhonePe <span class="pay-method-badge">Recommended</span></div>
               <div class="pay-method-sub">UPI · Cards · Wallets · NetBanking</div>
             </div>
           </label>
@@ -2259,13 +2259,26 @@ function selectedPayMethod() {
   const sel = document.querySelector('input[name="payMethod"]:checked');
   return sel ? sel.value : 'phonepe';
 }
-// Cashfree appears only while the server offers it.
+// Cashfree appears only while the server offers it. It is the first option, so
+// it is then also the ticked one, unless the customer has already chosen.
 let _cashfreeOn = false;
+let _payMethodChosen = false;
 fetch('/.netlify/functions/cashfree-create-order').then(r => (r.ok ? r.json() : {})).then(d => {
   _cashfreeOn = !!d.enabled;
   const el = document.getElementById('payCashfree');
-  if (el && _cashfreeOn) el.style.display = '';
+  if (!el || !_cashfreeOn) return;
+  el.style.display = '';
+  const badge = document.querySelector('.pay-method[data-method="phonepe"] .pay-method-badge');
+  if (badge) el.querySelector('.pay-method-title').append(' ', badge);
+  if (!_payMethodChosen) {
+    el.querySelector('input').checked = true;
+    showPayMethod(el);
+  }
 }).catch(() => {});
+
+function showPayMethod(label) {
+  document.querySelectorAll('.pay-method').forEach(m => m.classList.toggle('active', m === label));
+}
 
 // Cashfree's page is opened by its own script, loaded only when it is needed.
 let _cashfreeSdk = null;
@@ -2283,8 +2296,8 @@ function loadCashfree() {
 }
 document.addEventListener('change', e => {
   if (e.target?.name === 'payMethod') {
-    document.querySelectorAll('.pay-method').forEach(m => m.classList.remove('active'));
-    e.target.closest('.pay-method')?.classList.add('active');
+    _payMethodChosen = true;
+    showPayMethod(e.target.closest('.pay-method'));
     renderSummary();
   }
 });
