@@ -225,6 +225,11 @@
 [functions."phonepe-payment-sweep-scheduled"]
   schedule = "*/5 * * * *"
 
+# Customer emails in the support@ mailbox -> the care team, photos included.
+# Off until the secret SUPPORT_MAIL_FORWARD_TO is set. Over HTTP: preview only.
+[functions."support-mail-forward-scheduled"]
+  schedule = "*/5 * * * *"
+
 # 5-min follow-up confirmation ping for WhatsApp book-order requests placed via
 # the bot. Runs every 2 minutes; each row is pinged exactly once thanks to the
 # follow_up_sent_at guard column.

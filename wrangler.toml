@@ -87,7 +87,7 @@ id = "e0e7661b15fd47548524833af974deab"
 [triggers]
 crons = [
   "*/3 * * * *",   # nimbuspost-awb-sync-scheduled
-  "*/5 * * * *",   # replay-lost-orders, phonepe-payment-sweep-scheduled
+  "*/5 * * * *",   # replay-lost-orders, phonepe-payment-sweep-scheduled, support-mail-forward-scheduled
   "15 * * * *",    # auto-cancel-stale-cod (phonepe-reconcile-refunds shares this
                    # trigger and is held off by ENABLED_JOBS in worker/scheduled-jobs.mjs)
   "0 * * * *",     # auto-recover-carts, deploy-drift-check, lifetime-sales-scheduled, pay-later-scheduled, unpicked-auto-cancel-scheduled, support-ticket-sla-scheduled, courier-cancel-reship-scheduled,

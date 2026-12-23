@@ -70,6 +70,7 @@ export const ENABLED_JOBS = new Set([
   'delivery-failed-ask-scheduled',
   'duplicate-ask-scheduled',       // every 15 min, 09-21 IST: which of the same-book orders to keep (COD cancelled on answer)
   'ndr-manager',                   // hourly: XpressBees NDR list + AI read; sends actions only behind owner switch (default OFF)
+  'support-mail-forward-scheduled', // every 5 min: customer emails in support@ -> care team (off until SUPPORT_MAIL_FORWARD_TO is set)
   'support-ticket-ai-scheduled',   // every 15 min: AI suggested replies for waiting tickets; auto-send only behind owner switch (default OFF)
   // catalogue
   'bestseller-agent-scheduled',
