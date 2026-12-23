@@ -88,6 +88,8 @@ exports.handler = async (event = {}) => {
       const q = await call('/v2/serviceability', { method: 'POST', body });
       const d = q.data && q.data.data;
       return json(200, { status: { tab: r.status_tab || '', order: r.order_status || '', awb: (r.shipment && r.shipment.awb) || '' }, slim: { ...s, pin: s.pin ? s.pin.slice(0, 3) + '***' : '' }, package: r.package, http: q.httpStatus,
+        // What booking it would take from the wallet, in our courier order, GST included.
+        prices: np.rankCouriers(d && d.available || []).map((c) => ({ key: c.key, name: c.name, rupees: Math.round(c.paise * (1 + np.GST)) / 100 })),
         available: (d && d.available || []).map((c) => c.courierName), excluded: (d && d.excluded || []).filter((c) => /delhivery surface dt$|dtdc surface$|^ekart$/i.test(String(c.courierName || c.name || ''))), raw: d ? undefined : q.raw });
     }
     return json(400, { error: 'not built yet' });
