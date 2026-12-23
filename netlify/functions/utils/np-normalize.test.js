@@ -132,3 +132,13 @@ test('lines after the pincode join the street; city and state stay right', () =>
   const c = parseAddress('Sample House, Pune, Maharashtra - 411001\n');
   assert.deepEqual([c.address, c.city, c.pincode], ['Sample House', 'Pune', '411001']);
 });
+
+test('a pincode typed with a gap at the end is read; other number groups are left alone', () => {
+  const a = parseAddress('5 Sample Nagar, Example Road, Akola - 444 004');
+  assert.equal(a.pincode, '444004');
+  assert.doesNotMatch(a.address, /444/);
+  assert.equal(parseAddress('Flat 444 004, Sample Nagar, Akola').pincode, '');          // not at the end
+  assert.equal(parseAddress('5 Sample Nagar, call 9811 444 004').pincode, '');           // a phone number
+  assert.equal(parseAddress('Flat 444 004, Pune, Maharashtra, 411001').pincode, '411001');
+  assert.equal(parseAddress('5 Sample Nagar, Akola - 100 000').pincode, '');             // no such pincode
+});

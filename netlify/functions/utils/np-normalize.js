@@ -94,9 +94,17 @@ function pickPincode(raw) {
   };
 }
 
+/** "..., Akola - 444 004": a pincode typed with a gap. Only at the very end, only
+ *  when no 6-digit code is there, only when the joined code really exists, and
+ *  never the tail of a phone number typed in groups. */
+function joinSplitPincode(raw) {
+  if (/\b[1-9]\d{5}\b/.test(raw)) return raw;
+  return raw.replace(/(?<!\d|\d[\s-])([1-9]\d{2}) (\d{3})([\s.]*)$/, (all, x, y, z) => (isKnownPincode(x + y) ? x + y + z : all));
+}
+
 /** Best-effort {address, city, state, pincode} from a free-text address. */
 function parseAddress(value) {
-  const raw = String(value || '').trim();
+  const raw = joinSplitPincode(String(value || '').trim());
   if (!raw) return { address: '', city: '', state: '', pincode: '' };
 
   // Pincode: see pickPincode (Indian pincodes never start with 0).
