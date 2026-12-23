@@ -101,6 +101,9 @@ function loadCatalogTitles() {
   return [];
 }
 
+const isSourcePlaceholder = (url) => /ChatGPT_Image_May_25_2026|coming[-_ ]?soon|no[-_]image/i.test(String(url || ''));
+exports.isSourcePlaceholder = isSourcePlaceholder;
+
 async function fetchAll(maxPages) {
   const products = [];
   const diag = { first_status: null, fetch_error: null };
@@ -210,7 +213,9 @@ async function runImport(supabase, opts) {
     const mrp   = compare > price ? compare : null;
 
     const img = (p.images || [])[0]?.src || '';
-    if (!img) { skipped.no_image++; continue; }
+    // Their logo card ("Image coming soon") is not a cover: 1,253 of these went
+    // on sale carrying another shop's name (24 Dec 2026).
+    if (!img || isSourcePlaceholder(img)) { skipped.no_image++; continue; }
 
     let slug = slugify(p.handle || title);
     if (existingSlugs.has(slug)) slug = `${slug}-99b${String(p.id).slice(-5)}`;

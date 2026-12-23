@@ -33,3 +33,16 @@ test('a Goodreads cover is used only for the same book', () => {
   assert.ok(sourceAllowed('goodreads:18668444'));
   assert.ok(!sourceAllowed('goodreads:abc'));
 });
+
+test('Crossword pictures may be copied; the rest of Shopify may not', () => {
+  assert.ok(sourceAllowed('https://cdn.shopify.com/s/files/1/0648/3066/9017/products/x.jpg?v=1'));
+  assert.ok(!sourceAllowed('https://cdn.shopify.com/s/files/1/0777/8100/8701/files/x.jpg'));
+  assert.ok(!sourceAllowed('http://cdn.shopify.com/s/files/1/0648/3066/9017/products/x.jpg'));
+});
+
+test("another shop's \"image coming soon\" card is never imported as a cover", () => {
+  const { isSourcePlaceholder } = require('../import-99bookstores-background');
+  assert.ok(isSourcePlaceholder('https://cdn.shopify.com/s/files/1/0777/8100/8701/files/ChatGPT_Image_May_25_2026_03_28_31_PM.png?v=1'));
+  assert.ok(isSourcePlaceholder('https://cdn.shopify.com/x/image-coming-soon.png'));
+  assert.ok(!isSourcePlaceholder('https://cdn.shopify.com/s/files/1/0777/8100/8701/files/71yBZOvXBVL._SL1500.jpg'));
+});

@@ -18,7 +18,8 @@
  *        `goodreads:<book id>` reads that Goodreads page's og:image (the old
  *        files were Goodreads 50px thumbnails named <id>._SX50.jpg) and is used
  *        only when the page's title shares most words with ours.
- *        Written only while the stored image_url still equals `from`.
+ *        Written only while the stored image_url still equals `from`. A second
+ *        copy of the same cover in product_overrides moves with it.
  */
 const { createClient } = require('@supabase/supabase-js');
 const { requireAdmin } = require('./utils/admin-auth');
@@ -45,7 +46,10 @@ function sourceAllowed(url) {
   if (url === 'placeholder' || /^goodreads:\d{3,12}$/.test(String(url))) return true;
   try {
     const u = new URL(url);
-    return u.protocol === 'https:' && SOURCE_HOSTS.test(u.hostname);
+    if (u.protocol !== 'https:') return false;
+    // Crossword's own product pictures only, not the whole of Shopify's CDN.
+    if (u.hostname === 'cdn.shopify.com') return /^\/s\/files\/1\/0648\/3066\/9017\//.test(u.pathname);
+    return SOURCE_HOSTS.test(u.hostname);
   } catch { return false; }
 }
 
@@ -202,8 +206,14 @@ exports.handler = async (event = {}) => {
 
       const { error: upErr } = await db.from(table).update({ image_url: url }).eq('slug', slug);
       if (upErr) { results.push({ slug, ok: false, reason: upErr.message }); continue; }
+      // The homepage and shop cards read the override's copy first (20 Dec 2026).
+      let copy;
+      if (table === 'custom_products') {
+        const { error: ovErr } = await db.from('product_overrides').update({ image_url: url }).eq('slug', slug).eq('image_url', item.from);
+        if (ovErr) copy = ovErr.message;
+      }
       purged.push(slug);
-      results.push({ slug, ok: true, via, image_url: url });
+      results.push({ slug, ok: true, via, image_url: url, ...(copy ? { override_error: copy } : {}) });
     }
     if (purged.length) await purgeProductSlugs(purged).catch(() => {});
     return json(200, { written: purged.length, results });
