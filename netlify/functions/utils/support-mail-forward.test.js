@@ -110,6 +110,10 @@ test('gives up on one bad email after 8 tries, a huge one goes as a note, and a 
   const d = setup([]);
   for (let i = 0; i < 30; i += 1) { await reportDown(d.deps, new Error('token expired')); d.clock.now += 300e3; }
   assert.equal(d.told.length, 1);
+  // Connected again three days later: nothing from the days in between is lost.
+  d.msgs.push({ id: 'waiting', from: 'a@gmail.com', at: Date.parse('2026-12-23T18:00:00Z') });
+  d.clock.now += 3 * 24 * 3600e3;
+  assert.equal((await run(d.deps)).forwarded, 1);
 });
 
 test('the job is scheduled, enabled and closed to strangers', async () => {

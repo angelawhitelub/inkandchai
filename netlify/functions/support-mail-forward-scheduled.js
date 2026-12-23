@@ -69,7 +69,9 @@ async function run(deps, { dryRun = false, hours } = {}) {
   const now = deps.now();
   const state = (await deps.store.get('state', { type: 'json' })) || {};
   const { token, support } = await deps.connect();
-  const since = dryRun ? now - Math.min(Math.max(Number(hours) || 48, 1), 720) * HOUR : (state.checked ? state.checked - OVERLAP : now - FIRST_LOOK);
+  const since = dryRun ? now - Math.min(Math.max(Number(hours) || 48, 1), 720) * HOUR : (state.checked ? state.checked - OVERLAP
+    // Never worked yet: from a day ago, or a day before it first failed to connect.
+    : Math.min(now, state.down_since || now) - FIRST_LOOK);
   const ids = await listSince(deps, token, since);
   const out = { ok: true, on: to.length > 0, support, looked_at: ids.length, forwarded: 0, left: 0, failed: 0, preview: [] };
 
