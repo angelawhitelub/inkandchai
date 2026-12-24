@@ -75,7 +75,8 @@
   function rowHtml(o) {
     const key = orderKey(o);
     const ref = esc(o.razorpay_order_id || key);
-    const items = Array.isArray(o.cart_items) ? o.cart_items : [];
+    const items = itemsWithRefunds(o);
+    const refunded = items.reduce((n, i) => n + (i?._back || 0), 0);
     const count = items.reduce((n,i) => n + itemQty(i), 0);
     const titles = items.map(bookLineTitle).filter(Boolean).join(', ');
     const amount = orderPaymentBreakdown(o).full;
@@ -90,7 +91,7 @@
       <label><input type="checkbox" aria-label="Select ${ref}" value="${esc(key)}" ${chosen ? 'checked' : ''}></label>
       <button type="button" title="Open ${ref}">${ref}<small>${Number.isFinite(when) ? dateFormat.format(when) : '—'}</small></button>
       <div><strong>${esc(o.customer_name || 'No name')}</strong><small>${esc(o.customer_phone || '')}</small></div>
-      <div title="${esc(titles)}"><span class="book-name">${esc(titles || '—')}</span><small>${count} ${count === 1 ? 'book' : 'books'}</small></div>
+      <div title="${esc(titles)}"><span class="book-name">${esc(titles || '—')}</span><small>${count} ${count === 1 ? 'book' : 'books'}${refunded ? ' · '+refunded+' refunded' : ''}</small></div>
       <div><strong>${amount ? '₹'+amount.toLocaleString('en-IN') : '—'}</strong><small>${payment}</small></div>
       <div><span class="state-tag" data-state="${esc(status)}">${esc(text)}</span></div>
       ${icon('next')}

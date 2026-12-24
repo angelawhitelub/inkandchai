@@ -494,3 +494,13 @@ html.large-type { font-size: 115%; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition: none !important; }
 }
+
+.ticket-search { margin-top: 14px; padding-right: 6px; }
+.ticket-search button { color: var(--accent); font-weight: 650; padding: 8px; min-height: 44px; }
+.ticket-item { overflow-wrap: anywhere; }
+.ticket-item .row { margin: 10px 0 6px; gap: 6px; flex-wrap: wrap; }
+.ticket-item strong { display: block; font-size: .93rem; margin-top: 4px; color: var(--ink-2); }
+.seg:has([data-t]) { height: auto; }
+.seg [data-t] { font-size: clamp(13px, 3.6vw, 16px); padding: 4px; height: auto; }
+.thread .msg .w { font-size: .83rem; }
+.composer textarea { font-size: 1rem; }

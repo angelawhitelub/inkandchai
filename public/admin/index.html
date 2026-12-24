@@ -12,13 +12,13 @@
       if (sessionStorage.getItem('iac_admin_desktop') === '1') return;
       if (window.matchMedia('(max-width: 760px) and (pointer: coarse)').matches) {
         var tk = /^#tickets\/([\w-]+)/.exec(location.hash);   // a ticket link from an email
-        location.replace('/admin/m/' + (tk ? '#/ticket/' + tk[1] : location.hash === '#orders' ? '#/orders' : ''));
+        location.replace('/admin/m/' + (tk ? '#/ticket/' + tk[1] : location.hash === '#orders' ? '#/orders' : location.hash === '#tickets' ? '#/care/tickets' : ''));
       }
     } catch (e) {}
   })();
 </script>
 <title>Admin — Ink &amp; Chai</title>
-<meta name="admin-build" content="admin-grouped-nav-v1"/>
+<meta name="admin-build" content="admin-workspace-20261225"/>
 <link rel="icon" type="image/png" sizes="32x32" href="/images/favicon-32.png"/>
 <link rel="icon" type="image/png" sizes="96x96" href="/images/favicon-96.png"/>
 <link rel="apple-touch-icon" href="/images/apple-touch-icon.png"/>
@@ -938,8 +938,8 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
      here in <head> so a dark page never flashes white first. Saved per browser. -->
 <link rel="stylesheet" href="/admin/order-panel.css?v=1"/>
 <link rel="stylesheet" href="/admin/dark.css?v=20261210"/>
-<link rel="stylesheet" href="/admin/workspace.css?v=1"/>
-<script src="/admin/workspace.js?v=1" defer></script>
+<link rel="stylesheet" href="/admin/workspace.css?v=2"/>
+<script src="/admin/workspace.js?v=2" defer></script>
 <script>
 (function () {
   var KEY = 'iac_admin_theme';
@@ -3078,61 +3078,17 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
 
   </div><!-- /tab-returns -->
 
-  <!-- ═══ ADMIN ACCESS TAB ═══ -->
-  <style>
-    /* Tickets are read line by line; the admin's pale secondary grey and
-       0.6–0.8rem text were too faint here (owner, 2026-10-25). */
-    #tab-tickets { --cream-dim:#3a3128; line-height:1.55; }
-    #tab-tickets textarea, #tab-tickets input, #tab-tickets select { font-size:0.95rem !important; color:var(--cream) !important; }
-    #tab-tickets textarea::placeholder, #tab-tickets input::placeholder { color:#7a6e62; }
-    #tab-tickets .btn-green, #tab-tickets .btn-outline { font-size:0.9rem; font-weight:700; }
-    /* Owner, 3 Dec 2026: "increase font size, improve visibility". The admin
-       runs at 70-80% on a laptop, so the ticket screens get their own 1.2x on
-       top, plus solid-tinted chips and coloured message blocks. */
-    #tab-tickets #tkList, #tab-tickets #tkDetail, #tab-tickets #tkCounts, #tab-tickets #tkAiBar, #tab-tickets #tkTeam, #tab-tickets #tkMsg { zoom:1.2; }
-    #tab-tickets .tk-label { font-size:0.8rem; letter-spacing:.12em; text-transform:uppercase; color:var(--gold); font-weight:800; margin-bottom:.15rem; }
-    #tab-tickets .tk-ev-customer { background:rgba(201,138,54,.08); border-radius:0 10px 10px 0; }
-    #tab-tickets .tk-ev-staff { background:rgba(93,155,85,.09); border-radius:0 10px 10px 0; }
-    #tab-tickets .tk-card { background:var(--bg3); }
-    html[data-theme="dark"] #tab-tickets .tk-ev-customer { background:rgba(216,184,99,.08); }
-    html[data-theme="dark"] #tab-tickets .tk-ev-staff { background:rgba(111,199,122,.08); }
-  </style>
+  <!-- Support tickets -->
   <div class="admin-section" id="tab-tickets">
-    <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:1rem;flex-wrap:wrap;margin-bottom:1rem;">
-      <div>
-        <h2 style="margin:0;font-size:1.34rem;">🎫 Support tickets</h2>
-        <div style="font-size:0.88rem;color:var(--cream-dim);margin-top:0.3rem;max-width:760px;line-height:1.6;">
-          Raised by customers at <a href="/support/" target="_blank" rel="noopener" style="color:var(--gold);">inkandchai.in/support</a> with their order ID.
-          Promise: first reply within <strong>24 h</strong>, resolved within <strong>48 h</strong>. Past 48 h the customer is emailed that it is taking longer than expected
-          (and so are you). <strong>Resolve &amp; close</strong> sends the customer your resolution and stops the clock.
-        </div>
+    <header class="dash-header">
+      <div><h1>Support tickets</h1><p>First reply within 24 hours · Resolve within 48 hours</p></div>
+      <div class="order-controls">
+        <button class="app-btn" aria-controls="tkSettings" aria-expanded="false" onclick="const panel = document.getElementById('tkSettings'); panel.hidden = !panel.hidden; this.setAttribute('aria-expanded', String(!panel.hidden))"><i data-icon="tools"></i>Ticket tools</button>
+        <button class="app-btn" onclick="loadTickets()">↻ Reload</button>
       </div>
-      <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;">
-        <select id="tkStatus" onchange="loadTickets()" style="background:var(--bg3);border:1px solid var(--border);color:var(--white);padding:0.5rem 0.8rem;font-size:0.88rem;border-radius:6px;outline:none;">
-          <option value="needs_reply">Needs reply (customer waiting on us)</option>
-          <option value="customer_replied">Customer replied (wrote back after our reply)</option>
-          <option value="replied">Replied (open, we answered last)</option>
-          <option value="active">Active (open + in progress)</option>
-          <option value="waiting">Waiting on customer</option>
-          <option value="closed">Closed</option>
-          <option value="all">All</option>
-        </select>
-        <select id="tkSort" onchange="tkSortChanged()" title="Sort by" style="background:var(--bg3);border:1px solid var(--border);color:var(--white);padding:0.5rem 0.8rem;font-size:0.88rem;border-radius:6px;outline:none;">
-          <option value="urgent">Sort: most urgent</option>
-          <option value="newest">Sort: newest first</option>
-          <option value="oldest">Sort: oldest first</option>
-          <option value="overdue">Sort: most overdue</option>
-          <option value="unanswered">Sort: unanswered first</option>
-          <option value="customer">Sort: customer replied last</option>
-          <option value="priority">Sort: high priority first</option>
-          <option value="category">Sort: issue type</option>
-          <option value="name">Sort: customer name</option>
-        </select>
-        <input id="tkSearch" placeholder="Search ticket, order, name, email…" onkeydown="if(event.key==='Enter')loadTickets()" style="background:var(--bg3);border:1px solid var(--border);color:var(--white);padding:0.5rem 0.8rem;font-size:0.88rem;border-radius:6px;outline:none;min-width:220px;"/>
-        <button class="btn-outline" onclick="loadTickets()">↻ Reload</button>
-      </div>
-    </div>
-    <div id="tkCounts" style="font-size:0.88rem;color:var(--cream-dim);margin-bottom:0.7rem;"></div>
+    </header>
+    <section id="tkSettings" hidden>
+      <p>Customers can open a ticket at <a href="/support/" target="_blank" rel="noopener">inkandchai.in/support</a>. After 48 hours, the customer and store owner receive a delay notice. Resolving the ticket stops the clock.</p>
     <div id="tkTeam" class="owner-only" style="font-size:0.9rem;margin-bottom:0.7rem;border:1px solid var(--border);border-radius:10px;padding:.6rem .8rem;">
       <div style="display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;">
         <strong>👥 Tickets resolved by your team</strong>
@@ -3147,9 +3103,38 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
       <div id="tkTeamBody" style="margin-top:.5rem;"></div>
     </div>
     <div id="tkAiBar" style="display:none;font-size:0.86rem;color:var(--cream-dim);margin-bottom:0.7rem;border:1px solid var(--border);border-radius:10px;padding:.55rem .8rem;"></div>
-    <div id="tkMsg" style="font-size:0.88rem;color:var(--cream-dim);margin-bottom:0.7rem;"></div>
-    <style>#tab-tickets.tk-one > :not(#tkDetail) { display:none !important; }</style>
-    <div id="tkList"></div>
+    </section>
+    <div id="tkCounts" role="group" aria-label="Ticket queues"></div>
+    <section class="tk-inbox">
+      <form class="list-tools" onsubmit="event.preventDefault();loadTickets()">
+        <label class="tk-search"><i data-icon="search"></i>
+          <input id="tkSearch" type="search" placeholder="Search ticket, order, customer or message" aria-label="Search selected ticket queue" oninput="if(!this.value)loadTickets()"/>
+        </label>
+        <select id="tkStatus" aria-label="Ticket status" onchange="loadTickets()" style="background:var(--bg3);border:1px solid var(--border);color:var(--white);padding:0.5rem 0.8rem;font-size:0.88rem;border-radius:6px;outline:none;">
+          <option value="needs_reply">Needs reply</option>
+          <option value="customer_replied">Customer replied</option>
+          <option value="replied">Replied</option>
+          <option value="active">Active</option>
+          <option value="waiting">Waiting on customer</option>
+          <option value="closed">Closed</option>
+          <option value="all">All</option>
+        </select>
+        <select id="tkSort" aria-label="Sort tickets" onchange="tkSortChanged()" title="Sort by" style="background:var(--bg3);border:1px solid var(--border);color:var(--white);padding:0.5rem 0.8rem;font-size:0.88rem;border-radius:6px;outline:none;">
+          <option value="urgent">Sort: most urgent</option>
+          <option value="newest">Sort: newest first</option>
+          <option value="oldest">Sort: oldest first</option>
+          <option value="overdue">Sort: most overdue</option>
+          <option value="unanswered">Sort: unanswered first</option>
+          <option value="customer">Sort: customer replied last</option>
+          <option value="priority">Sort: high priority first</option>
+          <option value="category">Sort: issue type</option>
+          <option value="name">Sort: customer name</option>
+        </select>
+        <button type="submit" class="app-btn primary">Search</button>
+      </form>
+      <div id="tkMsg" role="status"></div>
+      <div id="tkList"></div>
+    </section>
     <div id="tkDetail" style="display:none;"></div>
   </div><!-- /tab-tickets -->
 
@@ -4740,6 +4725,7 @@ function tkUseSuggestion(which) {
   const s = window._tkSuggestion || {};
   const box = document.getElementById('tkReply');
   if (!box) return;
+  tkCompose('reply');
   box.value = which === 'auto' ? (s.auto_text || '') : (s.reply || '');
   box.focus();
   box.scrollIntoView({ block: 'center' });
@@ -5834,15 +5820,18 @@ async function loadTickets({ keep = false } = {}) {
       return;
     }
     const c = data.counts || {};
-    const bucket = function (key, label, n, bold) {
-      return '<a href="#" onclick="document.getElementById(\'tkStatus\').value=\'' + key + '\';loadTickets();return false;" style="color:' + (status === key ? 'var(--gold)' : 'inherit') + ';text-decoration:' + (status === key ? 'underline' : 'none') + ';">' + label + ' ' + (bold ? '<strong>' + n + '</strong>' : n) + '</a>';
-    };
-    counts.innerHTML = bucket('needs_reply', 'Needs reply', c.needs_reply, true) + ' · '
-      + (c.customer_replied != null ? bucket('customer_replied', 'Customer replied', c.customer_replied) + ' · ' : '')
-      + bucket('replied', 'Replied', c.replied) + ' · '
-      + bucket('waiting', 'Waiting on customer', c.waiting) + ' · ' + bucket('closed', 'Closed', c.closed)
-      + (c.overdue ? ' · <strong style="color:#e06060;">' + c.overdue + ' overdue</strong>' : '')
-      + (c.unanswered ? ' · <span style="color:#e0a060;">' + c.unanswered + ' never answered</span>' : '');
+    const queues = [
+      ['needs_reply','Needs reply'], ['customer_replied','Customer replied'], ['replied','Replied'],
+      ['waiting','Waiting on customer'], ['closed','Closed'],
+    ];
+    counts.innerHTML = queues.filter(([key]) => c[key] != null).map(([key,label]) =>
+      `<button type="button" data-queue="${key}" aria-pressed="${key === status}">${label}<b>${Number(c[key])}</b></button>`
+    ).join('') + (c.overdue ? `<span class="tk-late">${Number(c.overdue)} overdue</span>` : '')
+      + (c.unanswered ? `<span>${Number(c.unanswered)} unanswered</span>` : '');
+    counts.querySelectorAll('button').forEach(button => button.onclick = () => {
+      document.getElementById('tkStatus').value = button.dataset.queue;
+      loadTickets();
+    });
     const b = document.getElementById('ticketsBadge');
     if (b) { b.textContent = c.needs_reply; b.style.background = c.overdue ? '#c93636' : '#c98a36'; b.style.display = c.needs_reply ? 'inline-block' : 'none'; }
     tkLoadAiBar();
@@ -5863,28 +5852,41 @@ function renderTicketList() {
   const sortBy = TK_SORTS[document.getElementById('tkSort')?.value] ? document.getElementById('tkSort').value : 'urgent';
   const rows = tkLoaded.slice().sort(TK_SORTS[sortBy]);
   msg.textContent = rows.length + ' shown — ' + TK_SORT_TEXT[sortBy];
-  {
-    list.innerHTML = rows.map(function (t) {
-      const border = t.overdue ? 'rgba(224,96,96,.55)' : t.status === 'open' && !t.first_response_at ? 'rgba(224,176,96,.45)' : 'var(--border)';
-      return '<div class="tk-card" onclick="tkClick(event,\'' + esc(t.ticket_no) + '\')" style="cursor:pointer;border:1px solid ' + border + ';border-radius:12px;padding:.8rem 1rem;margin-bottom:.6rem;">'
-        + '<div style="display:flex;justify-content:space-between;gap:.8rem;flex-wrap:wrap;align-items:center;">'
-        +   '<div style="font-size:0.95rem;"><a href="' + esc(tkHref(t.ticket_no)) + '" onclick="return tkClick(event,\'' + esc(t.ticket_no) + '\')" style="color:var(--gold);font-weight:700;text-decoration:none;">' + esc(t.ticket_no) + '</a> · ' + esc(tkOrderLabel(t)) + ' · ' + esc(t.customer_name || t.customer_email || t.customer_phone || '')
-        +     (t.evidence_count ? ' · 📎 ' + t.evidence_count : '') + '</div>'
-        +   '<div style="display:flex;gap:.4rem;align-items:center;flex-wrap:wrap;">'
-        +     (t.priority === 'high' ? tkChip('high priority', '#e06060') : '')
-        +     (t.status === 'open' && !t.first_response_at ? tkChip('no reply yet', '#e0a060') : '')
-        +     (t.needs_reply && t.last_staff_reply_at ? tkChip('customer wrote again', '#e0a060') : '')
-        +     tkChip(TK_STATUS[t.status] || t.status, TK_COLOUR[t.status] || '#888')
-        +     '<span style="font-size:0.85rem;">' + tkDueText(t) + '</span>'
-        +   '</div></div>'
-        + '<div style="font-size:0.88rem;color:var(--cream-dim);margin-top:.35rem;">' + esc(t.category_label) + ' · opened ' + esc(new Date(t.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))
-        +   (t.order && t.order.ordered_at ? ' · <strong>ordered ' + esc(new Date(t.order.ordered_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })) + '</strong>' : '')
-        +   (t.last_staff_reply_at ? ' · we replied ' + esc(new Date(t.last_staff_reply_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })) : '') + '</div>'
-        + (t.order ? '<div style="margin-top:.35rem;">' + tkStageChip(t.order) + '</div>' : '')
-        + '<div style="font-size:1rem;margin-top:.35rem;color:var(--cream);">' + esc(t.preview) + (t.preview && t.preview.length >= 140 ? '…' : '') + '</div>'
-        + '</div>';
-    }).join('');
-  }
+  list.innerHTML = rows.map(t => {
+    const name = t.customer_name || t.customer_email || t.customer_phone || 'Customer';
+    const first = tkUnanswered(t);
+    const followUp = t.needs_reply && t.last_staff_reply_at;
+    const timeline = ['Opened ' + tkWhen(t.created_at)];
+    if (t.order?.ordered_at) timeline.push('Ordered ' + tkWhen(t.order.ordered_at));
+    if (t.last_staff_reply_at) timeline.push('Replied ' + tkWhen(t.last_staff_reply_at));
+    const preview = (t.preview || '') + (t.preview?.length >= 140 ? '…' : '');
+    return `<article class="tk-row" data-ticket="${esc(t.ticket_no)}">
+      <div class="tk-who">
+        <a class="tk-link" href="${esc(tkHref(t.ticket_no))}">${esc(t.ticket_no)}</a>
+        <strong>${esc(name)}</strong>
+        <span>${esc(tkOrderLabel(t))}</span>
+      </div>
+      <div class="tk-topic">
+        <strong>${esc(t.category_label || t.category || 'Enquiry')}</strong>
+        ${t.evidence_count ? '<span> · '+ Number(t.evidence_count)+' attached</span>' : ''}
+        <p>${esc(preview)}</p>
+        <small>${esc(timeline.join(' · '))}</small>
+        ${t.order ? '<div class="tk-stage">'+tkStageChip(t.order)+'</div>' : ''}
+      </div>
+      <div class="tk-state">
+        <strong>${tkDueText(t)}</strong>
+        <div>${tkChip(TK_STATUS[t.status] || t.status, TK_COLOUR[t.status] || '#888')}
+        ${t.priority === 'high' ? tkChip('High priority','#e06060') : ''}
+        ${first ? tkChip('Unanswered','#e0a060') : ''}
+        ${followUp ? tkChip('Customer replied','#e0a060') : ''}</div>
+      </div>
+    </article>`;
+  }).join('');
+  list.onclick = event => {
+    const row = event.target.closest('[data-ticket]');
+    if (!row || event.target.closest('a:not(.tk-link),button,input') || String(window.getSelection()).trim()) return;
+    tkClick(event,row.dataset.ticket);
+  };
 }
 
 // By ticket number or row id. Shows what the list already knows at once; the conversation follows.
@@ -5931,6 +5933,12 @@ async function openTicket(key, note) {
 // Contact-page tickets have no order; their order_id is ENQ-<ticket no>.
 function tkOrderLabel(t) { return /^ENQ-/.test(t.order_id || '') ? 'General enquiry' : (t.order_id || ''); }
 
+function tkCompose(mode) {
+  const box = document.getElementById('tkDetail');
+  box.querySelectorAll('[data-compose]').forEach(btn => btn.setAttribute('aria-pressed', String(btn.dataset.compose === mode)));
+  box.querySelectorAll('[data-editor]').forEach(el => el.hidden = el.dataset.editor !== mode);
+}
+
 function renderTicketDetail(d) {
   const t = d.ticket, o = d.order, box = document.getElementById('tkDetail');
   const phone = String(t.customer_phone || '').replace(/\D/g, '').slice(-10);
@@ -5956,7 +5964,7 @@ function renderTicketDetail(d) {
     const who = e.actor === 'customer' ? 'Customer' : e.actor === 'staff' ? 'Staff' : 'System';
     const colour = e.internal ? '#c98a36' : e.actor === 'customer' ? 'var(--gold)' : e.actor === 'staff' ? '#5d9b55' : 'var(--cream-dim)';
     const files = (e.attachments || []).length ? '<div style="font-size:0.83rem;color:var(--cream-dim);margin-top:.2rem;">📎 ' + e.attachments.map(a => esc(a.name)).join(', ') + '</div>' : '';
-    return '<div class="' + (e.internal ? '' : e.actor === 'customer' ? 'tk-ev-customer' : e.actor === 'staff' ? 'tk-ev-staff' : '') + '" style="border-left:4px solid ' + colour + ';padding:.55rem .9rem;margin:.55rem 0;' + (e.internal ? 'background:rgba(201,138,54,.07);' : '') + '">'
+    return '<div class="' + (e.internal ? 'tk-ev-note' : e.actor === 'customer' ? 'tk-ev-customer' : e.actor === 'staff' ? 'tk-ev-staff' : '') + '" style="border-left:4px solid ' + colour + ';padding:.55rem .9rem;margin:.55rem 0;' + (e.internal ? 'background:rgba(201,138,54,.07);' : '') + '">'
       + '<div style="font-size:0.86rem;color:var(--cream-dim);">' + (e.internal ? '🔒 internal note · ' : '') + '<strong style="color:' + colour + ';">' + who + '</strong>' + (e.by ? ' (' + esc(e.by === 'owner' ? 'owner' : e.by) + ')' : '') + ' · ' + esc(new Date(e.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })) + '</div>'
       + (e.body ? '<div style="font-size:1.02rem;white-space:pre-wrap;margin-top:.15rem;">' + esc(e.body) + '</div>' : '') + files + '</div>';
   }).join('');
@@ -5979,7 +5987,7 @@ function renderTicketDetail(d) {
     +     '<h3 style="margin:0;font-size:1.22rem;color:var(--gold);">' + esc(t.ticket_no) + ' — ' + esc(t.category_label) + '</h3>'
     +     '<div style="display:flex;gap:.4rem;align-items:center;flex-wrap:wrap;">' + (t.priority === 'high' ? tkChip('high priority', '#e06060') : '') + (t.overdue ? tkChip('OVERDUE', '#e06060') : '') + tkChip(TK_STATUS[t.status], TK_COLOUR[t.status]) + '<span style="font-size:0.88rem;">' + tkDueText(t) + '</span></div>'
     +   '</div>'
-    +   '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:.9rem;margin-top:.9rem;font-size:0.95rem;line-height:1.7;">'
+    +   '<div class="tk-facts">'
     +     '<div><div class="tk-label">Customer</div>' + esc(t.customer_name || '—') + '<br/>' + esc(t.customer_email || '') + '<br/>' + esc(t.customer_phone || '')
     +       (phone ? ' · <a href="https://wa.me/91' + phone + '" target="_blank" rel="noopener" style="color:var(--gold);">WhatsApp</a>' : '') + '</div>'
     +     '<div><div class="tk-label">Order</div>' + orderLine + '</div>'
@@ -5988,27 +5996,30 @@ function renderTicketDetail(d) {
     +   '</div>'
     +   (evidence ? '<div style="margin-top:1rem;"><div class="tk-label" style="margin-bottom:.4rem;">Evidence (click to open)</div><div style="display:flex;gap:.6rem;flex-wrap:wrap;">' + evidence + '</div></div>' : '')
     +   (closed && t.resolution ? '<div style="margin-top:1rem;border-left:3px solid #5d9b55;padding:.5rem .9rem;background:rgba(93,155,85,.08);font-size:1rem;white-space:pre-wrap;"><strong>Resolution:</strong> ' + esc(t.resolution) + '</div>' : '')
-    +   '<div style="margin-top:1rem;"><div class="tk-label">Conversation</div>' + events + '</div>'
+    +   '<div class="tk-conversation"><div class="tk-label">Conversation</div>' + events + '</div>'
     +   aiBox
-    +   '<div id="tkDetailMsg" style="font-size:0.9rem;margin:.8rem 0 .2rem;min-height:1em;"></div>'
+    +   '<div id="tkDetailMsg" role="status" style="font-size:0.9rem;margin:.8rem 0 .2rem;min-height:1em;"></div>'
     +   (closed
         ? '<button class="btn-green" onclick="tkAct(\'reopen\', {})">Reopen ticket</button>'
-        : '<div style="display:grid;gap:.9rem;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));margin-top:.4rem;">'
-        +   '<div><div style="font-size:0.81rem;font-weight:700;color:var(--gold);margin-bottom:.3rem;">Reply to customer (emails them)</div>'
+        : `<div class="tk-modes" role="group" aria-label="Ticket action">
+            <button class="app-btn" data-compose="reply" aria-pressed="true" onclick="tkCompose('reply')">Reply</button>
+            <button class="app-btn" data-compose="note" aria-pressed="false" onclick="tkCompose('note')">Internal note</button>
+            <button class="app-btn" data-compose="close" aria-pressed="false" onclick="tkCompose('close')">Resolve &amp; close</button>
+          </div>`
+        +   '<div data-editor="reply"><label for="tkReply">Reply to customer by email</label>'
         +     '<textarea id="tkReply" rows="4" style="' + inputCss + '" placeholder="Your reply…"></textarea>'
         +     '<div style="display:flex;gap:.5rem;margin-top:.4rem;flex-wrap:wrap;align-items:center;">'
-        +       '<select id="tkReplyStatus" style="background:var(--bg3);border:1px solid var(--border);color:var(--white);padding:.4rem .6rem;font-size:0.88rem;border-radius:6px;"><option value="in_progress">Then: in progress</option><option value="waiting_customer">Then: waiting on customer (pauses the clock)</option></select>'
+        +       '<select id="tkReplyStatus" aria-label="Status after replying" style="background:var(--bg3);border:1px solid var(--border);color:var(--white);padding:.4rem .6rem;font-size:0.88rem;border-radius:6px;"><option value="in_progress">Then: in progress</option><option value="waiting_customer">Then: waiting on customer (pauses the clock)</option></select>'
         +       '<button class="btn-green" onclick="tkAct(\'reply\', {message: document.getElementById(\'tkReply\').value, status: document.getElementById(\'tkReplyStatus\').value}, this)">Send reply</button></div></div>'
-        +   '<div><div style="font-size:0.81rem;font-weight:700;color:#c98a36;margin-bottom:.3rem;">🔒 Internal note (customer never sees it)</div>'
+        +   '<div data-editor="note" hidden><label for="tkNote">Private note · Visible only to your team</label>'
         +     '<textarea id="tkNote" rows="4" style="' + inputCss + '" placeholder="What you found, what you tried…"></textarea>'
         +     '<div style="margin-top:.4rem;display:flex;gap:.5rem;flex-wrap:wrap;"><button class="btn-outline" onclick="tkAct(\'note\', {body: document.getElementById(\'tkNote\').value}, this)">Add note</button>'
         +       (t.status !== 'open' ? '<button class="btn-outline" onclick="tkAct(\'status\', {status:\'open\'}, this)">Mark open</button>' : '')
         +       (t.status !== 'in_progress' ? '<button class="btn-outline" onclick="tkAct(\'status\', {status:\'in_progress\'}, this)">Mark in progress</button>' : '') + '</div></div>'
-        +   '</div>'
-        +   '<div style="margin-top:1rem;border-top:1px solid var(--border);padding-top:.9rem;"><div style="font-size:0.81rem;font-weight:700;color:#5d9b55;margin-bottom:.3rem;">Resolve &amp; close — this text is sent to the customer</div>'
+        +   '<div data-editor="close" hidden><label for="tkResolution">Customer resolution</label>'
         +     '<textarea id="tkResolution" rows="3" style="' + inputCss + '" placeholder="What was done to fix it (e.g. replacement dispatched, AWB …; refund of ₹… initiated)"></textarea>'
         +     (staffCan('close_quietly') ? '<label style="display:flex;gap:.45rem;align-items:center;margin-top:.45rem;font-size:0.9rem;cursor:pointer;"><input type="checkbox" id="tkQuiet"/> Close without a message (no email or WhatsApp)</label>' : '')
-        +     '<button class="btn-green" style="margin-top:.5rem;" onclick="tkClose(this)">✅ Resolve &amp; close ticket</button></div>')
+        +     '<button class="btn-green" style="margin-top:.5rem;" onclick="tkClose(this)">Resolve &amp; close ticket</button></div>')
     + '</div>';
   box.querySelectorAll('.tk-ev[data-type^="image/"]').forEach(function (n) { tkPreviewEvidence(n); });
 }

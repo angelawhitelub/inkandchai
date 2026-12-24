@@ -28,7 +28,7 @@
     session: null,
     orders: { filter: 'all', q: '', list: [], page: 0, total: 0, done: false, byRef: new Map(), scroll: 0, loadedAt: 0 },
     products: { q: '', list: [], bySlug: new Map(), scroll: 0 },
-    care: { tab: 'tickets', ticketFilter: 'active', tickets: null, counts: null, convs: null, returns: null, scroll: 0 },
+    care: { tab: 'tickets', ticketFilter: 'active', ticketSearch: '', tickets: null, counts: null, convs: null, returns: null, scroll: 0 },
     today: null,
     careBadge: 0,
   };
@@ -368,7 +368,7 @@
   const problemChat = (x) => x.status !== 'resolved' && x.category === 'top';
   function updateCareBadge() {
     const c = state.care.counts || {};
-    state.careBadge = c.unanswered || 0;
+    state.careBadge = c.needs_reply ?? c.unanswered ?? 0;
   }
 
   // ── Orders ────────────────────────────────────────────────────────────────
@@ -831,10 +831,11 @@
     const c = state.care;
     c.tab = tab || c.tab;
     const counts = c.counts || {};
+    const waiting = counts.needs_reply ?? counts.unanswered;
     const unreadChats = (c.convs || []).filter(problemChat).length;
     const root = mount(appbar({ title: 'Customer care', actions: refreshBtn })
       + `<div class="seg">
-        <button class="${c.tab === 'tickets' ? 'on' : ''}" data-t="tickets">Tickets${counts.unanswered ? `<span class="c">${counts.unanswered}</span>` : ''}</button>
+        <button class="${c.tab === 'tickets' ? 'on' : ''}" data-t="tickets">Tickets${waiting ? `<span class="c">${waiting}</span>` : ''}</button>
         <button class="${c.tab === 'chats' ? 'on' : ''}" data-t="chats">WhatsApp${unreadChats ? `<span class="c">${unreadChats}</span>` : ''}</button>
         <button class="${c.tab === 'returns' ? 'on' : ''}" data-t="returns">Returns</button>
       </div><div data-body style="margin-top:12px">${skeletonList(5, 76)}</div>`, { tab: 'care' });
@@ -842,14 +843,29 @@
     const body = root.querySelector('[data-body]');
     try {
       if (c.tab === 'tickets') {
-        if (force || !c.tickets || c.ticketFilterLoaded !== c.ticketFilter) {
-          const data = await api('admin-support-tickets', { query: { status: c.ticketFilter } });
+        if (force || !c.tickets || c.ticketFilterLoaded !== c.ticketFilter || c.searchLoaded !== c.ticketSearch) {
+          const data = await api('admin-support-tickets', { query: { status: c.ticketFilter, q: c.ticketSearch } });
+          if (!root.isConnected) return;
+          c.searchLoaded = c.ticketSearch;
           c.tickets = data.tickets || [];
           if (data.counts) c.counts = data.counts;
           c.ticketFilterLoaded = c.ticketFilter;
         }
+        const ticketCount = c.counts?.needs_reply ?? c.counts?.unanswered;
+        root.querySelector('[data-t="tickets"]').innerHTML = 'Tickets' + (ticketCount ? `<span class="c">${Number(ticketCount)}</span>` : '');
         body.innerHTML = ticketsHtml();
-        body.querySelectorAll('[data-tf]').forEach((b) => { b.onclick = () => { c.ticketFilter = b.dataset.tf; viewCare('tickets'); }; });
+        const selected = body.querySelector('[data-tf].on');
+        if (selected) selected.parentElement.scrollLeft = Math.max(0, selected.offsetLeft - 30);
+        const search = body.querySelector('[data-ticket-search]');
+        const input = search.querySelector('input');
+        search.onsubmit = event => {
+          event.preventDefault();
+          c.ticketSearch = input.value.trim();
+          c.scroll = 0;
+          viewCare('tickets', true);
+        };
+        input.oninput = () => { if (!input.value && c.ticketSearch) search.requestSubmit(); };
+        body.querySelectorAll('[data-tf]').forEach((b) => { b.onclick = () => { c.ticketFilter = b.dataset.tf; c.ticketSearch = input.value.trim(); c.scroll = 0; viewCare('tickets'); }; });
       } else if (c.tab === 'chats') {
         if (force || !c.convs) c.convs = (await api('bot-inbox', { query: { action: 'list' } })).conversations || [];
         body.innerHTML = chatsHtml();
@@ -857,6 +873,7 @@
         if (force || !c.returns) c.returns = (await api('get-return-requests')).returns || [];
         body.innerHTML = returnsHtml();
       }
+      if (!root.isConnected) return;
       updateCareBadge();
       renderTabbar('care');
       if (c.scroll) { window.scrollTo(0, c.scroll); c.scroll = 0; }
@@ -865,17 +882,32 @@
   function ticketsHtml() {
     const c = state.care;
     const counts = c.counts || {};
-    const chips = [['active', `Open ${counts.active ?? ''}`], ['waiting', `Waiting ${counts.waiting ?? ''}`], ['closed', 'Closed']];
-    const list = (c.tickets || []).slice().sort((a, b) => (b.overdue - a.overdue) || (new Date(b.created_at) - new Date(a.created_at)));
-    return `<div class="chips" style="margin-top:0">${chips.map(([id, l]) => `<button class="chip ${id === c.ticketFilter ? 'on' : ''}" data-tf="${id}">${esc(l)}</button>`).join('')}</div>`
-      + (list.length ? '<div class="card" style="padding:0;overflow:hidden;margin-top:8px">' + list.map((t, i) => `<a class="list-item" style="${i ? 'border-top:1px solid var(--line)' : ''}" href="#/ticket/${encodeURIComponent(t.id)}">
-        <div class="oi-top"><span class="oi-id">${esc(t.ticket_no || 'Ticket')}</span><span class="oi-when">${esc(ago(t.created_at))}</span></div>
-        <div class="oi-name ellipsis">${esc(t.customer_name || t.customer_email || t.customer_phone || 'Customer')}</div>
-        <div class="oi-items clamp2">${esc(t.subject || t.message || '')}</div>
-        <div class="row" style="gap:6px;margin-top:8px;flex-wrap:wrap"><span class="pill">${esc(t.category_label || t.category || '')}</span>
-          ${t.overdue ? '<span class="pill red">Overdue</span>' : ''}${!t.first_response_at && t.status !== 'closed' ? '<span class="pill orange">Unanswered</span>' : ''}
-          ${t.status === 'waiting_customer' ? '<span class="pill blue">Waiting on customer</span>' : ''}${t.order_id ? `<span class="pill gold">${esc(t.order_id)}</span>` : ''}</div>
-      </a>`).join('') + '</div>' : '<div class="empty"><div class="e">✨</div>No tickets here.</div>');
+    const chips = [['active','Open'], ['needs_reply','Needs reply'], ['customer_replied','Customer replied'],
+      ['replied','Replied'], ['waiting','Waiting'], ['closed','Closed'], ['all','All']];
+    const list = (c.tickets || []).slice().sort((a,b) => (Number(!!b.overdue) - Number(!!a.overdue)) ||
+      (Number(b.priority === 'high') - Number(a.priority === 'high')) ||
+      (new Date(b.last_customer_at || b.created_at) - new Date(a.last_customer_at || a.created_at)));
+    return `<form class="search ticket-search" data-ticket-search>
+      ${ICON.search}<input type="search" aria-label="Search this ticket queue" placeholder="Ticket, order or customer" value="${esc(c.ticketSearch)}" enterkeyhint="search">
+      <button type="submit">Search</button>
+      </form>
+      <div class="chips" aria-label="Ticket queues">${chips.map(([id, l]) => `<button class="chip ${id === c.ticketFilter ? 'on' : ''}" aria-pressed="${id === c.ticketFilter}" data-tf="${id}">${l} ${esc(counts[id] ?? '')}</button>`).join('')}</div>
+      <div class="list">${list.map(t => `<div class="card">
+        <a class="list-item ticket-item" href="#/ticket/${encodeURIComponent(t.id)}">
+          <div class="oi-top"><span class="oi-id">${esc(t.ticket_no || 'Ticket')}</span><span class="oi-when">${esc(ago(t.created_at))}</span></div>
+          <div class="oi-name">${esc(t.customer_name || t.customer_email || t.customer_phone || 'Customer')}</div>
+          <strong>${esc(t.category_label || t.category || '')}</strong>
+          <div class="oi-items clamp2">${esc(t.preview || t.message || t.subject || '')}</div>
+          <div class="row">
+            ${t.priority === 'high' ? '<span class="pill red">High priority</span>' : ''}
+            ${t.overdue ? '<span class="pill red">Overdue</span>' : ''}
+            ${t.status === 'closed' ? '<span class="pill green">Closed</span>' :
+              t.status === 'waiting_customer' ? '<span class="pill blue">Waiting on customer</span>' :
+              !t.first_response_at ? '<span class="pill orange">Unanswered</span>' :
+              t.needs_reply ? '<span class="pill orange">Customer replied</span>' : '<span class="pill green">Replied</span>'}
+          </div>
+          ${t.order_id && !t.order_id.startsWith('ENQ-') ? `<div class="small muted">${esc(t.order_id)}</div>` : ''}
+        </a></div>`).join('') || '<div class="empty">No tickets here.</div>'}</div>`;
   }
   function chatsHtml() {
     const order = { attention: 0, top: 1, low: 2, closed: 3 };
@@ -948,15 +980,16 @@
       body.querySelector('[data-send]').onclick = async (ev) => {
         const message = ta.value.trim();
         if (!message) return;
+        const send = ev.currentTarget;
         const ok = await confirmSheet({ title: 'Send this reply?', lead: `Emailed to ${esc(t.customer_email || 'the customer')}.`, ok: 'Send' });
         if (!ok) return;
-        await busy(ev.currentTarget, async () => {
-          try { await api('admin-support-tickets', { method: 'POST', body: { action: 'reply', id: t.id, message } }); toast('Reply sent'); viewTicket(id); }
+        await busy(send, async () => {
+          try { await api('admin-support-tickets', { method: 'POST', body: { action: 'reply', id: t.id, message } }); toast('Reply sent'); state.care.tickets = null; viewTicket(id); }
           catch (e) { if (!e.quiet) toast('Not sent: ' + e.message, true); }
         });
       };
       body.querySelector('[data-more]').onclick = () => ticketActions(t);
-      window.scrollTo(0, document.body.scrollHeight);
+      if (root.isConnected) window.scrollTo(0, document.body.scrollHeight);
     } catch (e) { if (!e.quiet) body.innerHTML = errorBox(e); }
   }
   function ticketActions(t) {
@@ -1172,7 +1205,7 @@
     // Fill the Care badge in the background when the first screen is not Today.
     if (!/^#\/?(today)?$/.test(location.hash || '#/today')) {
       Promise.allSettled([api('admin-support-tickets', { query: { status: 'active' } }), api('bot-inbox', { query: { action: 'list' } })]).then(([t, c]) => {
-        if (t.status === 'fulfilled') { state.care.counts = t.value.counts; state.care.tickets = t.value.tickets || []; state.care.ticketFilterLoaded = 'active'; }
+        if (t.status === 'fulfilled' && !state.care.tickets && !state.care.ticketSearch && state.care.ticketFilter === 'active') { state.care.counts = t.value.counts; state.care.tickets = t.value.tickets || []; state.care.ticketFilterLoaded = 'active'; state.care.searchLoaded = ''; }
         if (c.status === 'fulfilled') state.care.convs = c.value.conversations || [];
         updateCareBadge();
         if (!tabbar.hidden) renderTabbar((location.hash.replace(/^#\/?/, '').split('/')[0]) || 'today');
