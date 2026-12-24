@@ -8,6 +8,7 @@
  *
  * Kept open, whatever the clock says, while the next move is ours:
  *   - money is due back on the order, or its return is not finished;
+ *   - the order has not been picked up by the courier yet;
  *   - our last message promised to come back ("we will check and update you").
  * A photo added on the ticket page or an email to the support mailbox is a
  * reply too, though neither shows as a message on the ticket.
@@ -51,7 +52,9 @@ function owed({ order, ret, now }) {
   const state = String(order.refund_state || '').toUpperCase();
   if (['refund_pending', 'refund_failed'].includes(status) || (state && !REFUND_DONE.has(state))) return 'a refund is not finished';
   const paid = !!String(order.razorpay_payment_id || '').trim();
-  const back = status === 'cancelled' || (AI.orderSummary(order, now) || {}).stage === 'rto';
+  const stage = (AI.orderSummary(order, now) || {}).stage;
+  if (stage === 'booked' || stage === 'not_shipped') return 'the courier has not picked the order up yet';
+  const back = status === 'cancelled' || stage === 'rto';
   if (paid && back && !REFUND_DONE.has(state)) return 'a paid order came back or was cancelled with no refund on it';
   return '';
 }

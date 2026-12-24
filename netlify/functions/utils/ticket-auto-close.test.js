@@ -99,12 +99,12 @@ test('silent since before the rule began: closed without a message', async () =>
 
 test('kept open while the next step is ours', async () => {
   const o = (id, x) => ({ id, razorpay_order_id: id, cart_items: [], ...x });
-  const s = setup([ticket({ order_id: 'IC-RTO' }), ticket({ order_id: 'IC-PEND' }), ticket({ order_id: 'IC-RET' }), ticket({ reply: 'We will check with the courier and update you.' }), ticket({ order_id: 'IC-DONE' })], {}, {
-    orders: [o('IC-RTO', { status: 'cancelled', razorpay_payment_id: 'p1' }), o('IC-PEND', { status: 'refund_pending', razorpay_payment_id: 'p2', refund_state: 'PENDING' }), o('IC-RET', { status: 'delivered' }), o('IC-20261230-ABCDE', { status: 'delivered' }), o('IC-DONE', { status: 'delivered' })],
+  const s = setup([ticket({ order_id: 'IC-RTO' }), ticket({ order_id: 'IC-PEND' }), ticket({ order_id: 'IC-RET' }), ticket({ reply: 'We will check with the courier and update you.' }), ticket({ order_id: 'IC-DONE' }), ticket({ order_id: 'IC-WAIT' })], {}, {
+    orders: [o('IC-RTO', { status: 'cancelled', razorpay_payment_id: 'p1' }), o('IC-PEND', { status: 'refund_pending', razorpay_payment_id: 'p2', refund_state: 'PENDING' }), o('IC-RET', { status: 'delivered' }), o('IC-20261230-ABCDE', { status: 'delivered' }), o('IC-DONE', { status: 'delivered' }), o('IC-WAIT', { status: 'shipped', tracking_id: '1', last_courier_status: 'Pickup Pending' })],
     return_requests: [{ order_display_id: 'IC-RET', status: 'approved', refund_status: 'awaiting_return_delivery' }, { order_display_id: 'IC-DONE', status: 'pickup_scheduled', refund_status: 'refunded' }],
   });
   const out = await s.run();
-  assert.equal(out.silent_held.length, 4, JSON.stringify(out));
+  assert.equal(out.silent_held.length, 5, JSON.stringify(out));
   assert.equal(out.silent_closed.length, 1, 'a finished return does not hold it');
 });
 
@@ -192,6 +192,12 @@ test('anything that is not plainly a book request stays with a person', async ()
     await s.run();
     assert.notEqual(s.status(), 'closed'); assert.equal(s.db.tables.site_book_requests.length, 0);
   }
+});
+
+test('an author offering a book is not asking for one', () => {
+  const pitch = 'Could you pass this to whoever selects your romances? I’m the author of Learning from Silence, an independently published paperback.';
+  assert.equal(B.checked({ only_book_request: true, books: [{ title: 'Learning from Silence' }] }, pitch).only, false);
+  assert.equal(B.checked({ only_book_request: true, books: [{ title: 'Learning from Silence' }] }, 'Do you have Learning from Silence? Inform me whenever it is available.').only, true);
 });
 
 test('the request is saved with the email when the phone number cannot be used, and nothing closes if saving fails', async () => {
