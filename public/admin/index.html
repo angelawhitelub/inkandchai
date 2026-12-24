@@ -8586,6 +8586,27 @@ function orderPaymentMeta(o) {
 function itemQty(i)  { const q = Number(i?.qty);   return Number.isFinite(q) && q > 0 ? q : 1; }
 function itemUnit(i) { const p = Number(i?.price); return Number.isFinite(p) && p > 0 ? p : 0; }
 function itemLineTotal(i) { return itemUnit(i) * itemQty(i); }
+
+// Books whose money went back while the rest of the order ships are not packed.
+// Same rule as utils/prior-refund booksToShip on the server: each line gets
+// _back = copies refunded; itemsToShip leaves those copies out.
+function itemsWithRefunds(o) {
+  const items = Array.isArray(o?.cart_items) ? o.cart_items : [];
+  if (!o?.refund_id || String(o.refund_state || '').toUpperCase() === 'FAILED' || !Array.isArray(o.refund_items)) return items;
+  const key = (t) => String(t || '').replace(/[<>"]/g, '').replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 120).trim();
+  const gone = new Map();
+  o.refund_items.forEach(r => { const k = key(r?.title); if (k) gone.set(k, (gone.get(k) || 0) + itemQty(r)); });
+  return items.map(i => {
+    const k = key(i?.title || i?.name), back = Math.min(itemQty(i), gone.get(k) || 0);
+    if (back) gone.set(k, gone.get(k) - back);
+    return back ? { ...i, _back: back } : i;
+  });
+}
+function itemsToShip(o) {
+  const all = itemsWithRefunds(o);
+  const left = all.filter(i => itemQty(i) > (i._back || 0)).map(i => i._back ? { ...i, qty: itemQty(i) - i._back, _back: 0 } : i);
+  return left.length ? left : all;
+}
 function itemsSubtotal(items) {
   return (Array.isArray(items) ? items : []).reduce((s, i) => s + itemLineTotal(i), 0);
 }
@@ -8759,8 +8780,9 @@ function itemLineHtml(i) {
   const name = slug
     ? `<a class="it-link" href="/product/${encodeURIComponent(slug)}/" target="_blank" rel="noopener" onclick="event.stopPropagation()">${full}</a>`
     : full;
+  const back = i?._back ? `<b style="color:#d9534f;" title="The money for this book was sent back, so it is not packed"> · ${i._back < qty ? i._back + ' ' : ''}refunded, do not send</b>` : '';
   return `<div class="item-line">
-    ${itemThumbHtml(i, slug)}<span class="it-title" title="${full}">${name} ×${qty}</span>${priceHtml}
+    ${itemThumbHtml(i, slug)}<span class="it-title" title="${full}">${i?._back >= qty ? `<s>${name}</s>` : name} ×${qty}${back}</span>${priceHtml}
   </div>`;
 }
 
@@ -10158,7 +10180,7 @@ function _drawTable() {
   if (nextBtn) nextBtn.disabled = tablePage >= totalPages;
 
   body.innerHTML = pageOrders.map(o => {
-    const items   = Array.isArray(o.cart_items) ? o.cart_items : [];
+    const items   = itemsWithRefunds(o);
     const payInfo = orderPaymentBreakdown(o);
     const amount  = payInfo.full ? '₹' + payInfo.full.toLocaleString('en-IN') : '—';
     const partial = isPartialOrder(o);
@@ -18012,7 +18034,7 @@ function printLabels() {
       @media print {body{padding:5mm}.label{break-inside:avoid}}
     </style></head><body><div class="grid">
     ${filtered.map(o => {
-      const items = Array.isArray(o.cart_items) ? o.cart_items : [];
+      const items = itemsToShip(o);
       const isCOD = o.status === 'cod_pending' || !o.razorpay_payment_id;
       const total = o.amount_paise ? (o.amount_paise/100) : items.reduce((s,i)=>s+i.price*i.qty,0);
       return `<div class="label">
@@ -18045,7 +18067,7 @@ function printLabels() {
 // line total — with a tick box per line so the shelf pick can be checked off.
 function picklistDocHtml(orders) {
   const pages = orders.map(o => {
-    const items = Array.isArray(o.cart_items) ? o.cart_items : [];
+    const items = itemsToShip(o);
     const displayId = String(o.razorpay_order_id || o.id || '—');
     const isReplacement = o.source === 'replacement'
       || /^IC-R-/i.test(displayId)
@@ -18617,6 +18639,12 @@ async function reconcilePhonePe(orderId, btn) {
 let pendingRefundContext = null;
 let iacRefundOnDone = null;   // e.g. reload Not Picked Up after a refund from there
 
+// A part refund on one of these leaves the order as it is, and the rest ships
+// (utils/prior-refund SHIPPING_OPEN).
+let iacRefundStillShips = false;   // set when the window opens: the order may not be in allOrders
+function refundLeavesOrderOpen(o) {
+  return ['paid', 'confirmed', 'processing', 'shipped', 'partial_cod_pending', 'in_transit', 'out_for_delivery'].includes(String(o?.status || '').toLowerCase());
+}
 function openRefundModal(orderId, fullAmtRupees, customerName, opts) {
   opts = opts || {};
   pendingRefundContext = opts.cancelReplacementRowId
@@ -18646,6 +18674,8 @@ function openRefundModal(orderId, fullAmtRupees, customerName, opts) {
   if (refundItems.length && rest >= 0.01) {
     refundItems.push({ idx: -1, title: 'Shipping / other charges', qty: 1, amount: rest });
   }
+  const stillToShip = refundLeavesOrderOpen(ord);
+  iacRefundStillShips = stillToShip;
   const itemPickerHtml = refundItems.length ? `
         <label style="display:block;font-size:0.58rem;letter-spacing:0.18em;text-transform:uppercase;color:#c9a84c;margin-bottom:0.35rem;">Refund only some books? Tick them</label>
         <div style="border:1px solid rgba(201,168,76,0.22);background:#0d0b08;max-height:11rem;overflow-y:auto;margin-bottom:0.85rem;">
@@ -18662,7 +18692,7 @@ function openRefundModal(orderId, fullAmtRupees, customerName, opts) {
               ${it.amount > 0 ? '₹' + money(it.amount) : 'no price'}
             </span>
           </label>`).join('')}
-        </div>` : '';
+        </div>${stillToShip ? `<p style="margin:-0.45rem 0 0.85rem;font-size:0.7rem;line-height:1.5;color:#a09080;">A ticked book is refunded and <strong style="color:#f0e8d8;">not sent</strong>. The rest of the order still ships. To give some money back and send every book, tick nothing and type the amount.</p>` : ''}` : '';
 
   const modal = document.createElement('div');
   modal.id = 'iacRefundModal';
@@ -19589,9 +19619,12 @@ async function iacSubmitRefund(orderId, fullAmtRupees, gateway) {
   const isCashfree = String(ord?.razorpay_payment_id || '').startsWith('cf_');
   const endpoint = isRazorpay ? '/.netlify/functions/razorpay-refund' : '/.netlify/functions/phonepe-refund';
 
+  const notSent = partial ? payload.refund_items.map(i => i.title).filter(t => t !== 'Shipping / other charges').join(', ') : '';
   const confirmText = partial
     ? `Refund ₹${money(payload.amount_rupees)} (partial) for ${orderId}?` +
-      (isRazorpay
+      (iacRefundStillShips
+        ? (notSent ? `\n\nNot sent any more: ${notSent}.` : '\n\nEvery book is still sent.')
+        : isRazorpay
         ? `\n\nRazorpay allows further partial refunds later if needed.`
         : `\n\nThis is a one-shot partial — after this, any remaining balance must be refunded in the payment gateway's own dashboard.`)
     : `Refund full ₹${money(fullAmtRupees)} for ${orderId}?`;

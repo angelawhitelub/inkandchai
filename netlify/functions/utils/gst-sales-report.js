@@ -1,5 +1,7 @@
 'use strict';
 
+const { isPartRefunded } = require('./prior-refund');
+
 const NEVER_INVOICED = new Set([
   'pending', 'online_pending', 'pending_phonepe', 'pending_partial_phonepe',
   'payment_failed', 'failed', 'cod_awaiting_confirmation',
@@ -173,7 +175,7 @@ function buildGstSalesReport({ month, fromMonth = month, toMonth = fromMonth, or
     const refundDate = order.refund_updated_at || (saleInPeriod ? order.created_at : null);
     if (FULL_REFUND_STATUSES.has(status) && inPeriod(refundDate, start, end)) {
       refundEvents.set(String(order.id), { order, amountPaise: total, full: true, source: 'Gateway refund' });
-    } else if (status === 'partially_refunded' && inPeriod(refundDate, start, end)) {
+    } else if (isPartRefunded(order) && inPeriod(refundDate, start, end)) {
       const amount = refundItemsPaise(order);
       if (amount > 0) refundEvents.set(String(order.id), { order, amountPaise: amount, full: false, source: 'Partial gateway refund' });
       else exceptions.push({ orderId: displayId(order), type: 'Unknown partial refund amount', detail: 'refund_items has no usable prices; enter this adjustment manually after checking the gateway.' });

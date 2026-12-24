@@ -69,7 +69,7 @@ exports.handler = async (event) => {
   // The fire-once column is new. Selecting a column that does not exist fails
   // the WHOLE query, so ask for it, and on that specific failure fall back to
   // the set that definitely exists rather than refusing to run at all.
-  const BASE = 'id, razorpay_order_id, status, tracking_id, tracking_url, courier_name, shipped_at, customer_name, customer_phone, customer_email, cart_items';
+  const BASE = 'id, razorpay_order_id, status, tracking_id, tracking_url, courier_name, shipped_at, customer_name, customer_phone, customer_email, cart_items, refund_id, refund_state, refund_items';
   let haveNotifiedColumn = true;
   let { data: rows, error } = await supabase
     .from('orders')

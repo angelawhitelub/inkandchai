@@ -186,6 +186,13 @@
     return '<span class="pill orange">COD</span>';
   }
   const itemTitle = (i) => i.title || i.name || 'Book';
+  // Copies whose money went back: not packed (utils/prior-refund booksToShip).
+  function refundedCopies(o, i) {
+    if (!o.refund_id || String(o.refund_state || '').toUpperCase() === 'FAILED' || !Array.isArray(o.refund_items)) return 0;
+    const key = (t) => String(t || '').replace(/[<>"]/g, '').replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 120).trim();
+    const k = key(itemTitle(i));
+    return Math.min(itemQty(i), o.refund_items.filter((r) => key(r && r.title) === k).reduce((n, r) => n + itemQty(r), 0));
+  }
   function itemsSummary(o) {
     const list = items(o);
     if (!list.length) return 'No items';
@@ -478,7 +485,7 @@
           const url = i.url || (i.slug ? `/product/${i.slug}/` : '');
           return `<a class="li" ${url ? `href="${esc(url)}" target="_blank" rel="noopener"` : ''}>
             ${i.img || i.image ? `<img src="${esc(i.img || i.image)}" alt="" loading="lazy">` : '<img alt="">'}
-            <div><div class="t clamp2">${esc(itemTitle(i))}</div><div class="q">${i.author ? esc(i.author) + ' · ' : ''}Qty ${itemQty(i)}</div></div>
+            <div><div class="t clamp2">${esc(itemTitle(i))}</div><div class="q">${i.author ? esc(i.author) + ' · ' : ''}Qty ${itemQty(i)}${refundedCopies(o, i) ? ` · <b style="color:#d9534f">${refundedCopies(o, i) < itemQty(i) ? refundedCopies(o, i) + ' ' : ''}refunded, do not send</b>` : ''}</div></div>
             <div class="p">${Number(i.price) ? rupees(Number(i.price) * itemQty(i)) : ''}</div></a>`;
         }).join('') || '<div class="muted small">No items recorded.</div>'}
         <div class="total-row"><span>Total</span><span>${rupees(m.full)}</span></div>

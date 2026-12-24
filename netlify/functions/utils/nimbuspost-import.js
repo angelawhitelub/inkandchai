@@ -14,6 +14,7 @@
 
 const { normalizeIndianPhone, parseAddress, enrichAddress } = require('./np-normalize');
 const { isReplacementOrder } = require('./replacement-order');
+const { booksToShip } = require('./prior-refund');
 
 const NP_ORDER_URL = 'https://ship.nimbuspost.com/api/orders/create';
 
@@ -76,15 +77,9 @@ function splitName(value) {
   return { first, last };
 }
 
-function parseItems(value) {
-  if (Array.isArray(value)) return value;
-  if (!value) return [];
-  try { const v = JSON.parse(value); return Array.isArray(v) ? v : []; } catch { return []; }
-}
-
 async function buildPayload(order, opts = {}) {
   const orderId = String(opts.orderNumber || order.razorpay_order_id || order.id);
-  const items = parseItems(order.cart_items);
+  const items = booksToShip(order);   // without refunded books
   const amountRs = Math.max(0, Number(order.amount_paise || 0) / 100);
   const itemSubtotal = items.reduce((s, i) => s + (Number(i.price || 0) * Math.max(1, Number(i.qty || i.quantity || 1))), 0);
   const paymentMeta = items[0]?._payment || {};

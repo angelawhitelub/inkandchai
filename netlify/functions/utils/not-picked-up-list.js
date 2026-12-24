@@ -12,6 +12,7 @@ const COLUMNS = [
   'source', 'cart_items', 'tracking_id', 'tracking_url', 'courier_name', 'shipped_at', 'awb_assigned_at',
   'shipment_moved_at', 'last_courier_status', 'last_courier_status_at', 'last_nimbuspost_status',
   'nimbus_pushed_at', 'ithink_pushed_at', 'late_cancel_at',
+  'refund_id', 'refund_state', 'refund_items',
 ];
 const PAGE = 1000;
 

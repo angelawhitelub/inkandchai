@@ -726,7 +726,8 @@ function formatRefundContext(order) {
   // order total is a column; the partial amount lives in refund_items, so sum
   // that when it is there and stay silent about the figure when it is not —
   // an over-quoted refund is a promise we did not make.
-  const isPartial = String(order.status || '').toLowerCase() === 'partially_refunded';
+  // An order still shipping keeps its own status after a part refund.
+  const isPartial = require('./utils/prior-refund').isPartRefunded(order);
   const itemsTotal = Array.isArray(order.refund_items)
     ? Math.round(order.refund_items.reduce((sum, i) => sum + (Number(i?.amount) || 0), 0) * 100)
     : 0;

@@ -35,6 +35,7 @@ const { sendRefundInitiated } = require('./utils/refund-notifications');
 const { settleReturnRefundEvent } = require('./utils/return-auto-refund');
 const { pushToNimbusOnce } = require('./utils/nimbus-push-once');
 const { PAYMENT_FAILED_REASON, notifyPaymentFailed } = require('./utils/payment-failed');
+const { keepStatusOnPartial, closedByRefund, failedPartRefund } = require('./utils/prior-refund');
 const { isLinkPayment, baseOrderId, settleByPage } = require('./utils/phonepe-link');
 const { gatewayLabel } = require('./utils/cashfree');
 
@@ -82,13 +83,17 @@ function refundDecision(existing, state, amount) {
       ['refunded', 'partially_refunded'].includes(existing?.status))) {
     return { ignore: 'stale-refund-failure' };
   }
+  const refundAmount = Number(amount) || 0;
+  const orderAmount = Number(existing?.amount_paise) || 0;
+  const part = refundAmount > 0 && orderAmount > 0 && refundAmount < orderAmount;
+  // Some books of an order still to ship: it stays paid / shipped, whatever the
+  // refund does, so the rest is booked and sent (utils/prior-refund).
+  if (part && keepStatusOnPartial(existing)) {
+    return { status: existing.status, keep: true, refundState: completed ? 'COMPLETED' : failed ? 'FAILED' : 'PENDING' };
+  }
   if (completed) {
-    const refundAmount = Number(amount) || 0;
-    const orderAmount = Number(existing?.amount_paise) || 0;
     return {
-      status: refundAmount > 0 && orderAmount > 0 && refundAmount < orderAmount
-        ? 'partially_refunded'
-        : 'refunded',
+      status: !part || closedByRefund(existing, existing?.refund_items) === 'refunded' ? 'refunded' : 'partially_refunded',
       refundState: 'COMPLETED',
     };
   }
@@ -370,7 +375,10 @@ async function processEvent(body) {
     }
 
     const update = { status: dbStatus };
-    if (isRefundEvent) {
+    if (refundResult?.keep) delete update.status;   // a courier may have moved it meanwhile
+    if (refundResult?.keep && refundResult.refundState === 'FAILED') {
+      Object.assign(update, failedPartRefund(existing, refundMerchantId, payload.errorCode || payload.detailedErrorCode || 'The gateway could not complete the part refund'));
+    } else if (isRefundEvent) {
       update.refund_state = refundResult.refundState;
       update.refund_updated_at = new Date().toISOString();
       if (refundMerchantId) update.refund_id = refundMerchantId;
@@ -395,7 +403,8 @@ async function processEvent(body) {
     // Payment-success events race phonepe-verify-status, which confirms the
     // same payment from the customer's returning browser. Claim the right to
     // notify before touching the row: one conditional UPDATE, one winner.
-    const isPaymentSuccess = dbStatus === 'paid' || dbStatus === 'partial_cod_pending';
+    // A refund that leaves the order 'paid' is not a payment.
+    const isPaymentSuccess = !isRefundEvent && (dbStatus === 'paid' || dbStatus === 'partial_cod_pending');
     const paidClaim = isPaymentSuccess
       ? await claimPaidNotify(supabase, existing.id, dbStatus)
       : { won: false, via: 'not-a-payment' };
@@ -411,6 +420,17 @@ async function processEvent(body) {
 
     const order = rows[0];
 
+    // A failed part refund is not retried by itself and the order ships on, so
+    // the owner has to know to press Refund again.
+    if (refundResult?.keep && refundResult.refundState === 'FAILED') {
+      const oid = order.razorpay_order_id || order.id;
+      await sendEmail({
+        to: process.env.ADMIN_EMAIL || 'support@inkandchai.in',
+        subject: `⚠️ Part refund failed: ${oid} (₹${Number(amount) / 100})`,
+        html: `<p>The part refund of <strong>₹${Number(amount) / 100}</strong> on <strong>${oid}</strong> did not go through at the payment company. The customer has not been paid back.</p><p>The order is still ${order.status} and will ship. Open it in the admin and press Refund again.</p>`,
+      }).catch(e => console.error('part-refund-failed alert:', e.message));
+    }
+
     // Refund COMPLETED via the authoritative gateway callback → notify the
     // customer now (email + WhatsApp) and the owner. Only fires on a genuine
     // COMPLETED transition (not PENDING, not FAILED), and is dedup-guarded by
@@ -420,8 +440,17 @@ async function processEvent(body) {
         && existing?.refund_state !== 'COMPLETED'
         && !['refunded', 'partially_refunded'].includes(existing?.status)) {
       const refundPaise = Number(amount) > 0 ? Number(amount) : (Number(order.amount_paise) || 0);
-      await sendRefundInitiated(order, refundPaise, { supabase, state: 'COMPLETED' })
-        .catch(e => console.error('webhook refund-completed notify:', e.message));
+      await sendRefundInitiated(order, refundPaise, {
+        supabase, state: 'COMPLETED',
+        items: (Array.isArray(order.refund_items) ? order.refund_items : []).filter(i => i?.ref && i.ref === refundMerchantId),
+      }).catch(e => console.error('webhook refund-completed notify:', e.message));
+    }
+
+    // Everything below is for payments. A part refund leaves the order 'paid',
+    // which would read as a new payment there: a second "order confirmed", a
+    // second scratch card and another courier push.
+    if (isRefundEvent) {
+      return { statusCode: 200, headers: CORS, body: JSON.stringify({ success: true, orderId, status: order.status, refund_state: order.refund_state }) };
     }
 
     if (dbStatus === 'cancelled' && existing?.status !== 'cancelled') {

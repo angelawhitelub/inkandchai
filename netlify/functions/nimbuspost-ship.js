@@ -36,6 +36,7 @@ const npAuto = require('./utils/np-auto-ship');
 const { buildTrackingUrl } = require('./utils/tracking-url');
 const { ensureOrderAddress } = require('./utils/address-fixer');
 const { isReplacementOrder } = require('./utils/replacement-order');
+const { booksToShip } = require('./utils/prior-refund');
 const { sendShippedNotification } = require('./utils/shipped-notification');
 
 const NP_BASE = 'https://api.nimbuspost.com/v1';
@@ -357,9 +358,8 @@ async function shipOrder(supabase, token, warehouseId, order, forceCourierId, gu
   // some writers). The other two push paths parse both via parseItems; this one
   // used Array.isArray only, so a stringified cart silently collapsed to a single
   // "Books" line on the AWB. Parse defensively so every book ships on its own row.
-  const cartItems = Array.isArray(order.cart_items)
-    ? order.cart_items
-    : (() => { try { const p = JSON.parse(order.cart_items || '[]'); return Array.isArray(p) ? p : []; } catch { return []; } })();
+  // booksToShip parses both, and leaves out a book that was refunded.
+  const cartItems = booksToShip(order);
   const products  = cartItems.length
     ? cartItems.map(i => ({
         product_name: sanitizeForCourier(i.title || i.name || 'Book'),

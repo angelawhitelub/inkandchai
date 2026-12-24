@@ -33,7 +33,8 @@ const { requireAdmin } = require('./utils/admin-auth');
 const { preorderChecker, recentPreorder } = require('./utils/preorder-hold');
 const { bookingGuard, releasedFrom } = require('./utils/booking-guard');
 const { isReplacementOrder } = require('./utils/replacement-order');
-const { classifyShipmentMoney, parseCartItems } = require('./utils/shipment-money');
+const { classifyShipmentMoney } = require('./utils/shipment-money');
+const { booksToShip } = require('./utils/prior-refund');
 const xb = require('./utils/xpressbees');
 const { sendShippedNotification } = require('./utils/shipped-notification');
 const { classifyXbError, availableServices } = require('./utils/xpressbees-errors');
@@ -151,7 +152,8 @@ async function buildOrder(order, suffix = '') {
   // order_items prices are informational on the label; order_amount and
   // collectable_amount are what actually bill and collect. Their doc is
   // explicit that the total is NOT derived from the items, so both are sent.
-  const items = parseCartItems(order.cart_items).filter(i => i && (i.title || i.name));
+  // A refunded book is not packed, so it is not on the label either.
+  const items = booksToShip(order).filter(i => i && (i.title || i.name));
   const order_items = items.length
     ? items.map(i => ({
         name: sanitizeForCourier(i.title || i.name || 'Book').slice(0, 200),
@@ -241,7 +243,7 @@ const QUOTE_TTL_MS = 12 * 60 * 60 * 1000;
 const STICKY_FAILURES = new Set(['no_service', 'pincode', 'address', 'phone']);
 
 function quoteSig(order, suffix) {
-  const fields = ['customer_address', 'customer_phone', 'customer_name', 'cart_items', 'amount_paise',
+  const fields = ['customer_address', 'customer_phone', 'customer_name', 'cart_items', 'refund_items', 'amount_paise',
     'advance_paid_paise', 'status', 'source', 'razorpay_payment_id'];
   const raw = JSON.stringify([fields.map((f) => order[f] ?? null), suffix || '', pickupPincodeSafe(), 'surface05-air05']);
   return require('node:crypto').createHash('sha1').update(raw).digest('hex');

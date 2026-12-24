@@ -26,6 +26,7 @@ const { normalizeIndianPhone, parseAddress, enrichAddress } = require('./utils/n
 const { requireAdmin } = require('./utils/admin-auth');
 const { preorderChecker, splitHeld } = require('./utils/preorder-hold');
 const { isReplacementOrder } = require('./utils/replacement-order');
+const { booksToShip } = require('./utils/prior-refund');
 const { bookedElsewhere } = require('./utils/nimbus-push-once');
 const { bookingGuard, releasedFrom } = require('./utils/booking-guard');
 
@@ -46,17 +47,6 @@ const UNSHIPPED_STATUSES = [
 // ./utils/np-normalize so the bulk pusher and the per-order auto-push share one
 // robust implementation (whole-string pincode, string phone, pincode→city/state).
 
-function parseItems(value) {
-  if (Array.isArray(value)) return value;
-  if (typeof value !== 'string' || !value.trim()) return [];
-  try {
-    const parsed = JSON.parse(value);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch (_) {
-    return [];
-  }
-}
-
 function splitName(value) {
   const parts = String(value || 'Customer').trim().split(/\s+/).filter(Boolean);
   const first = parts.shift() || 'Customer';
@@ -65,7 +55,7 @@ function splitName(value) {
 
 async function buildPayload(order) {
   const orderId = String(order.razorpay_order_id || order.id);
-  const items = parseItems(order.cart_items);
+  const items = booksToShip(order);   // without refunded books
   const amountRs = Math.max(0, Number(order.amount_paise || 0) / 100);
   const itemSubtotal = items.reduce((sum, item) => {
     return sum + (Number(item.price || 0) * Math.max(1, Number(item.qty || item.quantity || 1)));

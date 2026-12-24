@@ -40,7 +40,7 @@ const VALID_STATUSES = ['cod_pending', 'partial_cod_pending', 'confirmed', 'ship
 // ── Send email via Resend (auto-fallback to onboarding@resend.dev) ────────
 
 function shipmentEmailHtml(order) {
-  const items = Array.isArray(order.cart_items) ? order.cart_items : [];
+  const items = require('./utils/prior-refund').booksToShip(order);   // without refunded books
   const meta = items[0]?._payment || {};
   const isPartial = meta.mode === 'partial_cod' || order.status === 'partial_cod_pending';
   const total = order.amount_paise ? (order.amount_paise / 100) : items.reduce((s, i) => s + i.price * i.qty, 0);

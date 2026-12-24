@@ -330,7 +330,7 @@
       + '<div class="op-addr">' + esc(o.customer_address || '—') + '</div>'
       + '<div data-wa="' + row + '">' + waStatusHtml(o.id) + '</div></section>'
 
-      + '<section><h4>Books</h4><div class="items-cell">' + items.map(itemLineHtml).join('') + '</div>'
+      + '<section><h4>Books</h4><div class="items-cell">' + itemsWithRefunds(o).map(itemLineHtml).join('') + '</div>'
       + orderMoneyBreakdownHtml(o, pay)
       + (o.razorpay_payment_id ? '<div class="op-dim">Payment ' + esc(o.razorpay_payment_id) + '</div>' : '') + (refunded ? '<div class="op-big">' + refunded + '</div>' : '') + '</section>'
 

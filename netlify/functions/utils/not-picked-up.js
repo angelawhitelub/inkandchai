@@ -17,6 +17,7 @@
 const { statusImpliesMovement } = require('./nimbuspost-track');
 const { isDefinitelyCod } = require('./order-payment-kind');
 const { isReplacementOrder } = require('./replacement-order');
+const { booksToShip } = require('./prior-refund');
 const { pickupState } = require('./pickup-live');
 const { replacementMeta, isPartialCodOrder, reportedUpiId, replacementRefundPlan } = require('./missing-books');
 
@@ -44,7 +45,7 @@ function paymentLabel(order) {
  * contain a comma, and for the admin's one-line-per-book list with covers.
  */
 function itemsOf(order) {
-  return (Array.isArray(order.cart_items) ? order.cart_items : [])
+  return booksToShip(order)
     .map((i) => {
       const img = String(i?.img || i?.image || i?.image_url || '');
       return {
@@ -80,7 +81,7 @@ function repeatedBooks(rows) {
 }
 
 function booksOf(order) {
-  return (Array.isArray(order.cart_items) ? order.cart_items : [])
+  return booksToShip(order)
     .map((i) => {
       const t = String(i?.title || i?.name || '').replace(/\s+/g, ' ').trim();
       return t && Number(i.qty) > 1 ? `${t} ×${i.qty}` : t;

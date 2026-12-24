@@ -39,6 +39,7 @@
  */
 
 const { sendWhatsApp } = require('./whatsapp');
+const { booksToShip } = require('./prior-refund');
 const { sendEmail } = require('./email');
 
 /** Meta's "number of parameters does not match" rejection. */
@@ -80,7 +81,7 @@ function shippedEmailHtml({ name, orderNumber, courier, awb, trackUrl, items }) 
 async function sendShippedNotification(order, { awb, courier, trackingUrl, whatsappOnly = false }) {
   const orderNumber = order.razorpay_order_id || order.id;
   const firstName = String(order.customer_name || 'there').split(' ')[0];
-  const items = Array.isArray(order.cart_items) ? order.cart_items : [];
+  const items = booksToShip(order);   // without refunded books
   const bookTitle = (items[0] && items[0].title) || 'your books';
   const courierName = courier || 'Courier';
   const awbText = awb || '—';

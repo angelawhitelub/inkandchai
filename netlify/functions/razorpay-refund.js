@@ -22,7 +22,7 @@ const { createClient } = require('@supabase/supabase-js');
 const { issueRazorpayRefund } = require('./utils/razorpay-refund');
 const { sendRefundInitiated, cleanRefundItems, rupees } = require('./utils/refund-notifications');
 const { requireAdmin } = require('./utils/admin-auth');
-const { keepStatusOnPartial } = require('./utils/prior-refund');
+const { keepStatusOnPartial, hasPriorRefund, closedByRefund, refundLines, overRefund, failedPartRefund } = require('./utils/prior-refund');
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -92,9 +92,23 @@ exports.handler = async (event) => {
     if (amountPaise > orderAmount) {
       return { statusCode: 400, headers: CORS, body: JSON.stringify({ error: `Refund ₹${amountPaise / 100} exceeds order amount ₹${orderAmount / 100}.` }) };
     }
+    const tooMuch = overRefund(order, amountPaise);
+    if (tooMuch) return { statusCode: 400, headers: CORS, body: JSON.stringify({ error: tooMuch }) };
     const isFullRefund = amountPaise >= orderAmount;
     // Which books the admin ticked; only meaningful on a partial.
     const refundItems = isFullRefund ? [] : cleanRefundItems(body.refund_items);
+
+    const stillShips = !isFullRefund && keepStatusOnPartial(order);
+    // Refused: an order still to ship carries on (utils/prior-refund).
+    const failure = (ref, message) => ({
+      ...(stillShips ? failedPartRefund(order, ref, message) : {
+        status: 'refund_failed',
+        ...(ref ? { refund_id: ref, refund_state: 'FAILED' } : {}),
+        refund_last_error: String(message).slice(0, 300),
+        refund_updated_at: new Date().toISOString(),
+      }),
+      refund_attempts: (Number(order.refund_attempts) || 0) + 1,
+    });
 
     // Create the refund. issueRazorpayRefund throws on any non-2xx (e.g. amount
     // exceeds the remaining refundable balance — Razorpay validates that for us,
@@ -110,30 +124,24 @@ exports.handler = async (event) => {
       // attempted and nothing is worth retrying, so leave the order's status alone.
       if (err.nonRefundable) throw err;
       // Record the failure so it's visible; do NOT mark the order refunded.
-      await supabase.from('orders').update({
-        status: 'refund_failed',
-        refund_last_error: String(err.message).slice(0, 300),
-        refund_attempts: (Number(order.refund_attempts) || 0) + 1,
-        refund_updated_at: new Date().toISOString(),
-      }).eq('id', order.id).then(() => {}, () => {});
+      await supabase.from('orders').update(failure(null, err.message)).eq('id', order.id).then(() => {}, () => {});
       throw err;
     }
 
     const rzpStatus = String(refund.status || '').toLowerCase(); // created | pending | processed | failed
     if (rzpStatus === 'failed') {
-      await supabase.from('orders').update({
-        status: 'refund_failed', refund_id: refund.id || null, refund_state: 'FAILED',
-        refund_attempts: (Number(order.refund_attempts) || 0) + 1,
-        refund_last_error: 'Razorpay returned status=failed',
-        refund_updated_at: new Date().toISOString(),
-      }).eq('id', order.id).then(() => {}, () => {});
+      await supabase.from('orders').update(failure(refund.id || null, 'Razorpay returned status=failed')).eq('id', order.id).then(() => {}, () => {});
       throw new Error('Razorpay rejected the refund (status=failed). Try again from the Razorpay dashboard.');
     }
 
     // 2xx + not-failed ⇒ committed. Mark refunded / partially_refunded.
     // A part refund on an order still to ship keeps its status, so the rest of
-    // its books stay in Not Picked Up / labels (utils/prior-refund).
-    const nextStatus = isFullRefund ? 'refunded' : keepStatusOnPartial(order) ? order.status : 'partially_refunded';
+    // its books stay in Not Picked Up / labels (utils/prior-refund). Unless
+    // nothing is left to send.
+    const allLines = isFullRefund ? [] : refundLines(order, refundItems, amountPaise, refund.id || '');
+    const closes = stillShips ? closedByRefund(order, allLines) : '';
+    const keepOpen = stillShips && !closes;
+    const nextStatus = isFullRefund ? 'refunded' : keepOpen ? order.status : (closes || 'partially_refunded');
     // The bank rail reference. Razorpay usually has none at creation time (the
     // refund is still 'pending' on the rail) and fills acquirer_data in later —
     // so this is best-effort here, and rfnd_… remains the reference until a
@@ -141,21 +149,18 @@ exports.handler = async (event) => {
     const rzpUtr = refund?.acquirer_data?.utr || refund?.acquirer_data?.rrn
                 || refund?.acquirer_data?.arn || null;
     const refundUpdate = {
-      status: nextStatus,
+      ...(keepOpen ? {} : { status: nextStatus }),
       refund_id: refund.id || null,
       refund_state: (refund.status || 'processed').toUpperCase(),
       refund_updated_at: new Date().toISOString(),
     };
     if (rzpUtr) refundUpdate.refund_utr = String(rzpUtr);
     if (refundItems.length) refundUpdate.refund_items = refundItems;
-    // Order still shipping: keep a running list (with a line for a typed
-    // amount), so the admin and the cancel paths know how much went back.
-    if (!isFullRefund && keepStatusOnPartial(order)) {
-      const prev = require('./utils/prior-refund').hasPriorRefund(order) && Array.isArray(order.refund_items) ? order.refund_items : [];
-      const ticked = refundItems.reduce((s, i) => s + (Number(i.amount) || 0), 0);
-      const typed = Math.round((amountPaise / 100 - ticked) * 100) / 100;
-      refundUpdate.refund_items = [...prev, ...refundItems, ...(typed >= 0.01 ? [{ title: 'Part refund', qty: 1, amount: typed }] : [])];
-    }
+    // Order still shipping, or refunded once before: keep a running list (with a
+    // line for a typed amount), so the admin and the cancel paths know how much
+    // went back.
+    const again = !isFullRefund && hasPriorRefund(order);
+    if (stillShips || again) refundUpdate.refund_items = allLines;
     {
       const { error } = await supabase.from('orders').update(refundUpdate).eq('id', order.id);
       // sql/refund_partial_notifications.sql may not have been run yet — the
@@ -176,7 +181,7 @@ exports.handler = async (event) => {
     // their bank. It was already being written to the row but never handed to
     // the notifier, so `order` (read before the refund existed) had no way to
     // supply it and every Razorpay refund message went out without a reference.
-    await sendRefundInitiated(order, amountPaise, {
+    await sendRefundInitiated(again ? { ...order, refund_notified_at: null } : order, amountPaise, {
       supabase, items: refundItems, refundRef: rzpUtr || refund.id || null,
     }).catch(e => console.error('refund-initiated notify:', e.message));
 

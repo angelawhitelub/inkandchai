@@ -24,7 +24,7 @@ const { createClient } = require('@supabase/supabase-js');
 const { sendRefundInitiated, cleanRefundItems, rupees } = require('./utils/refund-notifications');
 const { refundUtrFrom } = require('./utils/phonepe-core');
 const { requireAdmin } = require('./utils/admin-auth');
-const { keepStatusOnPartial } = require('./utils/prior-refund');
+const { keepStatusOnPartial, hasPriorRefund, closedByRefund, refundLines, overRefund, failedPartRefund } = require('./utils/prior-refund');
 const { refundIdForAttempt } = require('./utils/refund-id');
 const cashfree = require('./utils/cashfree');
 
@@ -170,6 +170,8 @@ exports.handler = async (event) => {
     if (amountPaise > orderAmount) {
       return { statusCode: 400, headers: CORS, body: JSON.stringify({ error: `Refund ₹${amountPaise / 100} exceeds order amount ₹${orderAmount / 100}.` }) };
     }
+    const tooMuch = overRefund(order, amountPaise);
+    if (tooMuch) return { statusCode: 400, headers: CORS, body: JSON.stringify({ error: tooMuch }) };
     const isFullRefund = amountPaise >= orderAmount;
     // Which books the admin ticked. Only meaningful on a partial — a full
     // refund covers everything, so naming a subset would be misleading.
@@ -180,6 +182,27 @@ exports.handler = async (event) => {
     // invisible to every later check and the order looked unrefunded forever.
     const refundAttempt = Math.max(0, Number(order.refund_attempts) || 0);
     const merchantRefundId = refundIdForAttempt(displayId, refundAttempt);
+
+    // A part refund on an order still to ship keeps its status, pending or
+    // done, so the rest of its books still ship (utils/prior-refund). Unless
+    // nothing is left to send: then the order ends like any other refund.
+    const stillShips = !isFullRefund && keepStatusOnPartial(order);
+    const allLines = isFullRefund ? [] : refundLines(order, refundItems, amountPaise, merchantRefundId);
+    const closes = stillShips ? closedByRefund(order, allLines) : '';
+    const keepOpen = stillShips && !closes;
+    const doneStatus = isFullRefund ? 'refunded' : (closes || 'partially_refunded');
+    // What to write when the gateway says no. A part refund never becomes
+    // refund_failed on an order still to ship: that stopped the parcel, and the
+    // retry job then tried to send back the WHOLE order amount.
+    const failure = (message) => ({
+      ...(stillShips ? failedPartRefund(order, merchantRefundId, message) : {
+        status: 'refund_failed', refund_id: merchantRefundId, refund_state: 'FAILED',
+        refund_last_error: String(message).slice(0, 300),
+        refund_updated_at: new Date().toISOString(),
+        ...(isFullRefund ? {} : { refund_amount_paise: amountPaise }),
+      }),
+      refund_attempts: refundAttempt + 1,
+    });
     // Paid through Cashfree: same rules and records, asked of Cashfree.
     const viaCashfree = cashfree.gatewayOf(order) === 'cashfree';
     const gatewayName = cashfree.gatewayLabel(order);
@@ -258,13 +281,12 @@ exports.handler = async (event) => {
         if (statusCheck.ok) {
           const state = String(statusCheck.data?.state || '').toUpperCase();
           if (state && state !== 'FAILED') {
-            const dbStatus = !isFullRefund && keepStatusOnPartial(order) ? order.status
-              : state === 'COMPLETED'
-                ? (isFullRefund ? 'refunded' : 'partially_refunded')
-                : 'refund_pending';
+            const known = { razorpay_payment_id: paymentId };
+            if (!keepOpen) known.status = state === 'COMPLETED' ? doneStatus : 'refund_pending';
+            if (stillShips) Object.assign(known, { refund_id: merchantRefundId, refund_state: state, refund_items: allLines, refund_attempts: refundAttempt + 1, refund_updated_at: new Date().toISOString() });
             await supabase
               .from('orders')
-              .update({ status: dbStatus, razorpay_payment_id: paymentId })
+              .update(known)
               .eq('id', order.id);
             return {
               statusCode: 200,
@@ -285,13 +307,8 @@ exports.handler = async (event) => {
 
       const failMsg = refundData.message || refundData.error || refundData.errorCode ||
         `${gatewayName} refund API returned HTTP ${refundRes.status}: ${JSON.stringify(refundData).slice(0, 200)}`;
-      // Record the failure so the scheduled retry job re-attempts it later.
-      await supabase.from('orders').update({
-        status: 'refund_failed', refund_id: merchantRefundId, refund_state: 'FAILED',
-        refund_attempts: (Number(order.refund_attempts) || 0) + 1,
-        refund_last_error: String(failMsg).slice(0, 300),
-        refund_updated_at: new Date().toISOString(),
-      }).eq('id', order.id).then(() => {}, () => {});
+      // Record the failure; the scheduled retry job re-attempts refund_failed rows.
+      await supabase.from('orders').update(failure(failMsg)).eq('id', order.id).then(() => {}, () => {});
       throw new Error(failMsg);
     }
 
@@ -325,24 +342,15 @@ exports.handler = async (event) => {
       // Mark it refund_failed + record the id/error so the scheduled retry job
       // re-attempts it once the merchant balance replenishes (PhonePe fails a
       // refund when the day's refunds exceed the day's received payments).
-      await supabase.from('orders').update({
-        status: 'refund_failed', refund_id: merchantRefundId, refund_state: 'FAILED',
-        refund_attempts: (Number(order.refund_attempts) || 0) + 1,
-        refund_last_error: String(refundData.message || `${gatewayName} rejected the refund`).slice(0, 300),
-        refund_updated_at: new Date().toISOString(),
-      }).eq('id', order.id).then(() => {}, () => {});
+      await supabase.from('orders').update(failure(refundData.message || `${gatewayName} rejected the refund`))
+        .eq('id', order.id).then(() => {}, () => {});
       throw new Error(`${gatewayName} rejected the refund: ` + (refundData.message || JSON.stringify(refundData).slice(0, 200)));
     }
 
-    // A part refund on an order still to ship keeps its status, pending or
-    // done, so the rest of its books still ship (utils/prior-refund).
-    const keepOpen = !isFullRefund && keepStatusOnPartial(order);
-    const nextStatus = keepOpen ? order.status
-      : refundState === 'COMPLETED'
-        ? (isFullRefund ? 'refunded' : 'partially_refunded')
-        : 'refund_pending';
+    const nextStatus = keepOpen ? order.status : refundState === 'COMPLETED' ? doneStatus : 'refund_pending';
     const updatePayload = {
-      status: nextStatus, razorpay_payment_id: paymentId,
+      // Left out when it stays: a courier may have moved the order meanwhile.
+      ...(keepOpen ? {} : { status: nextStatus }), razorpay_payment_id: paymentId,
       // Persist the refund id + state so the scheduled retry job can re-check
       // this refund precisely (a PENDING refund can fail asynchronously later).
       // NOTE: refund_id MUST stay our merchantRefundId — it's the lookup key for
@@ -362,14 +370,15 @@ exports.handler = async (event) => {
     // has no access to this request — without storing it, that notification
     // could only quote an amount.
     if (refundItems.length) updatePayload.refund_items = refundItems;
-    // Order still shipping: keep a running list (with a line for a typed
-    // amount), so the admin and the cancel paths know how much went back.
-    if (!isFullRefund && keepStatusOnPartial(order)) {
-      const prev = require('./utils/prior-refund').hasPriorRefund(order) && Array.isArray(order.refund_items) ? order.refund_items : [];
-      const ticked = refundItems.reduce((s, i) => s + (Number(i.amount) || 0), 0);
-      const typed = Math.round((amountPaise / 100 - ticked) * 100) / 100;
-      updatePayload.refund_items = [...prev, ...refundItems, ...(typed >= 0.01 ? [{ title: 'Part refund', qty: 1, amount: typed }] : [])];
-    }
+    // Order still shipping, or refunded once before: keep a running list (with a
+    // line for a typed amount), so the admin and the cancel paths know how much
+    // went back.
+    const again = !isFullRefund && hasPriorRefund(order);
+    if (stillShips || again) updatePayload.refund_items = allLines;
+    // The customer was told about the first one, not about this one.
+    if (again) updatePayload.refund_notified_at = null;
+    // The retry job sends refund_amount_paise, or the whole order without it.
+    if (!isFullRefund && nextStatus === 'refund_pending') updatePayload.refund_amount_paise = amountPaise;
 
     // Resilience: two of these columns come from migrations that may not have
     // been run on this database yet. Drop whichever one Postgres complains about
@@ -406,7 +415,7 @@ exports.handler = async (event) => {
       // followed by a second "Refund processed" mail from this file, so every
       // refund sent two — and they disagreed, one promising 2–3 business days
       // and the other 5–7. The surviving one is itemised and partial-aware.
-      await sendRefundInitiated(order, amountPaise, {
+      await sendRefundInitiated(again ? { ...order, refund_notified_at: null } : order, amountPaise, {
         // UTR first: it is the only reference the customer's bank can trace.
         supabase, state: refundState, refundRef: refundUtr || phonePeRefundId, items: refundItems,
       }).catch(e => console.error('refund-initiated notify:', e.message));

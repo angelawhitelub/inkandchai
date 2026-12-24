@@ -15,6 +15,7 @@ const { createClient } = require('@supabase/supabase-js');
 const { canEditAddress } = require('./utils/address-editable');
 const { resolveRefundRef, cleanRefundItems } = require('./utils/refund-notifications');
 const { assess: assessWrongCod } = require('./utils/wrong-cod-refund');
+const { isPartRefunded } = require('./utils/prior-refund');
 const { isDefinitelyCod } = require('./utils/order-payment-kind');
 const { findOrderByRef } = require('./utils/order-ref');
 
@@ -64,7 +65,9 @@ function wrongCodView(data) {
 function refundView(data) {
   const status = String(data.status || '');
   const REFUND_STATUS = ['refunded', 'partially_refunded', 'refund_pending'];
-  if (!REFUND_STATUS.includes(status)) return {};
+  // An order still shipping keeps its own status after a part refund.
+  const part = isPartRefunded(data);
+  if (!REFUND_STATUS.includes(status) && !part) return {};
 
   const items = cleanRefundItems(data.refund_items);
   const itemsPaise = items.reduce((s, i) => s + i.amount, 0) * 100;
@@ -75,7 +78,7 @@ function refundView(data) {
   return {
     refund: {
       state:      status === 'refund_pending' ? 'processing' : 'issued',
-      is_partial: status === 'partially_refunded',
+      is_partial: part,
       amount:     refundPaise ? refundPaise / 100 : null,
       reference:  resolveRefundRef(data, null),
       items:      items.map(i => ({ title: i.title, qty: i.qty, amount: i.amount })),
