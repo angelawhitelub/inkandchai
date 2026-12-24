@@ -7985,12 +7985,11 @@ async function passkeyLogin() {
 async function passkeyRegister() {
   const btn = document.getElementById('passkeyRegBtn');
   if (!window.PublicKeyCredential || !window.SimpleWebAuthnBrowser) { alert('This browser does not support passkeys.'); return; }
-  if (!adminKey) { alert('Sign in with your password first, then register a passkey.'); return; }
+  // A remembered login has a session but no typed password (adminKey is empty).
+  if (!(adminToken || adminKey || adminCookieSession)) { alert('Sign in first, then set up a passkey.'); return; }
   try {
     if (btn) { btn.disabled = true; btn.textContent = '🔐 Setting up…'; }
-    const optRes = await fetch('/.netlify/functions/passkey-register-options', {
-      method: 'POST', headers: { 'X-Admin-Key': adminKey },
-    });
+    const optRes = await adminFetch('/.netlify/functions/passkey-register-options', { method: 'POST' });
     const optData = await optRes.json();
     if (!optRes.ok) throw new Error(optData.error || 'Could not start registration');
 
@@ -8003,9 +8002,9 @@ async function passkeyRegister() {
                        : /Windows/.test(ua) ? 'Windows (Hello)'
                        : 'Device') + ' — ' + new Date().toLocaleDateString();
 
-    const vRes = await fetch('/.netlify/functions/passkey-register-verify', {
+    const vRes = await adminFetch('/.netlify/functions/passkey-register-verify', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Admin-Key': adminKey },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ attResp, deviceLabel }),
     });
     const vData = await vRes.json();

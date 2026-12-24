@@ -1,6 +1,6 @@
 /**
  * POST /.netlify/functions/passkey-register-options
- * Header: X-Admin-Key (requires existing password login first)
+ * The owner's session (token or remembered-browser cookie) or X-Admin-Key.
  *
  * Returns WebAuthn registration options so the browser can call
  * navigator.credentials.create(). Stores the challenge for later verification.
@@ -18,8 +18,9 @@ exports.handler = async (event) => {
     const sb = supa();
     // Don't let the same authenticator register twice — pass existing credential
     // ids so navigator.credentials.create() rejects duplicates client-side.
-    const { data: existing } = await sb
+    const { data: existing, error } = await sb
       .from('admin_passkeys').select('credential_id, transports').eq('username', USERNAME);
+    if (error) throw new Error(`Could not read saved passkeys: ${error.message}`);
 
     const options = await generateRegistrationOptions({
       rpName: RP_NAME,

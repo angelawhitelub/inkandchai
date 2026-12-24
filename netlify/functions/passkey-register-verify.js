@@ -1,6 +1,6 @@
 /**
  * POST /.netlify/functions/passkey-register-verify
- * Header: X-Admin-Key
+ * The owner's session (token or remembered-browser cookie) or X-Admin-Key.
  * Body: { attResp, deviceLabel? }  -- attResp from startRegistration()
  *
  * Verifies the attestation and stores the new credential.
