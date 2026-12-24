@@ -93,7 +93,7 @@ function judge({ ticket, events, order, ret, now }) {
   const dueAt = a.from + SILENT_HOURS * HOUR;
   if (now < dueAt) return { ok: false, why: 'less than 48 hours' };
   const why = oursToDo({ last: a.last, order, ret, now });
-  if (why) return { ok: false, held: true, why };
+  if (why) return { ok: false, held: true, why, repliedAt: a.repliedAt };
   return { ok: true, quiet: dueAt < RULE_START, text: closeText(a.repliedAt), repliedAt: a.repliedAt };
 }
 
@@ -129,9 +129,8 @@ async function closeSilent(deps, { tickets, replies, orders, now, dryRun, limit 
   const one = async (t) => {
     try {
       const j = judge({ ticket: t, events: await A.loadEvents(deps, t.id), order: orders.get(t.order_id) || null, ret: rets.get(t.order_id) || null, now });
-      if (j.held) { out.silent_held.push({ ticket: t.ticket_no, why: j.why }); return; }
-      if (!j.ok) return;
-      if (!j.quiet && !dryRun && !dayTime(now)) return;
+      if (!j.ok && !j.held) return;
+      if (j.ok && !j.quiet && !dryRun && !dayTime(now)) return;
       if (t.customer_email) {
         const mail = await deps.mailFrom(t.customer_email, j.repliedAt);
         if (mail) {
@@ -141,6 +140,7 @@ async function closeSilent(deps, { tickets, replies, orders, now, dryRun, limit 
           return;
         }
       }
+      if (j.held) { out.silent_held.push({ ticket: t.ticket_no, why: j.why }); return; }
       if (left <= 0) return;
       left -= 1;
       if (dryRun) { out.would_close_silent.push({ ticket: t.ticket_no, quiet: j.quiet }); return; }

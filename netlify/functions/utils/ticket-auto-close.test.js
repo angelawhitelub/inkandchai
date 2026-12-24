@@ -122,6 +122,8 @@ test('an email to support@ counts as a reply; an unreadable mailbox closes nothi
   assert.equal(s.status(), 'in_progress');
   assert.ok(s.db.tables.support_ticket_events.some((e) => e.actor === 'customer' && /Replied by email: still waiting/.test(e.body)));
   assert.equal(s.mails.length, 0, 'the team already has that email');
+  const held = setup([ticket({ reply: 'We will check and update you.' })], { mailFrom: async () => ({ snippet: 'any news?' }) });
+  assert.equal((await held.run()).email_replies.length, 1, 'also on a ticket kept open');
   const bad = setup([ticket()], { mailFrom: async () => { throw new Error('Gmail down'); } });
   assert.match((await bad.run()).silent_failed[0].error, /Gmail down/);
   assert.equal(bad.status(), 'in_progress');
