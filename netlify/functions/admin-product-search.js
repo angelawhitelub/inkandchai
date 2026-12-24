@@ -53,15 +53,18 @@ const CATALOGUE = require('../../data/ALL_BOOKS.json');
 // Words that carry no signal in a title search ("… by Ali Hazelwood").
 const STOP = new Set(['by', 'the', 'a', 'an', 'of', 'and', '&']);
 
+// Listings are typed with both ' and ’; "Can't Hurt Me" has to find either.
+const plain = (s) => String(s || '').toLowerCase().replace(/[\u2018\u2019`\u00b4]/g, "'");
+
 /** Search words: lowercased, stop words dropped, at most 6 so the query stays small. */
 function searchWords(q) {
-  const words = String(q || '').toLowerCase().split(/\s+/).filter(w => w.length >= 2 && !STOP.has(w));
+  const words = plain(q).split(/\s+/).filter(w => w.length >= 2 && !STOP.has(w));
   return [...new Set(words)].slice(0, 6);
 }
 
 /** Every word appears in the title or the author. */
 function matchesAll(book, words) {
-  const hay = `${book.title || ''} ${book.author || ''}`.toLowerCase();
+  const hay = plain(`${book.title || ''} ${book.author || ''}`);
   return words.every(w => hay.includes(w));
 }
 
@@ -124,10 +127,6 @@ exports.handler = async (event) => {
     return json(500, { error: 'Supabase is not configured on this deploy.' });
   }
 
-  // PostgREST reads these as filter syntax, so they cannot reach the query.
-  const safe = q.replace(/[%,()*]/g, ' ').replace(/\s+/g, ' ').trim();
-  if (!safe) return json(200, { books: [], total: 0 });
-
   const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY, {
     auth: { autoRefreshToken: false, persistSession: false },
   });
@@ -152,25 +151,37 @@ exports.handler = async (event) => {
     }
   }
 
-  // Every word must match (each .or() is ANDed with the others). A query of
-  // only stop words falls back to the whole string.
-  const words = searchWords(safe);
-  const terms = words.length ? words : [safe.toLowerCase()];
-
-  let rows;
   try {
-    let query = supabase
-      .from('custom_products')
-      .select('slug,title,author,category,price_inr,original_price_inr,image_url')
-      .eq('is_active', true);
-    for (const w of terms) query = query.or(`title.ilike.%${w}%,author.ilike.%${w}%`);
-    const { data, error } = await query.limit(CANDIDATES);
-    if (error) throw error;
-    rows = data || [];
+    const { books, truncated } = await searchListed(supabase, q, limit);
+    return json(200, { books, total: books.length, truncated });
   } catch (e) {
     console.error('[admin-product-search]', e.message);
     return json(500, { error: e.message });
   }
+};
+
+/** Live listings matching a typed name, best first. Throws when they cannot be read. */
+async function searchListed(supabase, q, limit) {
+  // PostgREST reads these as filter syntax, so they cannot reach the query.
+  const safe = String(q || '').replace(/[%,()*"\\]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+  if (!safe) return { books: [], truncated: false };
+
+  // Every word must match (each .or() is ANDed with the others). A query of
+  // only stop words falls back to the whole string.
+  const words = searchWords(safe);
+  const terms = words.length ? words : [plain(safe)];
+
+  let query = supabase
+    .from('custom_products')
+    .select('slug,title,author,category,price_inr,original_price_inr,image_url')
+    .eq('is_active', true);
+  for (const w of terms) {
+    const like = w.replace(/'/g, '_');   // any one character
+    query = query.or(`title.ilike.%${like}%,author.ilike.%${like}%`);
+  }
+  const { data, error } = await query.limit(CANDIDATES);
+  if (error) throw error;
+  let rows = data || [];
 
   // The baked catalogue, which custom_products does not contain. A slug in
   // both is the custom row's (it is the live listing).
@@ -184,9 +195,9 @@ exports.handler = async (event) => {
   // Exact title, then title starting with the term, then a title match
   // anywhere, then author-only. Shortest title breaks the tie, so "Protocols"
   // beats "The Protocols of ... Volume II" for a one-word search.
-  const needle = safe.toLowerCase();
+  const needle = plain(safe);
   const score = (b) => {
-    const t = String(b.title || '').toLowerCase();
+    const t = plain(b.title);
     if (t === needle) return 0;
     if (t.startsWith(needle)) return 1;
     if (t.includes(needle)) return 2;
@@ -216,9 +227,29 @@ exports.handler = async (event) => {
     console.warn('[admin-product-search] takedown filter:', e.message);
   }
 
-  const books = rows.slice(0, limit).map(r => toBook(r));
+  return { books: rows.slice(0, limit).map(r => toBook(r)), truncated: rows.length >= CANDIDATES };
+}
 
-  return json(200, { books, total: books.length, truncated: rows.length >= CANDIDATES });
-};
+/** A book name with case, spacing and punctuation taken out, in any script. */
+const nameKey = (s) => String(s || '').normalize('NFC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
 
+/**
+ * The live listing a name (or a picked slug) stands for. A name must be the
+ * whole listing name; anything less comes back as `suggestions`.
+ * @returns {Promise<{book: object|null, suggestions: object[]}>}
+ */
+async function findListed(supabase, { slug, title }) {
+  const { books } = await searchListed(supabase, title, MAX_LIMIT);
+  const key = nameKey(title);
+  const named = books.filter((b) => nameKey(b.title) === key);
+  if (slug) {
+    const picked = named.find((b) => String(b.slug).toLowerCase() === String(slug).toLowerCase());
+    if (picked) return { book: picked, suggestions: [] };
+  }
+  if (named.length === 1) return { book: named[0], suggestions: [] };
+  return { book: null, suggestions: (named.length ? named : books).slice(0, 8) };
+}
+
+exports.findListed = findListed;
+exports.nameKey = nameKey;
 exports._test = { searchWords, matchesAll, catalogueRows };

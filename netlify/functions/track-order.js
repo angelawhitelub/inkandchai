@@ -126,7 +126,7 @@ exports.handler = async (event) => {
     const phoneMasked = data.customer_phone
       ? data.customer_phone.replace(/\D/g, '').replace(/.(?=.{4})/g, '•').replace(/(.{4})/g, '$1 ')
       : '';
-    const items = data.cart_items || [];
+    const items = require('./utils/customer-lines').customerLines(data.cart_items || []);
     const meta = Array.isArray(items) ? items[0]?._payment : null;
     const isPartial = meta?.mode === 'partial_cod' || data.status === 'partial_cod_pending';
     const isCOD = (isPartial || !data.razorpay_payment_id) && !require('./utils/pay-later-kind').isPayLater(data);

@@ -1,5 +1,5 @@
 /**
- * Netlify Function: admin-clone-order   (owner)
+ * Netlify Function: admin-clone-order   (owner and customer care staff)
  * POST /.netlify/functions/admin-clone-order
  *
  * A fresh copy of an existing order, as a NEW order the couriers treat like any
@@ -8,7 +8,12 @@
  *
  * Body:
  *   order_id          original (razorpay_order_id or uuid)                REQUIRED
- *   items             [{ index, qty }] into the original cart; omitted = every book
+ *   items             [{ index, qty, title?, slug? }] into the original cart;
+ *                     omitted = every book. A different `title` sends that book
+ *                     instead (one book out of a combo, owner 24 Dec 2026). It
+ *                     must be the name of a live listing; `slug` says which one
+ *                     when two share a name. Otherwise 400 with `index` and
+ *                     `suggestions`.
  *   payment           'free' (default) -- nothing collected, not a sale (same
  *                       money rules as a replacement or split parcel)
  *                     'cod' -- the courier collects cod_rs; counts as a sale
@@ -27,7 +32,10 @@
  */
 const crypto = require('crypto');
 const { createClient } = require('@supabase/supabase-js');
-const { requireAdmin } = require('./utils/admin-auth');
+const { requireAdmin, getAdminPayload } = require('./utils/admin-auth');
+const { personOf } = require('./utils/ticket-team');
+const { findListed, nameKey } = require('./admin-product-search');
+const { resolveCartPrices } = require('./utils/pricing');
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -66,6 +74,49 @@ function cloneIdFor(root, n) {
   return short.length <= MAX_ID ? short : `${String(root).slice(0, MAX_ID - 3 - String(n).length)}-N${n}`;
 }
 
+/** The order line for a listed book, priced and stamped as checkout would. Null = not for sale. */
+async function lineFor(supabase, book, resolve = resolveCartPrices) {
+  const { cart } = await resolve([{ slug: book.slug, qty: 1 }], supabase);
+  const p = cart && cart[0];
+  if (!p || p._removed) return null;
+  const url = `/product/${book.slug}/`;
+  const line = { id: url, url, slug: book.slug, img: book.img || '', title: book.title, author: book.author || '', price: Number(p.price) || 0, qty: 1 };
+  for (const k of ['_pid', '_offer_id', '_release', '_handling_days']) if (p[k] != null) line[k] = p[k];
+  return { line, soldOut: p._sold_out === true };
+}
+
+/**
+ * Books whose name was changed in the clone window, each checked against the
+ * live listings. The browser's word is never taken for what is listed: only
+ * `index`, `qty`, `title` and `slug` are read from it.
+ */
+async function resolveItems(supabase, order, items, deps = {}) {
+  if (!Array.isArray(items) || !items.length) return { items: undefined };
+  const cart = parseCart(order.cart_items);
+  const out = [];
+  for (const sel of items) {
+    const pick = { index: sel && sel.index, qty: sel && sel.qty };
+    out.push(pick);
+    const line = cart[Number(pick.index)];
+    if (!line || !(Number(pick.qty) > 0) || sel.title === undefined) continue;
+    const title = clean(sel.title, 300).replace(/\s+/g, ' ');
+    if (nameKey(title) === nameKey(titleOf(line))) continue;
+    const bad = (error, suggestions = []) => ({ error, index: Number(pick.index), suggestions });
+    if (!title) return bad('Type the name of the book to send, or set its copies to 0.');
+    const { book, suggestions } = await (deps.findListed || findListed)(supabase, { slug: clean(sel.slug, 200), title });
+    if (!book) {
+      return bad(suggestions.length
+        ? `"${title}" is not the full name of one listed product. Choose it from the list.`
+        : `No listed product is called "${title}". Check the spelling.`, suggestions);
+    }
+    const made = await lineFor(supabase, book, deps.resolve);
+    if (!made) return bad(`"${book.title}" is no longer on the website. Choose another listing.`);
+    pick.product = made.line;
+    pick.soldOut = made.soldOut;
+  }
+  return { items: out };
+}
+
 /** Validate and build the clone's cart. Throws with a message for the owner. */
 function planCart(order, items) {
   const cart = parseCart(order.cart_items);
@@ -81,7 +132,7 @@ function planCart(order, items) {
     if (qty <= 0) continue;
     if (qty > 20) throw new Error(`"${titleOf(cart[idx])}": at most 20 copies.`);
     const line = {};
-    for (const [k, v] of Object.entries(cart[idx])) if (!ORDER_META.test(k)) line[k] = v;
+    for (const [k, v] of Object.entries(sel.product || cart[idx])) if (!ORDER_META.test(k)) line[k] = v;
     line.qty = qty;
     if ('quantity' in line) line.quantity = qty;
     out.push(line);
@@ -96,11 +147,13 @@ function phoneOk(p) {
 }
 
 /** Pure: everything about the new row except its id and the db. */
-function buildClone(order, body, now = new Date().toISOString()) {
+function buildClone(order, body, now = new Date().toISOString(), by = 'admin') {
   const payment = body.payment === 'cod' ? 'cod' : 'free';
   const codRs = payment === 'cod' ? Math.round(Number(body.cod_rs) || 0) : 0;
   if (payment === 'cod' && (codRs <= 0 || codRs > 50000)) throw new Error('Enter the amount the courier should collect (₹1 to ₹50,000).');
   const cart = planCart(order, body.items);
+  const changed = (Array.isArray(body.items) ? body.items : []).filter((i) => i.product && Number(i.qty) > 0)
+    .map((i) => ({ from: titleOf(parseCart(order.cart_items)[i.index]), to: i.product.title, soldOut: !!i.soldOut, release: i.product._release }));
   const name = clean(body.customer_name, 120) || order.customer_name || '';
   const phone = clean(body.customer_phone, 20) || order.customer_phone || '';
   const address = clean(body.customer_address, 600) || order.customer_address || '';
@@ -113,7 +166,8 @@ function buildClone(order, body, now = new Date().toISOString()) {
     at: now,
     payment,
     note: clean(body.note, 500) || null,
-    by: 'admin',
+    by,
+    ...(changed.length ? { changed: changed.map(({ from, to }) => ({ from, to })) } : {}),
     original_awb: String(order.tracking_id || '').trim() || null,
   };
   const row = {
@@ -137,12 +191,17 @@ function buildClone(order, body, now = new Date().toISOString()) {
   } else if (!awb && ['paid', 'confirmed', 'cod_pending', 'partial_cod_pending', 'replacement_pending'].includes(st)) {
     warnings.push(`${order.razorpay_order_id} has not shipped yet. Both orders will now wait in the unshipped list; cancel one of them unless you mean to send two parcels.`);
   }
+  for (const c of changed) {
+    warnings.push(`Sending "${c.to}" instead of "${c.from}".`);
+    if (c.soldOut) warnings.push(`"${c.to}" is marked sold out on the website. Make sure there is a copy to send.`);
+    if (c.release) warnings.push(`"${c.to}" is not out until ${c.release}. The parcel waits for that date.`);
+  }
   if (phone !== (order.customer_phone || '')) warnings.push(`Phone changed: ${order.customer_phone || '(none)'} → ${phone}.`);
   if (address !== (order.customer_address || '')) warnings.push('Address changed.');
   return { row, payment, codRs, warnings };
 }
 
-exports.handler = async (event) => {
+exports.handler = async (event, _context, deps = {}) => {
   if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: CORS, body: '' };
   if (event.httpMethod !== 'POST') return json(405, { error: 'POST only' });
   const blocked = requireAdmin(event, CORS);
@@ -155,13 +214,16 @@ exports.handler = async (event) => {
   const dryRun = body.dry_run !== false;
 
   try {
-    const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
+    const supabase = deps.supabase || createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
     let { data: order } = await supabase.from('orders').select('*').eq('razorpay_order_id', ref).limit(1).maybeSingle();
     if (!order) order = (await supabase.from('orders').select('*').eq('id', ref).limit(1).maybeSingle()).data || null;
     if (!order) return json(404, { error: 'Order not found' });
 
+    const chosen = await resolveItems(supabase, order, body.items, deps);
+    if (chosen.error) return json(400, chosen);
+    const by = personOf(getAdminPayload(event)) || 'owner';
     let built;
-    try { built = buildClone(order, body); } catch (e) { return json(400, { error: e.message }); }
+    try { built = buildClone(order, { ...body, items: chosen.items }, undefined, by); } catch (e) { return json(400, { error: e.message }); }
 
     // Next free -N<n>, looking at both the long and the -CW-dropped spelling.
     const root = built.row.cart_items[0]._clone.of;
@@ -193,4 +255,4 @@ exports.handler = async (event) => {
   }
 };
 
-exports._test = { buildClone, cloneIdFor, cloneRoot, planCart };
+exports._test = { buildClone, cloneIdFor, cloneRoot, planCart, resolveItems };

@@ -18987,16 +18987,24 @@ let cloneModalState = null;
 function openCloneModal(orderUuid) {
   const o = allOrders.find(x => String(x.id) === String(orderUuid) || String(x.razorpay_order_id) === String(orderUuid));
   if (!o) { alert('Order not found in the current list — refresh and try again.'); return; }
-  cloneModalState = { order: o, preview: null, key: '' };
+  cloneModalState = { order: o, preview: null, key: '', lines: [] };
   const items = Array.isArray(o.cart_items) ? o.cart_items : [];
   const displayId = String(o.razorpay_order_id || o.id);
   const field = 'width:100%;background:#0d0b08;border:1px solid rgba(96,170,220,.35);color:#f0e8d8;padding:.45rem;font-family:inherit;font-size:.8rem;box-sizing:border-box;';
   const label = 'display:block;color:#a09080;font-size:.62rem;letter-spacing:.1em;text-transform:uppercase;margin:.7rem 0 .25rem;';
   const rows = items.map((i, idx) => {
     const q = Math.max(1, Math.floor(Number(i.qty || i.quantity) || 1));
-    return `<div style="display:grid;grid-template-columns:1fr 70px;gap:.5rem;align-items:center;padding:.4rem 0;border-bottom:1px solid rgba(201,168,76,.12);">
-      <div style="color:#f0e8d8;font-size:.8rem;">${esc(i.title || i.name || 'Book')} <span style="color:#7a6f5f;font-size:.65rem;">ordered ${q}</span></div>
-      <input type="number" class="iac-clone-q" data-index="${idx}" min="0" max="20" value="${q}" style="${field}"/></div>`;
+    const title = String(i.title || i.name || 'Book').replace(/\s+/g, ' ').trim();
+    const parts = cloneComboParts(title);
+    cloneModalState.lines[idx] = { title, qty: q, slug: '', hits: [], parts, seq: 0, timer: null };
+    return `<div style="padding:.55rem 0;border-bottom:1px solid rgba(201,168,76,.12);">
+      <div style="display:grid;grid-template-columns:1fr 70px;gap:.5rem;align-items:start;">
+        <textarea class="iac-clone-t" id="iacCloneT${idx}" data-index="${idx}" rows="2" maxlength="300" aria-label="Book to send" autocomplete="off" spellcheck="false"
+          oninput="cloneNameTyped(${idx})" onkeydown="if(event.key==='Enter')event.preventDefault()" style="${field}resize:vertical;line-height:1.45;">${esc(title)}</textarea>
+        <input type="number" class="iac-clone-q" data-index="${idx}" min="0" max="20" value="${q}" aria-label="Copies" style="${field}"/></div>
+      <div id="iacCloneS${idx}" style="font-size:.68rem;line-height:1.5;margin-top:.25rem;color:#a09080;">Ordered ${q}</div>
+      ${parts.length ? `<div style="font-size:.68rem;color:#a09080;margin-top:.3rem;">Send only one of these: ${parts.map((p, k) => `<button type="button" onclick="cloneUsePart(${idx},${k})" style="background:none;border:1px solid rgba(96,170,220,.45);border-radius:12px;color:#60aadc;font:inherit;padding:.15rem .55rem;margin:.15rem .2rem 0 0;cursor:pointer;">${esc(p)}</button>`).join('')}</div>` : ''}
+      <div id="iacCloneH${idx}"></div></div>`;
   }).join('');
   const alt = String(o.delivery_failed_alt_phone || '').trim();
   document.getElementById('iacCloneModal')?.remove();
@@ -19008,7 +19016,7 @@ function openCloneModal(orderUuid) {
       <button onclick="closeCloneModal()" style="position:absolute;top:.9rem;right:1rem;background:none;border:none;color:#a09080;font-size:1.2rem;cursor:pointer;">✕</button>
       <h3 style="font-family:'DM Serif Display',serif;color:#60aadc;font-weight:500;margin:0 0 .3rem;font-size:1.3rem;">⧉ Clone order</h3>
       <p style="color:#a09080;font-size:.72rem;margin:0 0 .6rem;">Copy of <strong style="color:#c9a84c;">${esc(displayId)}</strong> · ${esc(o.customer_name || '')}${o.tracking_id ? ` · AWB ${esc(o.tracking_id)} (${esc(o.status || '')})` : ''}</p>
-      <p style="color:#7a6f5f;font-size:.66rem;margin:0 0 .6rem;line-height:1.6;">Makes a new order ${esc(displayId)}-N2 in the unshipped list. Book it like any order. The customer is not messaged now; they get the shipped message when it is booked. Set a book to 0 to leave it out.</p>
+      <p style="color:#7a6f5f;font-size:.66rem;margin:0 0 .6rem;line-height:1.6;">Makes a new order ${esc(displayId)}-N2 in the unshipped list. Book it like any order. The customer is not messaged now; they get the shipped message when it is booked. Set a book to 0 to leave it out. To send a different book, or only one book of a combo, change its name and choose it from the list: only books listed on the website are accepted.</p>
       ${rows}
       <label style="${label}">Payment</label>
       <select id="iacClonePay" onchange="document.getElementById('iacCloneCodWrap').style.display=this.value==='cod'?'block':'none'" style="${field}">
@@ -19029,12 +19037,91 @@ function openCloneModal(orderUuid) {
       </div>
     </div>`;
   document.body.appendChild(modal);
+  modal.addEventListener('input', cloneChanged);
 }
 function closeCloneModal() { document.getElementById('iacCloneModal')?.remove(); cloneModalState = null; }
+// Anything edited after the preview needs a new preview before it is made.
+function cloneChanged() {
+  const st = cloneModalState; if (!st || !st.preview) return;
+  st.preview = null; st.key = '';
+  document.getElementById('iacClonePreview').textContent = '';
+  document.getElementById('iacCloneGo').textContent = 'Preview clone';
+}
+// Same rule as nameKey in admin-product-search: the server decides, this only shows it early.
+const cloneKey = (s) => String(s || '').normalize('NFC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
+/** The books named in a combo's listing name, or [] when it is not one. */
+function cloneComboParts(title) {
+  const isSet = /\b(combo|set of|bundle|box ?set)\b/i.test(title);
+  const segs = title.split(/\s*\|\s*/);
+  const seg = segs.find(s => / \+ /.test(s)) || (isSet && segs.find(s => / & /.test(s)));
+  if (!seg) return [];
+  const names = seg.replace(/^.*\b(?:combo|set|collection|trilogy)\b[^:—–]*[:—–]\s*/i, '')
+    .replace(/\s*[([]?\s*(?:\d+\s+book\s+)?(?:combo|set)\b(?:\s+(?:of|set)\b.*|[\s)\]]*$)/i, '');
+  const parts = (/ \+ /.test(names) ? names.split(/\s+\+\s+/) : names.split(/\s*,\s+|\s+&\s+/)).map(s => s.trim()).filter(s => s.length > 1);
+  return parts.length > 1 ? parts.slice(0, 10) : [];
+}
+function cloneSay(idx, text, colour) {
+  const el = document.getElementById('iacCloneS' + idx);
+  if (el) { el.textContent = text; el.style.color = colour || '#a09080'; }
+}
+function cloneUsePart(idx, k) {
+  const L = cloneModalState?.lines[idx]; if (!L) return;
+  document.getElementById('iacCloneT' + idx).value = L.parts[k];
+  cloneChanged();
+  cloneNameTyped(idx, true);
+}
+function cloneNameTyped(idx, now) {
+  const L = cloneModalState?.lines[idx]; if (!L) return;
+  const v = document.getElementById('iacCloneT' + idx).value.replace(/\s+/g, ' ').trim();
+  clearTimeout(L.timer); L.seq++; L.slug = '';
+  const hits = document.getElementById('iacCloneH' + idx);
+  if (cloneKey(v) === cloneKey(L.title)) { hits.innerHTML = ''; cloneSay(idx, 'Ordered ' + L.qty); return; }
+  if (v.length < 2) { hits.innerHTML = ''; cloneSay(idx, 'Type the name of the book to send.', '#e8a030'); return; }
+  cloneSay(idx, 'Checking the listed books…');
+  L.timer = setTimeout(() => cloneSearch(idx, v), now ? 0 : 250);
+}
+async function cloneSearch(idx, v) {
+  const L = cloneModalState?.lines[idx]; if (!L) return;
+  const seq = ++L.seq;
+  try {
+    const res = await adminFetch('/.netlify/functions/admin-product-search?limit=8&q=' + encodeURIComponent(v));
+    const d = await res.json().catch(() => ({}));
+    if (seq !== L.seq || cloneModalState?.lines[idx] !== L) return;
+    if (!res.ok) throw new Error(d.error || ('HTTP ' + res.status));
+    cloneShowHits(idx, v, d.books || []);
+  } catch (e) {
+    if (seq === L.seq) cloneSay(idx, 'Could not check the listed books: ' + e.message, '#e87070');
+  }
+}
+function cloneShowHits(idx, v, books) {
+  const L = cloneModalState?.lines[idx]; if (!L) return;
+  L.hits = books.filter(b => cloneKey(b.title) !== cloneKey(L.title));
+  const same = L.hits.filter(b => cloneKey(b.title) === cloneKey(v));
+  if (same.length === 1) { L.slug = same[0].slug; cloneSay(idx, `✓ Listed product · ₹${same[0].price}`, '#6dbf6d'); }
+  else cloneSay(idx, L.hits.length ? 'Choose the book from the list:' : 'No listed product has this name. Check the spelling.', L.hits.length ? '#e8a030' : '#e87070');
+  document.getElementById('iacCloneH' + idx).innerHTML = L.hits.map((b, k) => b.slug === L.slug ? '' : `
+    <button type="button" onclick="clonePick(${idx},${k})" style="display:flex;gap:.6rem;align-items:center;width:100%;text-align:left;background:#0d0b08;border:1px solid rgba(96,170,220,.2);color:#f0e8d8;font:inherit;padding:.35rem .5rem;margin-top:.25rem;cursor:pointer;">
+      <img src="${esc(b.img || '')}" alt="" loading="lazy" style="width:28px;height:40px;object-fit:cover;flex:none;"/>
+      <span style="min-width:0;font-size:.76rem;line-height:1.4;">${esc(b.title)}<br/><span style="color:#a09080;font-size:.66rem;">${b.author ? esc(b.author) + ' · ' : ''}₹${esc(b.price)}</span></span>
+    </button>`).join('');
+}
+function clonePick(idx, k) {
+  const L = cloneModalState?.lines[idx], b = L && L.hits[k]; if (!b) return;
+  clearTimeout(L.timer); L.seq++; L.slug = b.slug;
+  document.getElementById('iacCloneT' + idx).value = b.title;
+  document.getElementById('iacCloneH' + idx).innerHTML = '';
+  cloneSay(idx, `✓ Listed product · ₹${b.price}`, '#6dbf6d');
+  cloneChanged();
+}
 async function submitClone(btn) {
   const st = cloneModalState; if (!st) return;
   const v = (id) => (document.getElementById(id)?.value || '').trim();
-  const items = [...document.querySelectorAll('.iac-clone-q')].map(el => ({ index: Number(el.dataset.index), qty: Math.max(0, Math.floor(Number(el.value) || 0)) })).filter(i => i.qty > 0);
+  const items = [...document.querySelectorAll('.iac-clone-q')].map(el => {
+    const index = Number(el.dataset.index), L = st.lines[index];
+    const title = document.getElementById('iacCloneT' + index).value.replace(/\s+/g, ' ').trim();
+    return { index, qty: Math.max(0, Math.floor(Number(el.value) || 0)), ...(cloneKey(title) === cloneKey(L.title) ? {} : { title, slug: L.slug }) };
+  }).filter(i => i.qty > 0);
+  if (!items.length) { document.getElementById('iacCloneMsg').textContent = 'Every book is set to 0 copies.'; return; }
   const payload = {
     order_id: String(st.order.razorpay_order_id || st.order.id), items,
     payment: v('iacClonePay'), cod_rs: Number(v('iacCloneCod')) || 0,
@@ -19050,6 +19137,13 @@ async function submitClone(btn) {
   try {
     const res = await adminFetch('/.netlify/functions/admin-clone-order', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
     const d = await res.json().catch(() => ({}));
+    const open = cloneModalState === st;
+    if (!open && !confirmRun) return;   // closed while it was being checked
+    if (!res.ok && open && d.suggestions && st.lines[d.index]) {
+      cloneShowHits(d.index, '', d.suggestions);
+      cloneSay(d.index, d.error, '#e87070');
+      document.getElementById('iacCloneT' + d.index).focus();
+    }
     if (!res.ok) throw new Error(d.error || ('HTTP ' + res.status));
     const summary = `New order ${d.new_order}:\n` + d.books.map(b => `   • ${b.title}${b.qty > 1 ? ' ×' + b.qty : ''}`).join('\n')
       + `\n\n💰 ${d.payment === 'cod' ? `Cash on delivery: courier collects ₹${d.collect_rs}.` : 'Free re-ship: nothing collected.'}`
@@ -19059,9 +19153,10 @@ async function submitClone(btn) {
       st.preview = summary; st.key = key;
       document.getElementById('iacClonePreview').textContent = summary + '\n\nPress "Create clone" to make it.';
       btn.disabled = false; btn.innerHTML = 'Create clone';
+      btn.scrollIntoView({ block: 'nearest' });   // a long form hides the preview and this button
       return;
     }
-    closeCloneModal();
+    if (open) closeCloneModal();
     alert(`✅ Created ${d.new_order}.\n\n${summary}\n\n${d.note || ''}`);
     loadOrders();
   } catch (e) {
@@ -26519,6 +26614,6 @@ function invOpenEditor(slug) {
   }, 250);
 }
 </script>
-<script src="/admin/order-panel.js?v=3"></script>
+<script src="/admin/order-panel.js?v=4"></script>
 </body>
 </html>

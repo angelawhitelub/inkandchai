@@ -66,6 +66,8 @@ const STAFF_ENDPOINT_PERMISSIONS = {
   'get-products-admin': 'orders.read',
   'resend-confirmation': 'orders.manage',
   'admin-create-replacement': 'replacements.manage',
+  // Clone order from the ticket's order window (owner, 24 Dec 2026).
+  'admin-clone-order': 'replacements.manage',
   'return-tracking-scheduled': 'returns.read',
   'admin-not-picked-up-cancel': 'refunds.issue',
   // A staff member's own password.

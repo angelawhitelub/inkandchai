@@ -24,7 +24,7 @@ test('staff cannot send the marketing WhatsApp broadcast', () => {
 
 test('the customer care screens open to staff now work for staff', () => {
   for (const name of ['admin-not-picked-up', 'admin-pickup-live', 'admin-product-search', 'get-products-admin',
-    'resend-confirmation', 'admin-create-replacement', 'return-tracking-scheduled', 'admin-change-password',
+    'resend-confirmation', 'admin-create-replacement', 'admin-clone-order', 'return-tracking-scheduled', 'admin-change-password',
     'get-orders', 'update-order-status', 'admin-support-tickets', 'bot-inbox', 'get-return-requests']) {
     assert.equal(requireAdmin(call(name, staff())), null, name);
   }

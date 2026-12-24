@@ -141,6 +141,8 @@ exports.handler = async (event) => {
     // branch, so a customer with no phone on file got an unsorted list.
     orders.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
     orders = orders.slice(0, 30);
+    const { customerLines } = require('./utils/customer-lines');
+    for (const o of orders) o.cart_items = customerLines(o.cart_items);
 
     // Fetch return requests in parallel; replacements are already in `orders`
     // (same user) so we just scan them.

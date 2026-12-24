@@ -279,6 +279,8 @@
     var noCancel = cancelBlock(o), noRefund = refundBlock(o);
     var noReplace = st === 'delivered' ? '' : 'Only after the order is delivered';
     var noReturn = moved ? '' : 'Only after the order has shipped';
+    var noClone = !items.length ? 'No books are recorded on this order' : ['cancelled', 'refunded'].indexOf(st) >= 0 ? 'Already ' + st : '';
+    var copy = (items.find(function (i) { return i && i._clone; }) || {})._clone;
     var unshipped = orderIsUnshipped(o);
     var linked = linkedRecordsHtml(o) + splitBadgeHtml(o), refunded = refundStateHtml(o);
 
@@ -309,11 +311,14 @@
       + (owner ? btn('🎟️ Store credit', "issueStoreCreditUi('" + num + "')", { title: 'Give this customer a store-credit code: you choose the amount and confirm' }) : '')
       + btn('📦 Replace book', "openReplacementModal('" + row + "')", { why: noReplace })
       + btn('↩ Create return', "createReturnOrder('" + num + "', this)", { why: noReturn })
+      + btn('⧉ Clone order', "openCloneModal('" + row + "')", { why: noClone, title: 'Send it again as a new order. The book, address and phone can be changed' })
       + btn('✏️ Edit details', "openEditOrderModal('" + row + "')", { title: 'Name, phone, email, address or books' })
       + btn('✉ Resend confirmation', "resendConfirmation('" + num + "', this)")
       + '</div>' + why('Cancel', noCancel) + why('Refund', noRefund) + '</section>'
 
-      + (linked || (rep && rep.original_order_id) ? '<section><h4>Linked orders</h4>'
+      + (linked || copy || (rep && rep.original_order_id) ? '<section><h4>Linked orders</h4>'
+        + (copy ? '<div>Copy of ' + esc(copy.from || copy.of || '') + (copy.by && copy.by !== 'admin' ? ' · made by ' + esc(copy.by) : '') + (copy.note ? ' · ' + esc(copy.note) : '') + '</div>'
+          + (copy.changed || []).map(function (c) { return '<div class="op-dim">' + esc(c.to) + ' instead of ' + esc(c.from) + '</div>'; }).join('') : '')
         + (rep && rep.original_order_id ? '<div>Replacement for ' + esc(rep.original_order_id) + (replacementReasonText(rep) ? ' · ' + esc(replacementReasonText(rep)) : '') + '</div>' : '') + (linked ? '<div class="op-big">' + linked + '</div>' : '') + '</section>' : '')
 
       + '<section><h4>Customer</h4><div class="cust-name">' + esc(o.customer_name || '—') + '</div>'
@@ -336,7 +341,6 @@
       + statuses.map(function (s) { return '<option value="' + s[0] + '">' + s[1] + '</option>'; }).join('') + '</select>'
       + '<div class="op-grid">'
       + (!rep && kind !== 'partial' ? btn(kind === 'cod' ? 'Mark as prepaid' : 'Mark as COD', "togglePaymentType('" + row + "','" + (kind === 'cod' ? 'prepaid' : 'cod') + "', this)") : '')
-      + (owner && items.length && ['cancelled', 'refunded'].indexOf(st) < 0 ? btn('⧉ Clone order', "openCloneModal('" + row + "')") : '')
       + btn('🖨 Print item list', "printPicklist('" + row + "')")
       + (owner ? btn('🛒 Amazon', "amazonForOrderId('" + row + "', this)") : '')
       + (owner && ['refunded', 'partially_refunded'].indexOf(st) >= 0 && !o.refund_notified_at ? btn('💬 Send refund notice', "sendRefundNotice('" + num + "', this)") : '')
