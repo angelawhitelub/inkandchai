@@ -274,7 +274,7 @@
     var items = Array.isArray(o.cart_items) ? o.cart_items : [];
     var phone = String(o.customer_phone || '').replace(/\D/g, '');
     var wa = phone.length === 10 ? '91' + phone : phone;
-    var payWord = rep ? (Number(o.amount_paise) ? 'Replacement' : 'Free replacement') : kind === 'partial' ? '10% paid + COD' : kind === 'online_paid' ? 'Paid online' : kind === 'prepaid_pending' ? 'Prepaid, awaiting payment' : 'Cash on delivery';
+    var payWord = rep ? (Number(o.amount_paise) ? 'Replacement' : 'Free replacement') : window.adminPayment?.describe(o).pending ? 'Awaiting payment' : kind === 'partial' ? '10% paid + COD' : kind === 'online_paid' ? 'Paid online' : kind === 'prepaid_pending' ? 'Prepaid, awaiting payment' : 'Cash on delivery';
     var moved = ['delivered', 'shipped', 'out_for_delivery', 'rto', 'undelivered'].indexOf(st) >= 0;
     var may = staffCan;   // the owner's tick boxes for this login
     var noCancel = cancelBlock(o) || (o.razorpay_payment_id && !may('refunds') ? 'Paid online: cancelling sends the money back, and your login cannot issue refunds' : '');
@@ -305,6 +305,7 @@
     b.innerHTML = err
       + '<div class="op-state"><span class="badge b-' + esc(o.status || 'confirmed') + '">' + esc((o.status || 'pending').replace(/_/g, ' ')) + '</span><span>' + payWord + '</span><strong>₹' + Number(rep ? (Number(o.amount_paise) || 0) / 100 : pay.full || 0).toLocaleString('en-IN') + '</strong></div>'
       + '<div class="op-dim">Ordered ' + esc(when(o.created_at)) + '</div>'
+      + (window.adminPayment?.html(o, kind, esc) || '')
       + (o.cancellation_reason && ENDED.indexOf(st) >= 0 ? '<div class="op-dim">Cancelled: ' + esc(o.cancellation_reason) + '</div>' : '')
       + (hasOpenCancelRequest(o) ? '<div class="op-err">Customer asked to cancel on ' + esc(when(o.cancellation_requested_at)) + (o.cancellation_request_note ? ': “' + esc(o.cancellation_request_note) + '”' : '') + '</div>' : '')
 
@@ -332,7 +333,7 @@
 
       + '<section><h4>Books</h4><div class="items-cell">' + itemsWithRefunds(o).map(itemLineHtml).join('') + '</div>'
       + orderMoneyBreakdownHtml(o, pay)
-      + (o.razorpay_payment_id ? '<div class="op-dim">Payment ' + esc(o.razorpay_payment_id) + '</div>' : '') + (refunded ? '<div class="op-big">' + refunded + '</div>' : '') + '</section>'
+      + (refunded ? '<div class="op-big">' + refunded + '</div>' : '') + '</section>'
 
       + '<section><h4>Delivery</h4>'
       + (o.tracking_id ? '<div>' + esc(o.courier_name || 'Courier') + ' · ' + (/^https?:/i.test(o.tracking_url || '') ? '<a href="' + esc(o.tracking_url) + '" target="_blank" rel="noopener">' + esc(o.tracking_id) + '</a>' : esc(o.tracking_id)) + '</div>' : '<div>Not shipped yet</div>')

@@ -1,0 +1,20 @@
+.payment-info {
+  margin-top:12px; padding:12px 14px; border-radius:12px; border:1px solid var(--line);
+  background:var(--soft,var(--bg)); color:var(--muted); font-size:max(14px,.86rem); line-height:1.4;
+}
+.payment-info .payment-route, .payment-info .payment-line {
+  display:flex; align-items:center; justify-content:space-between; gap:6px 12px;
+}
+.payment-info .payment-route { flex-wrap:wrap }
+.payment-info .payment-route strong { color:var(--accent); font-size:max(16px,.98rem) }
+.payment-info .payment-line { border-top:1px solid var(--line); margin-top:8px; padding-top:9px }
+.payment-info .payment-line>div { min-width:0 }
+.payment-info .payment-line code, .payment-info .payment-line span {
+  display:block; margin-top:3px; font-size:max(15px,.94rem); color:var(--ink); overflow-wrap:anywhere;
+}
+.payment-info .payment-line code { user-select:all; -webkit-user-select:all; font-family:ui-monospace,monospace }
+.payment-info button {
+  padding:7px 12px; min-height:40px; border-radius:9px; background:var(--surface);
+  border:1px solid var(--edge,var(--line-strong)); font:inherit; font-weight:650; color:var(--accent); cursor:pointer;
+}
+.payment-info button:hover { border-color:currentColor }

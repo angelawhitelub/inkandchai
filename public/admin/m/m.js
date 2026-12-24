@@ -179,6 +179,7 @@
   }
   function payPill(o) {
     if (isReplacement(o)) return '<span class="pill green">Replacement</span>';
+    if (window.adminPayment?.describe(o).pending) return '<span class="pill gold">Awaiting payment</span>';
     const k = payKind(o);
     if (k === 'partial') return '<span class="pill orange">10% + COD</span>';
     if (k === 'online_paid') return '<span class="pill green">Prepaid</span>';
@@ -493,7 +494,8 @@
         <div class="row between"><div>${statusPill(row.status)}</div><div>${payPill(row)}</div></div>
         <div style="font-size:2rem;font-weight:800;letter-spacing:-0.04em;margin-top:10px">${rupees(m.full)}</div>
         <div class="small muted">${esc(created)} · ${list.length} item${list.length === 1 ? '' : 's'}</div>
-        ${m.balance && m.paid ? `<div class="note" style="margin-top:12px">Paid ${rupees(m.paid)} online · courier collects <b>${rupees(m.balance)}</b></div>`
+        ${window.adminPayment?.html(row, payKind(row), esc) || ''}
+        ${window.adminPayment?.describe(row).pending || payKind(row) === 'prepaid_pending' ? '' : m.balance && m.paid ? `<div class="note" style="margin-top:12px">Paid ${rupees(m.paid)} online · courier collects <b>${rupees(m.balance)}</b></div>`
           : m.balance ? `<div class="note warn" style="margin-top:12px">Courier collects <b>${rupees(m.balance)}</b> on delivery</div>` : ''}
         ${row.cancellation_requested_at && !['cancelled', 'refunded', 'refund_pending'].includes(row.status) ? `<div class="note bad" style="margin-top:10px">Customer asked to cancel ${esc(ago(row.cancellation_requested_at))}${row.cancellation_request_note ? ` — “${esc(row.cancellation_request_note)}”` : ''}</div>` : ''}
         ${row.cancellation_reason ? `<div class="note bad" style="margin-top:10px">${esc(row.cancellation_reason)}</div>` : ''}
@@ -509,7 +511,7 @@
           const url = i.url || (i.slug ? `/product/${i.slug}/` : '');
           return `<a class="li" ${url ? `href="${esc(url)}" target="_blank" rel="noopener"` : ''}>
             ${i.img || i.image ? `<img src="${esc(i.img || i.image)}" alt="" loading="lazy">` : '<img alt="">'}
-            <div><div class="t clamp2">${esc(itemTitle(i))}</div><div class="q">${i.author ? esc(i.author) + ' · ' : ''}Qty ${itemQty(i)}${refundedCopies(o, i) ? ` · <b style="color:#d9534f">${refundedCopies(o, i) < itemQty(i) ? refundedCopies(o, i) + ' ' : ''}refunded, do not send</b>` : ''}</div></div>
+            <div><div class="t clamp2">${esc(itemTitle(i))}</div><div class="q">${i.author ? esc(i.author) + ' · ' : ''}Qty ${itemQty(i)}${refundedCopies(row, i) ? ` · <b style="color:#d9534f">${refundedCopies(row, i) < itemQty(i) ? refundedCopies(row, i) + ' ' : ''}refunded, do not send</b>` : ''}</div></div>
             <div class="p">${Number(i.price) ? rupees(Number(i.price) * itemQty(i)) : ''}</div></a>`;
         }).join('') || '<div class="muted small">No items recorded.</div>'}
         <div class="total-row"><span>Total</span><span>${rupees(m.full)}</span></div>
@@ -534,7 +536,6 @@
       <div class="section-title">Details</div>
       <div class="card"><dl class="kv">
         ${timeline.map(([k, t]) => `<dt>${k}</dt><dd>${esc(fmtDateTime(t))}</dd>`).join('')}
-        ${row.razorpay_payment_id ? `<dt>Payment id</dt><dd class="mono">${esc(row.razorpay_payment_id)}</dd>` : ''}
         ${row.refund_utr ? `<dt>Refund UTR</dt><dd class="mono">${esc(row.refund_utr)}</dd>` : ''}
         ${row.coupon_code ? `<dt>Coupon</dt><dd>${esc(row.coupon_code)}</dd>` : ''}
       </dl></div>
