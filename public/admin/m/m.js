@@ -926,7 +926,7 @@
         const ok = await confirmSheet({ title: 'Send this reply?', lead: `Emailed to ${esc(t.customer_email || 'the customer')}.`, ok: 'Send' });
         if (!ok) return;
         await busy(ev.currentTarget, async () => {
-          try { await api('admin-support-tickets', { method: 'POST', body: { action: 'reply', id, message } }); toast('Reply sent'); viewTicket(id); }
+          try { await api('admin-support-tickets', { method: 'POST', body: { action: 'reply', id: t.id, message } }); toast('Reply sent'); viewTicket(id); }
           catch (e) { if (!e.quiet) toast('Not sent: ' + e.message, true); }
         });
       };

@@ -276,7 +276,9 @@
     var wa = phone.length === 10 ? '91' + phone : phone;
     var payWord = rep ? (Number(o.amount_paise) ? 'Replacement' : 'Free replacement') : kind === 'partial' ? '10% paid + COD' : kind === 'online_paid' ? 'Paid online' : kind === 'prepaid_pending' ? 'Prepaid, awaiting payment' : 'Cash on delivery';
     var moved = ['delivered', 'shipped', 'out_for_delivery', 'rto', 'undelivered'].indexOf(st) >= 0;
-    var noCancel = cancelBlock(o), noRefund = refundBlock(o);
+    var may = staffCan;   // the owner's tick boxes for this login
+    var noCancel = cancelBlock(o) || (o.razorpay_payment_id && !may('refunds') ? 'Paid online: cancelling sends the money back, and your login cannot issue refunds' : '');
+    var noRefund = refundBlock(o);
     var noReplace = st === 'delivered' ? '' : 'Only after the order is delivered';
     var noReturn = moved ? '' : 'Only after the order has shipped';
     var noClone = !items.length ? 'No books are recorded on this order' : ['cancelled', 'refunded'].indexOf(st) >= 0 ? 'Already ' + st : '';
@@ -297,7 +299,8 @@
     }
     var statuses = [['confirmed', 'Confirmed'], ['shipped', 'Shipped (asks for tracking)'], ['out_for_delivery', 'Out for delivery'], ['delivered', 'Delivered']]
       .concat(rep ? [] : [['paid', 'Paid'], ['cod_pending', 'COD pending'], ['partial_cod_pending', 'Partial COD pending']])
-      .concat([['cancelled', 'Cancelled'], ['refunded', 'Refunded (label only, sends no money)']]);
+      .concat([['cancelled', 'Cancelled'], ['refunded', 'Refunded (label only, sends no money)']])
+      .filter(function (s) { return s[0] === 'cancelled' ? may('cancel_orders') : may('edit_orders') && (s[0] !== 'refunded' || may('refunds')); });
 
     b.innerHTML = err
       + '<div class="op-state"><span class="badge b-' + esc(o.status || 'confirmed') + '">' + esc((o.status || 'pending').replace(/_/g, ' ')) + '</span><span>' + payWord + '</span><strong>₹' + Number(rep ? (Number(o.amount_paise) || 0) / 100 : pay.full || 0).toLocaleString('en-IN') + '</strong></div>'
@@ -306,15 +309,15 @@
       + (hasOpenCancelRequest(o) ? '<div class="op-err">Customer asked to cancel on ' + esc(when(o.cancellation_requested_at)) + (o.cancellation_request_note ? ': “' + esc(o.cancellation_request_note) + '”' : '') + '</div>' : '')
 
       + '<section><div class="op-grid">'
-      + btn('✕ Cancel order', "updateStatus('" + row + "','cancelled')", { cls: 'op-red', why: noCancel, title: 'Asks for the reason, then tells the customer' })
-      + btn('💸 Refund', "openRefundModal('" + num + "'," + (Number(o.amount_paise) || 0) / 100 + ')', { cls: 'op-red', why: noRefund, title: 'Full or part refund: you choose the amount and confirm' })
-      + (owner ? btn('🎟️ Store credit', "issueStoreCreditUi('" + num + "')", { title: 'Give this customer a store-credit code: you choose the amount and confirm' }) : '')
-      + btn('📦 Replace book', "openReplacementModal('" + row + "')", { why: noReplace })
-      + btn('↩ Create return', "createReturnOrder('" + num + "', this)", { why: noReturn })
-      + btn('⧉ Clone order', "openCloneModal('" + row + "')", { why: noClone, title: 'Send it again as a new order. The book, address and phone can be changed' })
-      + btn('✏️ Edit details', "openEditOrderModal('" + row + "')", { title: 'Name, phone, email, address or books' })
+      + (!may('cancel_orders') ? '' : btn('✕ Cancel order', "updateStatus('" + row + "','cancelled')", { cls: 'op-red', why: noCancel, title: 'Asks for the reason, then tells the customer' }))
+      + (!may('refunds') ? '' : btn('💸 Refund', "openRefundModal('" + num + "'," + (Number(o.amount_paise) || 0) / 100 + ')', { cls: 'op-red', why: noRefund, title: 'Full or part refund: you choose the amount and confirm' }))
+      + (may('store_credit') ? btn('🎟️ Store credit', "issueStoreCreditUi('" + num + "')", { title: 'Give this customer a store-credit code: you choose the amount and confirm' }) : '')
+      + (may('replacements') ? btn('📦 Replace book', "openReplacementModal('" + row + "')", { why: noReplace }) : '')
+      + (may('returns') ? btn('↩ Create return', "createReturnOrder('" + num + "', this)", { why: noReturn }) : '')
+      + (!may('clone_orders') ? '' : btn('⧉ Clone order', "openCloneModal('" + row + "')", { why: noClone, title: 'Send it again as a new order. The book, address and phone can be changed' }))
+      + (may('edit_orders') ? btn('✏️ Edit details', "openEditOrderModal('" + row + "')", { title: 'Name, phone, email, address or books' }) : '')
       + btn('✉ Resend confirmation', "resendConfirmation('" + num + "', this)")
-      + '</div>' + why('Cancel', noCancel) + why('Refund', noRefund) + '</section>'
+      + '</div>' + why('Cancel', may('cancel_orders') ? noCancel : '') + why('Refund', may('refunds') ? noRefund : '') + '</section>'
 
       + (linked || copy || (rep && rep.original_order_id) ? '<section><h4>Linked orders</h4>'
         + (copy ? '<div>Copy of ' + esc(copy.from || copy.of || '') + (copy.by && copy.by !== 'admin' ? ' · made by ' + esc(copy.by) : '') + (copy.note ? ' · ' + esc(copy.note) : '') + '</div>'
@@ -337,10 +340,10 @@
       + (ship ? '<div class="op-grid">' + ship + '</div>' : '') + '</section>'
 
       + '<details id="opMore"' + (op.more ? ' open' : '') + '><summary>More actions</summary>'
-      + '<label class="op-dim" for="opStatus">Change status by hand</label><select id="opStatus" class="status-sel" onchange="updateStatus(\'' + row + '\', this.value)"><option value="">Choose…</option>'
-      + statuses.map(function (s) { return '<option value="' + s[0] + '">' + s[1] + '</option>'; }).join('') + '</select>'
+      + (!statuses.length ? '' : '<label class="op-dim" for="opStatus">Change status by hand</label><select id="opStatus" class="status-sel" onchange="updateStatus(\'' + row + '\', this.value)"><option value="">Choose…</option>'
+      + statuses.map(function (s) { return '<option value="' + s[0] + '">' + s[1] + '</option>'; }).join('') + '</select>')
       + '<div class="op-grid">'
-      + (!rep && kind !== 'partial' ? btn(kind === 'cod' ? 'Mark as prepaid' : 'Mark as COD', "togglePaymentType('" + row + "','" + (kind === 'cod' ? 'prepaid' : 'cod') + "', this)") : '')
+      + (!rep && kind !== 'partial' && may('edit_orders') ? btn(kind === 'cod' ? 'Mark as prepaid' : 'Mark as COD', "togglePaymentType('" + row + "','" + (kind === 'cod' ? 'prepaid' : 'cod') + "', this)") : '')
       + btn('🖨 Print item list', "printPicklist('" + row + "')")
       + (owner ? btn('🛒 Amazon', "amazonForOrderId('" + row + "', this)") : '')
       + (owner && ['refunded', 'partially_refunded'].indexOf(st) >= 0 && !o.refund_notified_at ? btn('💬 Send refund notice', "sendRefundNotice('" + num + "', this)") : '')

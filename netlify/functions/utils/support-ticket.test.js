@@ -140,11 +140,11 @@ test('a valid ticket is stored with 24h/48h deadlines and the owner and customer
 
   const owner = s.mails.find((m) => m.to === 'asfkhn234@gmail.com');
   assert.ok(owner, 'owner is emailed');
-  assert.match(owner.subject, new RegExp(t.ticket_no));
+  assert.match(owner.subject, new RegExp(`Order ${t.order_id}: new ticket ${t.ticket_no}`));
   assert.match(owner.html, /torn cover/);
   const cust = s.mails.find((m) => m.to === 'asha@example.com');
   assert.match(cust.html, /24–48 hours/);
-  assert.match(cust.subject, new RegExp(t.ticket_no));
+  assert.match(cust.subject, new RegExp(`^Order ${t.order_id}: .*${t.ticket_no}`));
 });
 
 test('the order id alone proves nothing: wrong contact and unknown order read the same and create nothing', async () => {
@@ -285,7 +285,7 @@ test('attach lists only files that really landed, with the right type and size',
   // The owner gets the small image attached.
   const mail = s.mails.find((m) => m.to === 'asfkhn234@gmail.com');
   assert.equal(mail.attachments.length, 1);
-  assert.match(mail.subject, /Evidence added/);
+  assert.match(mail.subject, /^📎 Order IC-[\w-]+: evidence added to TKT-/);
 });
 
 test('a key minted for another ticket is never attached', async () => {
@@ -359,7 +359,7 @@ test('closing needs a resolution, closes the ticket and sends the customer that 
   assert.equal(new Date(t.closed_at).getTime(), T0 + 5 * H);
   assert.equal(new Date(t.first_response_at).getTime(), T0 + 5 * H);
   const mail = s.mails.find((m) => m.to === 'asha@example.com');
-  assert.match(mail.subject, /closed/i);
+  assert.match(mail.subject, /^Order IC-[\w-]+: .*closed/i);
   assert.match(mail.html, /replacement copy/);
   assert.equal((await A.staffClose(s.deps, { id: t.id, resolution: 'again again again' })).status, 409);
 });
@@ -430,7 +430,7 @@ test('the sweep tells the customer once it is overdue, and the owner, and not tw
   const early = await A.runSlaSweep(s.deps);
   assert.deepEqual(early.delay_notices, []);
   assert.deepEqual(early.owner_nudges, [created.body.ticket_no]);
-  assert.match(s.mails[0].subject, /No reply yet/);
+  assert.match(s.mails[0].subject, /^⏳ Order IC-[\w-]+: no reply yet/);
   assert.equal(s.mails[0].to, 'asfkhn234@gmail.com');
 
   s.mails.length = 0;
@@ -677,7 +677,7 @@ test('a new ticket reaches the owner and the staff, each on their own; one failu
   s.deps.sendEmail = async (m) => { if (m.to === 'down@example.test') throw new Error('mail down'); return send(m); };
   const r = await A.createTicket(s.deps, valid());
   assert.equal(r.status, 200);
-  const alert = s.mails.filter((m) => /New ticket/.test(m.subject));
+  const alert = s.mails.filter((m) => /new ticket/i.test(m.subject));
   assert.deepEqual(alert.map((m) => m.to).sort(), [T.OWNER_EMAIL_DEFAULT, 'staff@example.test'].sort());
   assert.equal(alert[0].html, alert[1].html);
   // Later messages on the ticket stay with the owner.

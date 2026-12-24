@@ -131,7 +131,7 @@ test('the Worker gates only the public entry point, not cron or self-calls', () 
   const publicFetch = src.slice(fetchStart, scheduledStart);
   const fnBranch = publicFetch.slice(publicFetch.indexOf('if (url.pathname.startsWith(FN_PREFIX))'));
   const guardAt = fnBranch.indexOf('refuseAnonymousJobRun(name, request, JOB_NAMES)');
-  const runAt = fnBranch.indexOf('return runHandler(name, request, env, ctx)');
+  const runAt = fnBranch.indexOf('return runHandler(name, request, env, ctx, staff.access)');
   assert.ok(guardAt > 0 && guardAt < runAt, 'the guard must run before the handler on /.netlify/functions/*');
 
   // A scheduler enqueues its -background sibling through the patched fetch,

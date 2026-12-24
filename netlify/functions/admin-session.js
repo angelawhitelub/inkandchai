@@ -1,4 +1,5 @@
 const { getAdminPayload } = require('./utils/admin-auth');
+const { isStaff, permissionsOf } = require('./utils/staff-permissions');
 
 const HEADERS = {
   'Content-Type': 'application/json',
@@ -17,6 +18,7 @@ exports.handler = async (event) => {
   return {
     statusCode: 200,
     headers: HEADERS,
-    body: JSON.stringify({ ok: true, exp: payload.exp, sub: payload.sub, role: payload.role || 'owner' }),
+    body: JSON.stringify({ ok: true, exp: payload.exp, sub: payload.sub, role: payload.role || 'owner',
+      ...(isStaff(payload) ? { permissions: permissionsOf(payload, event) || undefined } : {}) }),
   };
 };

@@ -4,13 +4,13 @@
  *   GET  ?status=needs_reply|replied|active|waiting|closed|all&q=…   → { tickets, counts }
  *        needs_reply (default) = unresolved and no staff reply since the customer last wrote
  *        &counts=1 leaves the tickets out (the badge asks every 3 minutes)
- *   GET  ?id=<uuid>                              → { ticket, events, order }
+ *   GET  ?id=<uuid or TKT-XXXXXX>                → { ticket, events, order }
  *   GET  ?team=today|yesterday|7d|month|last_month → (owner) replies and resolved tickets per person
  *   GET  ?evidence=<uuid>&i=<n>                  → the n-th attached file, streamed
  *   POST { action:'reply',  id, message, status? }     emails the customer
  *   POST { action:'note',   id, body }                 internal, never shown to the customer
  *   POST { action:'status', id, status }               open | in_progress | waiting_customer
- *   POST { action:'close',  id, resolution, quiet? }   emails the customer the resolution; quiet (owner) sends nothing
+ *   POST { action:'close',  id, resolution, quiet? }   emails the customer the resolution; quiet (owner, or a login ticked for it) sends nothing
  *   POST { action:'reopen', id }
  *   POST { action:'suggest', id }                      AI draft for the latest customer message
  *   POST { action:'ai_settings', auto? }               read / (owner) set automatic replies
@@ -118,8 +118,9 @@ async function list(deps, q, now) {
   return json(200, { tickets: rows.map(({ message, ...t }) => ({ ...t, preview: String(message || '').slice(0, 140) })), counts, bucket: status });
 }
 
+// By row id, or by the ticket number in the page address (/admin/#tickets/TKT-XXXXXX).
 async function detail(deps, id, now) {
-  const { data: ticket, error } = await deps.db.from('support_tickets').select('*').eq('id', id).maybeSingle();
+  const { data: ticket, error } = await deps.db.from('support_tickets').select('*').eq(UUID.test(id) ? 'id' : 'ticket_no', id).maybeSingle();
   if (error) return json(500, { error: error.message });
   if (!ticket) return json(404, { error: 'Ticket not found' });
   const events = await A.loadEvents(deps, ticket.id);
@@ -226,8 +227,9 @@ async function handle(event, injected) {
         return await evidence(deps, q.evidence, Number(q.i));
       }
       if (q.id) {
-        if (!UUID.test(q.id)) return json(400, { error: 'Bad id' });
-        return await detail(deps, q.id, now);
+        const id = UUID.test(q.id) ? q.id : T.normTicketNo(q.id);
+        if (!id) return json(400, { error: 'Bad id' });
+        return await detail(deps, id, now);
       }
       if (q.team) {
         const p = getAdminPayload(event);
@@ -247,10 +249,6 @@ async function handle(event, injected) {
     if (body.action === 'suggest') return await suggest(deps, body, now);
     const run = { reply: A.staffReply, note: A.staffNote, status: A.staffSetStatus, close: A.staffClose, reopen: A.staffReopen }[body.action];
     if (!run) return json(400, { error: 'Unknown action' });
-    if (body.action === 'close' && body.quiet) {
-      const p = getAdminPayload(event);
-      if (p && p.role && p.role !== 'owner') return json(403, { error: 'Only the owner can close a ticket without telling the customer.' });
-    }
     const res = await run({ ...deps, by: Team.personOf(getAdminPayload(event)) }, body);
     return json(res.status, res.body);
   } catch (e) {

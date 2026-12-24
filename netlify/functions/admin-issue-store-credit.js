@@ -1,5 +1,5 @@
 /**
- * Netlify Function: admin-issue-store-credit   (admin, owner only)
+ * Netlify Function: admin-issue-store-credit   (admin: the owner, or a login ticked “Give store credit”)
  * POST /.netlify/functions/admin-issue-store-credit
  *   { order_id: "IC-…" or its last 5 letters, amount: 534, reason: "…",
  *     email: false, allow_another: false, dry_run = true }
@@ -20,7 +20,8 @@
  */
 
 const { createClient } = require('@supabase/supabase-js');
-const { requireAdmin } = require('./utils/admin-auth');
+const { requireAdmin, getAdminPayload } = require('./utils/admin-auth');
+const staffPermissions = require('./utils/staff-permissions');
 const { mintWalletCredit, refundBasePaise, WALLET_EXPIRY_DAYS } = require('./utils/return-refund');
 const { sendEmail } = require('./utils/email');
 
@@ -150,6 +151,14 @@ exports.handler = async (event) => {
   try {
     const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
     const { status, ...out } = await issueStoreCredit(supabase, body);
+    // The owner sees in Admin Access what employees gave.
+    const who = getAdminPayload(event);
+    if (out.issued && staffPermissions.isStaff(who)) {
+      await staffPermissions.logStaffCredit({
+        at: new Date().toISOString(), by: staffPermissions.normEmail(who.sub),
+        order_id: out.order_id, amount: out.value, code: out.code, reason: out.reason || '',
+      }).catch((e) => console.error('[admin-issue-store-credit] staff log:', e.message));
+    }
     return { statusCode: status, headers: CORS, body: JSON.stringify(out) };
   } catch (err) {
     console.error('admin-issue-store-credit:', err && err.message);

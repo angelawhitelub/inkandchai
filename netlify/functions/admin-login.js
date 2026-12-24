@@ -16,6 +16,7 @@ const crypto = require('crypto');
 const { createClient } = require('@supabase/supabase-js');
 const { TOKEN_TTL_MS, ADMIN_COOKIE_NAME, signAdminToken } = require('./utils/admin-auth');
 const { verifyPassword: verifyStaffPassword } = require('./utils/staff-password');
+const staffPermissions = require('./utils/staff-permissions');
 
 const REMEMBER_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -89,6 +90,10 @@ exports.handler = async (event) => {
   try { adminToken = signAdminToken({ sub: `email:${email}`, role, ttlMs }); }
   catch (e) { return { statusCode: 503, headers: CORS, body: JSON.stringify({ error: e.message }) }; }
 
+  // Only what the page shows or hides; every function checks again for itself.
+  const permissions = role === 'owner' ? undefined
+    : staffPermissions.effective((await staffPermissions.readAll().catch(() => ({})))[email]);
+
   const cookie = [
     `${ADMIN_COOKIE_NAME}=${adminToken}`,
     'Path=/',
@@ -104,6 +109,6 @@ exports.handler = async (event) => {
     // adminKey is the same value the caller sent — we don't echo it back; the
     // SPA already has the password in memory if it needs the legacy fallback.
     // (Returning it adds zero security on top, and one more place it can leak.)
-    body: JSON.stringify({ ok: true, adminToken, expiresAt, email, role }),
+    body: JSON.stringify({ ok: true, adminToken, expiresAt, email, role, permissions }),
   };
 };

@@ -18,7 +18,7 @@ const { isReplacementOrder } = require('./utils/replacement-order');
 const { sendWhatsApp } = require('./utils/whatsapp');
 
 const { sendEmail } = require('./utils/email');
-const { requireAdmin } = require('./utils/admin-auth');
+const { requireAdmin, staffMay } = require('./utils/admin-auth');
 const { cancelCourierShipment, recordCourierCancel } = require('./utils/courier-shipment-cancel');
 const { cancelNimbusOrderForGood, withNimbus } = require('./utils/nimbuspost-order-cancel');
 const { clearXbQueueRows } = require('./utils/xb-queue-clear');
@@ -121,6 +121,12 @@ exports.handler = async (event) => {
 
     if (fetchErr) throw fetchErr;
     if (!previousOrder) return { statusCode: 404, headers: CORS, body: JSON.stringify({ error: 'Order not found' }) };
+
+    // Cancelling an order that was paid online pays the customer back, so an
+    // employee without “Issue refunds” cannot reach the money this way either.
+    if (status === 'cancelled' && previousOrder.razorpay_payment_id && !staffMay(event, 'refunds')) {
+      return { statusCode: 403, headers: CORS, body: JSON.stringify({ error: 'This order was paid online, so cancelling it sends the money back. Your login cannot issue refunds: please ask the owner.' }) };
+    }
 
     // Payment-state labels are not valid lifecycle states for replacements.
     // Keeping them out also prevents the admin UI from losing its edit/refund

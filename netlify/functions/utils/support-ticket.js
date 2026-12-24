@@ -115,6 +115,9 @@ const ENQUIRY_PREFIX = 'ENQ-';
 const enquiryOrderId = (ticketNo) => `${ENQUIRY_PREFIX}${ticketNo}`;
 const isEnquiry = (t) => String((t && t.order_id) || '').startsWith(ENQUIRY_PREFIX);
 const orderOf = (t) => (isEnquiry(t) ? 'No order (general enquiry)' : t.order_id);
+// Every ticket email starts its subject with the order (owner, 24 Dec 2026);
+// a contact-page ticket has no order, so there the wording stands alone.
+const subjectFor = (t, withOrder, alone) => (isEnquiry(t) || !t.order_id ? alone : `Order ${t.order_id}: ${withOrder}`);
 
 const norm = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, '');
 
@@ -319,7 +322,7 @@ const firstName = (t) => esc(String(t.customer_name || '').trim().split(/\s+/)[0
 
 function customerConfirmation(t) {
   return {
-    subject: `We've got your request — ticket ${t.ticket_no}`,
+    subject: subjectFor(t, `we've got your request (ticket ${t.ticket_no})`, `We've got your request — ticket ${t.ticket_no}`),
     html: shell('We\'ve received your request', [
       p(`Hi ${firstName(t)}, thank you for telling us. Your ticket is open and our team will look into it.`),
       box([['Ticket', `<strong style="color:#c9a84c;">${esc(t.ticket_no)}</strong>`], ['Order', esc(orderOf(t))], ['Topic', esc((CATEGORY_BY_ID[t.category] || {}).label || '')],
@@ -334,7 +337,7 @@ function customerConfirmation(t) {
 
 function customerReply(t, message) {
   return {
-    subject: `Update on your ticket ${t.ticket_no}`,
+    subject: subjectFor(t, `update on your ticket ${t.ticket_no}`, `Update on your ticket ${t.ticket_no}`),
     html: shell('We\'ve replied to your ticket', [
       p(`Hi ${firstName(t)}, our team has written back on ticket <strong style="color:#c9a84c;">${esc(t.ticket_no)}</strong>:`),
       quote(message),
@@ -349,7 +352,7 @@ function customerReply(t, message) {
 function customerDelay(t, now = Date.now()) {
   const hrs = Math.max(1, Math.round((now - (ms(t.created_at) || now)) / HOUR));
   return {
-    subject: `Your ticket ${t.ticket_no} is taking longer than expected`,
+    subject: subjectFor(t, `your ticket ${t.ticket_no} is taking longer than expected`, `Your ticket ${t.ticket_no} is taking longer than expected`),
     html: shell('This is taking longer than we promised', [
       p(`Hi ${firstName(t)}, we told you ticket <strong style="color:#c9a84c;">${esc(t.ticket_no)}</strong> would be resolved within 24–48 hours. It has been about ${hrs} hours, and we have not finished — we are sorry for the wait.`),
       p('It is still being worked on and has been flagged to the owner. You do not need to do anything; we will message you as soon as it is resolved.'),
@@ -362,7 +365,7 @@ function customerDelay(t, now = Date.now()) {
 
 function customerClosed(t) {
   return {
-    subject: `Resolved — ticket ${t.ticket_no} is closed`,
+    subject: subjectFor(t, `resolved, ticket ${t.ticket_no} is closed`, `Resolved — ticket ${t.ticket_no} is closed`),
     html: shell('Your ticket is resolved', [
       p(`Hi ${firstName(t)}, we have closed ticket <strong style="color:#c9a84c;">${esc(t.ticket_no)}</strong>. Here is what we did:`),
       quote(t.resolution || 'Resolved.'),
@@ -372,14 +375,15 @@ function customerClosed(t) {
   };
 }
 
-function ownerAdminUrl() { return `${SITE}/admin/#tickets`; }
+// Opens that ticket, not just the list.
+function ownerAdminUrl(t) { return `${SITE}/admin/#tickets/${encodeURIComponent(t.ticket_no)}`; }
 
 function ownerNewTicket(t, order) {
   const items = Array.isArray(order && order.cart_items)
     ? order.cart_items.filter((i) => i && i.title).map((i) => `${esc(i.title)} ×${esc(i.qty || 1)}`).join('<br/>') : '';
   const paid = order && order.razorpay_payment_id ? 'Prepaid' : 'COD / unpaid';
   return {
-    subject: `🎫 ${t.priority === 'high' ? '[HIGH] ' : ''}New ticket ${t.ticket_no} — ${(CATEGORY_BY_ID[t.category] || {}).label || t.category} (${orderOf(t)})`,
+    subject: `🎫 ${t.priority === 'high' ? '[HIGH] ' : ''}${subjectFor(t, 'new', 'New')} ticket ${t.ticket_no} — ${(CATEGORY_BY_ID[t.category] || {}).label || t.category}${isEnquiry(t) ? ` (${orderOf(t)})` : ''}`,
     html: shell(`New support ticket ${esc(t.ticket_no)}`, [
       box([
         ['Customer', `${esc(t.customer_name || '—')}<br/>${esc(t.customer_email || '')}<br/>${esc(t.customer_phone || '')}`],
@@ -392,30 +396,30 @@ function ownerNewTicket(t, order) {
         ['Resolve by', esc(fmtWhen(t.due_at))],
       ]),
       quote(t.message),
-      button(ownerAdminUrl(), 'Open in admin'),
+      button(ownerAdminUrl(t), 'Open in admin'),
     ].join('')),
   };
 }
 
 function ownerEvidence(t, extra) {
   return {
-    subject: `📎 Evidence added to ${t.ticket_no} (${orderOf(t)})`,
+    subject: `📎 ${subjectFor(t, 'evidence', 'Evidence')} added to ${t.ticket_no}`,
     html: shell(`Evidence added to ${esc(t.ticket_no)}`, [
       p(`${esc(t.customer_name || 'The customer')} attached ${extra.files.length} file(s) to ticket ${esc(t.ticket_no)} (order ${esc(orderOf(t))}).`),
       `<ul style="color:#cfc4b2;font-size:13.5px;line-height:1.8;">${extra.files.map((f) => `<li>${esc(f.name)} <span style="color:#a09080;">(${esc(evidenceKind(f.type))}, ${(f.size / 1048576).toFixed(1)} MB${f.attached ? ', attached to this email' : ''})</span></li>`).join('')}</ul>`,
       p('Images that fit are attached; videos and large files open from the ticket in admin.'),
-      button(ownerAdminUrl(), 'Open in admin'),
+      button(ownerAdminUrl(t), 'Open in admin'),
     ].join('')),
   };
 }
 
 function ownerCustomerReply(t, message, files = []) {
   return {
-    subject: `💬 Customer replied on ${t.ticket_no} (${orderOf(t)})${t.status === 'closed' ? ' — REOPENED' : ''}`,
+    subject: `💬 ${subjectFor(t, 'customer', 'Customer')} replied on ${t.ticket_no}${t.status === 'closed' ? ' — REOPENED' : ''}`,
     html: shell(`${esc(t.customer_name || 'Customer')} replied on ${esc(t.ticket_no)}`, [
       quote(message),
       files.length ? p(`${files.length} file(s) attached — see them in admin.`) : '',
-      button(ownerAdminUrl(), 'Open in admin'),
+      button(ownerAdminUrl(t), 'Open in admin'),
     ].join('')),
   };
 }
@@ -423,23 +427,23 @@ function ownerCustomerReply(t, message, files = []) {
 function ownerOverdue(t, now = Date.now()) {
   const hrs = Math.round((now - (ms(t.created_at) || now)) / HOUR);
   return {
-    subject: `⏰ OVERDUE ticket ${t.ticket_no} — ${hrs}h open (${orderOf(t)})`,
+    subject: `⏰ ${subjectFor(t, 'OVERDUE', 'OVERDUE')} ticket ${t.ticket_no} — ${hrs}h open`,
     html: shell(`Ticket ${esc(t.ticket_no)} is past its 48-hour target`, [
       p(`The customer has been told it is taking longer than expected. It has been open about <strong>${hrs} hours</strong>.`),
       box([['Customer', esc(t.customer_name || t.customer_email || t.customer_phone || '')], ['Order', esc(orderOf(t))], ['Topic', esc((CATEGORY_BY_ID[t.category] || {}).label || '')], ['Status', esc(STATUS_LABEL[t.status] || t.status)]]),
       quote(t.message),
-      button(ownerAdminUrl(), 'Resolve it now'),
+      button(ownerAdminUrl(t), 'Resolve it now'),
     ].join('')),
   };
 }
 
 function ownerNudge(t) {
   return {
-    subject: `⏳ No reply yet on ${t.ticket_no} — 24h target passed (${orderOf(t)})`,
+    subject: `⏳ ${subjectFor(t, 'no', 'No')} reply yet on ${t.ticket_no} — 24h target passed`,
     html: shell(`Nobody has answered ${esc(t.ticket_no)} yet`, [
       p('This ticket was promised a first reply within 24 hours, and none has been sent.'),
       quote(t.message),
-      button(ownerAdminUrl(), 'Reply now'),
+      button(ownerAdminUrl(t), 'Reply now'),
     ].join('')),
   };
 }

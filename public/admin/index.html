@@ -10,7 +10,10 @@
     try {
       if (/[?&]desktop=1\b/.test(location.search)) { sessionStorage.setItem('iac_admin_desktop', '1'); return; }
       if (sessionStorage.getItem('iac_admin_desktop') === '1') return;
-      if (window.matchMedia('(max-width: 760px) and (pointer: coarse)').matches) location.replace('/admin/m/');
+      if (window.matchMedia('(max-width: 760px) and (pointer: coarse)').matches) {
+        var tk = /^#tickets\/([\w-]+)/.exec(location.hash);   // a ticket link from an email
+        location.replace('/admin/m/' + (tk ? '#/ticket/' + tk[1] : ''));
+      }
     } catch (e) {}
   })();
 </script>
@@ -3093,6 +3096,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
     </div>
     <div id="tkAiBar" style="display:none;font-size:0.86rem;color:var(--cream-dim);margin-bottom:0.7rem;border:1px solid var(--border);border-radius:10px;padding:.55rem .8rem;"></div>
     <div id="tkMsg" style="font-size:0.88rem;color:var(--cream-dim);margin-bottom:0.7rem;"></div>
+    <style>#tab-tickets.tk-one > :not(#tkDetail) { display:none !important; }</style>
     <div id="tkList"></div>
     <div id="tkDetail" style="display:none;"></div>
   </div><!-- /tab-tickets -->
@@ -3185,7 +3189,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
     <div class="abandoned-head">
       <div>
         <h2>🔐 Limited Admin Access</h2>
-        <p>Create customer care logins. Staff see Orders, Replacements, Missing Books, Returns, Tickets, Not Picked Up, Bot Inbox, Recover and Reels: they can update and cancel orders, fix addresses, handle returns and replacements, answer tickets and WhatsApp, and <strong>issue refunds</strong>. They cannot export the order list, manage products, prices, coupons, bots, shipping rules, couriers' bulk tools, marketing broadcasts or other admin users.</p>
+        <p>Create customer care logins. Staff see Orders, Replacements, Missing Books, Returns, Tickets, Not Picked Up, Bot Inbox, Recover and Reels: they can update and cancel orders, fix addresses, handle returns and replacements, answer tickets and WhatsApp, and <strong>issue refunds</strong>. Use the tick boxes below to choose what each person may do. They cannot export the order list, manage products, prices, coupons, bots, shipping rules, couriers' bulk tools, marketing broadcasts or other admin users.</p>
         <p class="hint">Staff sessions last 8 hours. Disabling a login or resetting its password signs it out everywhere within about a minute. Staff should replace the temporary password with 🔑 Change password after their first sign-in.</p>
       </div>
       <div class="mini-actions"><button class="btn-outline" onclick="loadAdminUsers()">↻ Refresh</button></div>
@@ -3196,6 +3200,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
       <div style="display:flex;gap:.7rem;align-items:center;flex-wrap:wrap;margin-top:.8rem;"><button class="btn-gold" onclick="saveAdminUser()">＋ Grant Support Access</button><span id="adminUsersMsg" class="hint"></span></div>
     </div>
     <div class="tbl-wrap" style="box-shadow:none;"><table class="mini-table"><thead><tr><th>Email</th><th>Role</th><th>Status</th><th>Created</th><th>Action</th></tr></thead><tbody id="adminUsersBody"></tbody></table></div>
+    <div id="staffPermsBox"></div>
     <div class="lead-empty" id="adminUsersEmpty" style="display:none;">No limited admin accounts yet.</div>
   </section>
   <section class="abandoned-panel" style="margin-top:1rem;">
@@ -5680,13 +5685,37 @@ function tkSortChanged() {
 let tkListTurn = 0, tkOpenTurn = 0;   // only the latest request may draw
 let tkListAt = 0;                     // when the list on screen was read; 0 = out of date
 
-// Back to the list already on screen at once; read it again behind it when it is old.
+// Every ticket has its own address, /admin/#tickets/TKT-XXXXXX, so the browser's
+// Back key returns to the list and a link opens that ticket (owner, 24 Dec 2026).
+let tkOpenNo = '';                    // ticket number on screen
+let tkListScroll = 0;                 // where the list was when a ticket was opened
+// An open ticket is a page of its own: the filters and boxes above the list step aside.
+function tkOnePage(on) { document.getElementById('tab-tickets').classList.toggle('tk-one', on); }
+function tkHref(no) { return '/admin/#tickets/' + encodeURIComponent(no || ''); }
+function tkClick(e, no) {
+  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) { if (!e.target.closest('a')) window.open(tkHref(no), '_blank'); return true; }
+  e.preventDefault();
+  e.stopPropagation();
+  openTicket(no);
+  return false;
+}
+
+// "← All tickets": the same as the Back key when the list is what is behind this ticket.
 function tkBack() {
+  if (history.state && history.state.tkFromList) { history.back(); return; }
+  if (location.hash !== '#tickets') history.pushState(null, '', '/admin/#tickets');
+  tkShowList();
+}
+
+// Back to the list already on screen at once; read it again behind it when it is old.
+function tkShowList() {
   if (!tkLoaded) { loadTickets(); return; }
-  tkOpenId = null;
+  tkOpenId = null; tkOpenNo = '';
   tkOpenTurn += 1;
+  tkOnePage(false);
   document.getElementById('tkDetail').style.display = 'none';
   document.getElementById('tkList').style.display = '';
+  if (tkListScroll) window.scrollTo(0, tkListScroll);
   if (Date.now() - tkListAt > 120000) loadTickets({ keep: true });
 }
 
@@ -5716,7 +5745,7 @@ function tkTeamHtml(d, label) {
     + d.people.map((p) => '<tr><td style="' + td + '">' + esc(tkPerson(p.by)) + '</td><td style="' + td + 'font-weight:700;">' + p.resolved + '</td><td style="' + td + '">' + p.came_back + '</td><td style="' + td + '">' + p.replies + '</td></tr>').join('') + '</tbody></table>'
     + d.people.filter((p) => p.tickets.length || p.days.length > 1).map((p) => '<details style="margin-top:.4rem;"><summary style="cursor:pointer;">' + esc(tkPerson(p.by)) + ': ' + (p.days.length > 1 ? 'day by day and ' : '') + 'tickets resolved</summary>'
       + (p.days.length > 1 ? '<div style="margin:.4rem 0;line-height:1.7;">' + p.days.map((x) => '<div>' + esc(day(x.day)) + ': <strong>' + x.resolved + '</strong> resolved, ' + x.replies + ' ' + (x.replies === 1 ? 'reply' : 'replies') + '</div>').join('') + '</div>' : '')
-      + p.tickets.map((t) => '<div style="margin:.35rem 0;"><a href="#" onclick="openTicket(\'' + esc(t.id) + '\');return false;" style="color:var(--gold);">' + esc(t.ticket_no) + '</a> · ' + esc(t.category_label || '') + ' · ' + esc(tkWhen(t.closed_at)) + '<div style="' + small + '">' + esc(t.resolution) + '</div></div>').join('') + '</details>').join('')
+      + p.tickets.map((t) => '<div style="margin:.35rem 0;"><a href="' + esc(tkHref(t.ticket_no)) + '" onclick="return tkClick(event,\'' + esc(t.ticket_no) + '\')" style="color:var(--gold);">' + esc(t.ticket_no) + '</a> · ' + esc(t.category_label || '') + ' · ' + esc(tkWhen(t.closed_at)) + '<div style="' + small + '">' + esc(t.resolution) + '</div></div>').join('') + '</details>').join('')
     + foot;
 }
 
@@ -5727,8 +5756,11 @@ async function loadTickets({ keep = false } = {}) {
   if (!list) return;
   tkLoadTeam();
   const turn = ++tkListTurn;
+  // A filter, search or Reload pressed while a ticket is open: the list gets its address back.
+  if (tkOpenId && location.hash.startsWith('#tickets/')) history.pushState(null, '', '/admin/#tickets');
   tkOpenTurn += 1;
-  tkOpenId = null;
+  tkOpenId = null; tkOpenNo = ''; if (!keep) tkListScroll = 0;
+  tkOnePage(false);
   document.getElementById('tkDetail').style.display = 'none';
   list.style.display = '';
   const status = document.getElementById('tkStatus').value;
@@ -5782,9 +5814,9 @@ function renderTicketList() {
   {
     list.innerHTML = rows.map(function (t) {
       const border = t.overdue ? 'rgba(224,96,96,.55)' : t.status === 'open' && !t.first_response_at ? 'rgba(224,176,96,.45)' : 'var(--border)';
-      return '<div class="tk-card" onclick="openTicket(\'' + esc(t.id) + '\')" style="cursor:pointer;border:1px solid ' + border + ';border-radius:12px;padding:.8rem 1rem;margin-bottom:.6rem;">'
+      return '<div class="tk-card" onclick="tkClick(event,\'' + esc(t.ticket_no) + '\')" style="cursor:pointer;border:1px solid ' + border + ';border-radius:12px;padding:.8rem 1rem;margin-bottom:.6rem;">'
         + '<div style="display:flex;justify-content:space-between;gap:.8rem;flex-wrap:wrap;align-items:center;">'
-        +   '<div style="font-size:0.95rem;"><strong style="color:var(--gold);">' + esc(t.ticket_no) + '</strong> · ' + esc(tkOrderLabel(t)) + ' · ' + esc(t.customer_name || t.customer_email || t.customer_phone || '')
+        +   '<div style="font-size:0.95rem;"><a href="' + esc(tkHref(t.ticket_no)) + '" onclick="return tkClick(event,\'' + esc(t.ticket_no) + '\')" style="color:var(--gold);font-weight:700;text-decoration:none;">' + esc(t.ticket_no) + '</a> · ' + esc(tkOrderLabel(t)) + ' · ' + esc(t.customer_name || t.customer_email || t.customer_phone || '')
         +     (t.evidence_count ? ' · 📎 ' + t.evidence_count : '') + '</div>'
         +   '<div style="display:flex;gap:.4rem;align-items:center;flex-wrap:wrap;">'
         +     (t.priority === 'high' ? tkChip('high priority', '#e06060') : '')
@@ -5803,14 +5835,24 @@ function renderTicketList() {
   }
 }
 
-// Shows what the list already knows at once; the conversation follows.
-async function openTicket(id, note) {
+// By ticket number or row id. Shows what the list already knows at once; the conversation follows.
+async function openTicket(key, note) {
   const box = document.getElementById('tkDetail');
   const turn = ++tkOpenTurn;
-  tkOpenId = id;
+  const t = (tkLoaded || []).find((x) => x.id === key || x.ticket_no === key);
+  const id = t ? t.id : key;
+  const no = t ? t.ticket_no : /^TKT-/.test(key) ? key : tkOpenNo;
+  if (no && location.hash !== '#tickets/' + no) {
+    const fromList = location.hash === '#tickets';
+    if (fromList) tkListScroll = window.scrollY;
+    history.pushState({ tkFromList: fromList }, '', tkHref(no));
+  }
+  const another = tkOpenId !== id;
+  tkOpenId = id; tkOpenNo = no;
+  tkOnePage(true);
   document.getElementById('tkList').style.display = 'none';
   box.style.display = '';
-  const t = (tkLoaded || []).find((x) => x.id === id);
+  if (another) window.scrollTo(0, 0);
   box.innerHTML = '<button class="btn-outline" onclick="tkBack()" style="margin-bottom:.8rem;">← All tickets</button>'
     + (note ? '<div style="color:#6dbf6d;font-size:0.98rem;margin-bottom:.6rem;">' + esc(note) + '</div>' : '')
     + (t ? '<div class="tk-card" style="border:1px solid var(--border);border-radius:14px;padding:1.1rem 1.2rem;margin-bottom:.8rem;">'
@@ -5824,7 +5866,10 @@ async function openTicket(id, note) {
     const data = await tkGet(TK_API + '?id=' + encodeURIComponent(id), {
       onSlow: () => { if (turn === tkOpenTurn) line.textContent = 'The connection is slow. Asking again…'; },
     });
-    if (turn === tkOpenTurn) renderTicketDetail(data);
+    if (turn !== tkOpenTurn) return;
+    // Opened by its number (a link): the actions need the row id.
+    if (data.ticket) { tkOpenId = data.ticket.id; tkOpenNo = data.ticket.ticket_no; }
+    renderTicketDetail(data);
   } catch (e) {
     if (turn !== tkOpenTurn) return;
     line.innerHTML = '<span style="color:#e06060;">Could not load the conversation: ' + esc(e.message) + '</span> <button class="btn-outline" onclick="openTicket(tkOpenId)">Try again</button>';
@@ -5910,7 +5955,7 @@ function renderTicketDetail(d) {
         +   '</div>'
         +   '<div style="margin-top:1rem;border-top:1px solid var(--border);padding-top:.9rem;"><div style="font-size:0.81rem;font-weight:700;color:#5d9b55;margin-bottom:.3rem;">Resolve &amp; close — this text is sent to the customer</div>'
         +     '<textarea id="tkResolution" rows="3" style="' + inputCss + '" placeholder="What was done to fix it (e.g. replacement dispatched, AWB …; refund of ₹… initiated)"></textarea>'
-        +     (adminRole === 'owner' ? '<label style="display:flex;gap:.45rem;align-items:center;margin-top:.45rem;font-size:0.9rem;cursor:pointer;"><input type="checkbox" id="tkQuiet"/> Close without a message (no email or WhatsApp)</label>' : '')
+        +     (staffCan('close_quietly') ? '<label style="display:flex;gap:.45rem;align-items:center;margin-top:.45rem;font-size:0.9rem;cursor:pointer;"><input type="checkbox" id="tkQuiet"/> Close without a message (no email or WhatsApp)</label>' : '')
         +     '<button class="btn-green" style="margin-top:.5rem;" onclick="tkClose(this)">✅ Resolve &amp; close ticket</button></div>')
     + '</div>';
   box.querySelectorAll('.tk-ev[data-type^="image/"]').forEach(function (n) { tkPreviewEvidence(n); });
@@ -7454,6 +7499,13 @@ let adminToken    = '';   // signed, time-bounded admin session token (preferred
 let adminTokenExp = 0;    // absolute ms epoch when the token expires
 let adminCookieSession = false; // HttpOnly remembered-browser session
 let adminRole = 'owner';
+let adminPerms = null;    // an employee's tick boxes (Admin Access); the server checks them again
+// May this login do it? Ids are in netlify/functions/utils/staff-permissions.js.
+// Not known yet (a session from before this): show what was always there; the server still decides.
+function staffCan(id) {
+  if (adminRole === 'owner') return true;
+  return adminPerms ? !!adminPerms[id] : id !== 'store_credit' && id !== 'close_quietly';
+}
 let adminIdleTimer = null;
 const ADMIN_TOKEN_TTL_MS = 8 * 60 * 60 * 1000;  // mirrors server-side default
 const MAX_TIMER_MS       = 2_147_483_647;          // browser setTimeout maximum (~24.8 days)
@@ -7467,17 +7519,17 @@ function restoreAdminSession() {
     if (!raw) return;
     const s = JSON.parse(raw);
     if (s && s.token && s.exp && Date.now() < s.exp) {
-      adminToken = s.token; adminTokenExp = s.exp; adminRole = s.role || 'owner';
+      adminToken = s.token; adminTokenExp = s.exp; adminRole = s.role || 'owner'; adminPerms = s.permissions || null;
     } else {
       sessionStorage.removeItem(ADMIN_TOKEN_KEY);
     }
   } catch {}
 }
 function saveAdminSession() {
-  try { sessionStorage.setItem(ADMIN_TOKEN_KEY, JSON.stringify({ token: adminToken, exp: adminTokenExp, role: adminRole })); } catch {}
+  try { sessionStorage.setItem(ADMIN_TOKEN_KEY, JSON.stringify({ token: adminToken, exp: adminTokenExp, role: adminRole, permissions: adminPerms })); } catch {}
 }
 function clearAdminSession() {
-  adminKey = ''; adminToken = ''; adminTokenExp = 0; adminCookieSession = false; adminRole = 'owner';
+  adminKey = ''; adminToken = ''; adminTokenExp = 0; adminCookieSession = false; adminRole = 'owner'; adminPerms = null;
   try { sessionStorage.removeItem(ADMIN_TOKEN_KEY); } catch {}
   if (adminIdleTimer) { clearTimeout(adminIdleTimer); adminIdleTimer = null; }
 }
@@ -7777,6 +7829,7 @@ async function doLogin() {
     adminToken = data.adminToken;
     adminTokenExp = Number(data.expiresAt) || (Date.now() + ADMIN_TOKEN_TTL_MS);
     adminRole = data.role || 'owner';
+    adminPerms = data.permissions || null;
     adminCookieSession = true;
     saveAdminSession();
     scheduleAutoLogout();
@@ -7918,6 +7971,7 @@ async function restoreAdminCookieSession() {
     adminCookieSession = true;
     adminTokenExp = Number(data.exp);
     adminRole = data.role || 'owner';
+    adminPerms = data.permissions || null;
     scheduleAutoLogout();
     fetchOrders(true);
     return true;
@@ -10582,6 +10636,7 @@ async function updateStatus(id, status) {
     }
   } catch (err) {
     alert('Could not update status: ' + err.message);
+    applyFilters();   // the select goes back to what the order really is
   }
 }
 
@@ -22833,7 +22888,7 @@ let adminTabInitialized = false;
 
 function activeAdminTabName() {
   return document.querySelector('.admin-tab.active')?.dataset.tab
-    || location.hash.replace('#', '').split('?')[0]
+    || location.hash.replace('#', '').split(/[?/]/)[0]
     || 'orders';
 }
 
@@ -22874,15 +22929,61 @@ function renderOrderDerivedPanels() {
 // the support role in utils/admin-auth STAFF_ENDPOINT_PERMISSIONS.
 const STAFF_TABS = new Set(['orders','replacements','missingbooks','returns','tickets','notpicked','botinbox','recover','reels']);
 
+// Tabs that go with one of the owner's tick boxes.
+const STAFF_TAB_NEEDS = { tickets: 'tickets', botinbox: 'bot_inbox', reels: 'reels', returns: 'returns' };
+function staffTabOpen(tab) {
+  if (adminRole === 'owner') return true;
+  return STAFF_TABS.has(tab) && (!STAFF_TAB_NEEDS[tab] || staffCan(STAFF_TAB_NEEDS[tab]));
+}
+
+// Buttons hidden from an employee whose box is not ticked (by the function the
+// button calls). Only tidiness: every endpoint refuses them as well.
+const STAFF_BUTTONS = {
+  refunds: ['openRefundModal', 'npuRefund', 'cancelNotPickedOne', 'cancelNotPickedSelected', 'forceRetryRefund', 'retryFailedRefunds', 'backfillRefundUtrs',
+    'refundReturnPhonePe', 'markReturnRefunded', 'refundMissingInsteadOfReplacement', 'cancelReplacementWithRefund', 'mbAskForUpi', 'mbSaveUpi', 'mbRefundSent', 'mbMarkPaid'],
+  store_credit: ['issueStoreCreditUi'],
+  replacements: ['openReplacementModal', 'openReplacementItemsEditor'],
+  clone_orders: ['openCloneModal'],
+  returns: ['createReturnOrder'],
+  cancel_orders: ['cancelNotPickedOne', 'cancelNotPickedSelected', 'cancelReplacementWithRefund'],
+  edit_orders: ['openEditOrderModal', 'iacFixAddress', 'togglePaymentType', 'reshipVoided'],
+};
+function applyStaffButtons() {
+  let css = document.getElementById('staffButtonsCss');
+  if (!css) { css = document.createElement('style'); css.id = 'staffButtonsCss'; document.head.appendChild(css); }
+  if (adminRole === 'owner') { css.textContent = ''; return; }
+  const hide = Object.keys(STAFF_BUTTONS).filter((id) => !staffCan(id)).flatMap((id) => STAFF_BUTTONS[id].map((fn) => `[onclick*="${fn}("]`));
+  if (!staffCan('refunds') && !staffCan('store_credit')) hide.push('[onclick*="issueReturnCredit("]');
+  if (!staffCan('cancel_orders')) hide.push('.status-sel option[value="cancelled"]');
+  css.textContent = hide.length ? hide.join(',') + '{display:none!important}' : '';
+}
+
+// The owner may change the boxes while an employee is signed in: ask again every few minutes.
+let staffPermsTimer = null;
+async function refreshStaffPerms() {
+  if (adminRole === 'owner') return;
+  try {
+    const res = await adminFetch('/.netlify/functions/admin-session', { cache: 'no-store' });
+    const d = await res.json();
+    if (!res.ok || !d.permissions || JSON.stringify(d.permissions) === JSON.stringify(adminPerms)) return;
+    adminPerms = d.permissions;
+    if (adminToken) saveAdminSession();
+    applyRoleVisibility();
+    if (!staffTabOpen(activeAdminTabName())) switchTab('orders');
+  } catch {}
+}
+
 function applyRoleVisibility() {
   const limited = adminRole !== 'owner';
   document.body.classList.toggle('staff-view', limited);
+  applyStaffButtons();
+  if (limited && !staffPermsTimer) { staffPermsTimer = setInterval(refreshStaffPerms, 180000); refreshStaffPerms(); }
   if (typeof updateStats === 'function' && typeof allOrders !== 'undefined' && allOrders.length) { try { updateStats({ light: true }); } catch {} }
   document.querySelectorAll('.owner-only').forEach(el => { el.style.display = limited ? 'none' : ''; });
   if (limited) {
     // Keep the staff workflow focused on support operations.
     document.querySelectorAll('.admin-tab').forEach(btn => {
-      if (!STAFF_TABS.has(btn.dataset.tab)) btn.style.display = 'none';
+      btn.style.display = staffTabOpen(btn.dataset.tab) ? '' : 'none';
     });
     // Owner-only header controls: whole-store exports (every customer's
     // phone and address), passkeys (owner sign-in) and the cancel switch.
@@ -24004,7 +24105,7 @@ async function delistEbook(slug) {
 
 function switchTab(tab, pushState = true) {
   if (!TABS.includes(tab)) tab = 'orders';
-  if (adminRole !== 'owner' && !STAFF_TABS.has(tab)) tab = 'orders';
+  if (adminRole !== 'owner' && !staffTabOpen(tab)) tab = 'orders';
 
   // Show/hide panels
   TABS.forEach(t => {
@@ -24634,6 +24735,7 @@ async function loadAdminUsers() {
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     const users = data.users || [];
+    renderStaffPerms(users, data.permission_list || [], data.staff_credits || []);
     empty.style.display = users.length ? 'none' : '';
     body.innerHTML = users.map(u => `<tr><td>${esc(u.email)}</td><td>Customer care</td><td>${u.active ? 'Active' : 'Disabled'}</td><td>${u.created_at ? new Date(u.created_at).toLocaleDateString() : '—'}</td><td>${u.active
       ? `<button class="btn-outline" onclick="resetAdminUserPassword('${esc(u.email)}')">Reset password</button> <button class="btn-outline" onclick="disableAdminUser('${esc(u.id)}')">Disable</button>`
@@ -24643,12 +24745,51 @@ async function loadAdminUsers() {
   }
 }
 
+// What each employee may do: a tick saves at once and works within about a minute.
+function renderStaffPerms(users, list, credits) {
+  const box = document.getElementById('staffPermsBox');
+  if (!box) return;
+  const active = users.filter((u) => u.active);
+  box.innerHTML = !active.length ? '' : '<h3 style="margin:1.4rem 0 .3rem;font-size:1.05rem;">What each employee may do</h3>'
+    + '<p class="hint" style="margin:0 0 .8rem;">Tick or untick: it is saved at once and works within about a minute. Nobody is signed out. You (the owner) can always do everything.</p>'
+    + active.map((u) => '<fieldset data-staff="' + esc(u.email) + '" style="border:1px solid var(--border);border-radius:10px;padding:.8rem 1rem 1rem;margin:0 0 .9rem;">'
+      + '<legend style="padding:0 .4rem;font-weight:700;">' + esc(u.email) + '</legend>'
+      + (!u.permissions ? '<div class="hint" style="color:#c93636;">Could not read this login’s boxes. Press Refresh.</div>'
+        : '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:.7rem 1.2rem;">' + list.map((p) =>
+          '<label style="display:flex;gap:.6rem;align-items:flex-start;cursor:pointer;font-size:.95rem;line-height:1.4;">'
+          + '<input type="checkbox" data-perm="' + esc(p.id) + '"' + (u.permissions[p.id] ? ' checked' : '') + ' onchange="saveStaffPerm(this)" style="width:1.1rem;height:1.1rem;margin-top:.15rem;flex:none;"/>'
+          + '<span><strong>' + esc(p.label) + '</strong><br/><span class="hint">' + esc(p.hint) + '</span></span></label>').join('') + '</div>')
+      + '<div class="hint" data-msg role="status" style="margin-top:.6rem;min-height:1.2em;"></div></fieldset>').join('')
+    + (credits.length ? '<h3 style="margin:1.2rem 0 .3rem;font-size:1.05rem;">Store credit given by employees</h3><div style="font-size:.92rem;line-height:1.8;">'
+      + credits.map((c) => esc(new Date(c.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })) + ' · <strong>₹' + esc(String(c.amount)) + '</strong> · ' + esc(c.order_id) + ' · ' + esc(c.by) + (c.reason ? ' · ' + esc(c.reason) : '')).join('<br/>') + '</div>' : '');
+}
+
+async function saveStaffPerm(input) {
+  const set = input.closest('[data-staff]');
+  const msg = set.querySelector('[data-msg]');
+  const want = input.checked;
+  input.disabled = true;
+  msg.style.color = ''; msg.textContent = 'Saving…';
+  try {
+    const res = await adminFetch('/.netlify/functions/admin-users', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'permissions', email: set.dataset.staff, permissions: { [input.dataset.perm]: want } }) });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok || !d.permissions) throw new Error(d.error || `HTTP ${res.status}`);
+    set.querySelectorAll('[data-perm]').forEach((i) => { i.checked = !!d.permissions[i.dataset.perm]; });
+    msg.style.color = '#4a9d4a';
+    msg.textContent = 'Saved: “' + input.closest('label').querySelector('strong').textContent + '” is ' + (want ? 'on' : 'off') + '.';
+  } catch (e) {
+    input.checked = !want;
+    msg.style.color = '#c93636'; msg.textContent = 'Not saved: ' + e.message;
+  } finally { input.disabled = false; }
+}
+
 async function saveAdminUser() {
   const email = document.getElementById('staffEmail')?.value.trim().toLowerCase();
   const password = document.getElementById('staffPassword')?.value || '';
   const msg = document.getElementById('adminUsersMsg');
   if (!email || password.length < 10) { if (msg) msg.textContent = 'Enter an email and a password of at least 10 characters.'; return; }
-  if (!confirm(`Give ${email} customer care access? They will be able to cancel orders and issue refunds.`)) return;
+  if (!confirm(`Give ${email} customer care access? They will be able to cancel orders and issue refunds until you untick those under “What each employee may do”.`)) return;
   try {
     const res = await adminFetch('/.netlify/functions/admin-users', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ email, password, role:'support' }) });
     const data = await res.json().catch(() => ({}));
@@ -24756,9 +24897,19 @@ async function startGmailWatch() {
 // Read hash on load / back-forward
 function initTabFromHash() {
   const raw = location.hash.replace('#','') || 'orders';
-  const [hash, query] = raw.split('?');
+  const [route, query] = raw.split('?');
+  const [hash, sub] = route.split('/');            // tickets/TKT-XXXXXX is one ticket
   adminTabInitialized = true;
+  const ticketNo = hash === 'tickets' && /^TKT-[A-Z0-9]{6}$/i.test(sub || '') ? sub.toUpperCase() : '';
+  // Back and Forward inside Tickets: keep the list, its filter and its place.
+  if (hash === 'tickets' && document.getElementById('tab-tickets').classList.contains('active')) {
+    if (!ticketNo) tkShowList();
+    else if (ticketNo !== tkOpenNo) openTicket(ticketNo);
+    return;
+  }
+  if (hash === 'tickets') { tkOpenId = null; tkOpenNo = ''; }
   switchTab(hash || 'orders', false);
+  if (ticketNo && staffTabOpen('tickets')) openTicket(ticketNo);
   // /admin/#orders?q=IC-… — an "Open in Orders" link opened in a new tab.
   const q = new URLSearchParams(query || '').get('q');
   if (hash === 'orders' && q) openOrderFromLink(q);

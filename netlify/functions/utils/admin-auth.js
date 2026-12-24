@@ -21,6 +21,7 @@
  */
 
 const crypto = require('crypto');
+const staffPermissions = require('./staff-permissions');
 
 const TOKEN_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours
 const TOKEN_VERSION = 'v1';
@@ -76,6 +77,9 @@ const STAFF_ENDPOINT_PERMISSIONS = {
   'razorpay-refund': 'refunds.issue',
   'cancel-replacement': 'refunds.issue',
   'phonepe-retry-refunds-background': 'refunds.issue',
+  // Reachable, but off until the owner ticks “Give store credit” for that login.
+  'admin-issue-store-credit': 'store_credit.issue',
+  'admin-apply-store-credit': 'store_credit.issue',
   'phonepe-reconcile': 'refunds.issue',
   'razorpay-reconcile': 'refunds.issue',
 };
@@ -84,7 +88,7 @@ const STAFF_ROLE_PERMISSIONS = {
   support: new Set([
     'orders.read', 'orders.manage', 'returns.read', 'returns.manage',
     'replacements.manage', 'support.inbox', 'refunds.issue', 'content.reels',
-    'self.password',
+    'store_credit.issue', 'self.password',
   ]),
 };
 
@@ -226,10 +230,19 @@ function requireAdmin(event, cors = {}) {
   if (payload && !hasStaffPermission(payload, event)) {
     return { statusCode: 403, headers, body: JSON.stringify({ error: 'This account is not allowed to use this admin feature.' }) };
   }
+  // The owner's tick boxes for this employee (Admin Access).
+  const refused = payload && staffPermissions.refusal(payload, endpointName(event), event);
+  if (refused) return { statusCode: 403, headers, body: JSON.stringify({ error: refused }) };
   return null;
 }
 
+/** May this request do one named thing (utils/staff-permissions)? Owner: always. */
+function staffMay(event, id) {
+  return staffPermissions.allowed(getAdminPayload(event), event, id);
+}
+
 module.exports = {
+  staffMay,
   TOKEN_TTL_MS,
   ADMIN_COOKIE_NAME,
   signAdminToken,

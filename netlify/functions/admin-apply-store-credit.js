@@ -1,5 +1,5 @@
 /**
- * Netlify Function: admin-apply-store-credit   (admin, owner only)
+ * Netlify Function: admin-apply-store-credit   (admin: the owner, or a login ticked “Give store credit”)
  * POST /.netlify/functions/admin-apply-store-credit
  *   { order_id: "IC-…", code: "SCRATCH-…", dry_run = true }
  *

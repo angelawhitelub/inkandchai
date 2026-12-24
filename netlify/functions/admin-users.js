@@ -3,6 +3,7 @@ const { createClient } = require('@supabase/supabase-js');
 const { requireAdmin, getAdminPayload } = require('./utils/admin-auth');
 const { hashPassword, passwordProblem } = require('./utils/staff-password');
 const { revokeStaffSessions } = require('./utils/staff-sessions');
+const perms = require('./utils/staff-permissions');
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -34,7 +35,12 @@ exports.handler = async (event) => {
       const { data, error } = await sb.from('admin_users')
         .select('id,email,role,active,created_at,updated_at').order('created_at', { ascending: false });
       if (error) throw error;
-      return { statusCode: 200, headers: CORS, body: JSON.stringify({ users: data || [] }) };
+      // Unreadable ticks must not look like the defaults: the owner would "save" those back.
+      const [map, credits] = await Promise.all([perms.readAll().catch((e) => { console.error('[admin-users] permissions:', e.message); return null; }), perms.readStaffCredits()]);
+      return { statusCode: 200, headers: CORS, body: JSON.stringify({
+        users: (data || []).map((u) => ({ ...u, permissions: map ? perms.effective(map[perms.normEmail(u.email)]) : null })),
+        permission_list: perms.PERMISSIONS, staff_credits: credits.slice(0, 20),
+      }) };
     }
     if (event.httpMethod === 'DELETE') {
       const id = String(event.queryStringParameters?.id || '');
@@ -50,6 +56,16 @@ exports.handler = async (event) => {
     if (event.httpMethod !== 'POST') return { statusCode: 405, headers: CORS, body: JSON.stringify({ error: 'Method Not Allowed' }) };
     let body; try { body = JSON.parse(event.body || '{}'); } catch { return { statusCode: 400, headers: CORS, body: JSON.stringify({ error: 'Invalid JSON' }) }; }
     const email = String(body.email || '').trim().toLowerCase();
+    // Tick boxes for one login. Live within about a minute; nobody is signed out.
+    if (body.action === 'permissions') {
+      const { data: row, error } = await sb.from('admin_users').select('email').eq('email', email).maybeSingle();
+      if (error) throw error;
+      if (!row) return { statusCode: 404, headers: CORS, body: JSON.stringify({ error: 'No such staff login' }) };
+      const change = perms.clean(body.permissions);
+      if (!Object.keys(change).length) return { statusCode: 400, headers: CORS, body: JSON.stringify({ error: 'Nothing to change' }) };
+      const saved = await perms.savePermissions(email, change);
+      return { statusCode: 200, headers: CORS, body: JSON.stringify({ ok: true, email, permissions: saved }) };
+    }
     const role = String(body.role || 'support').trim().toLowerCase();
     const password = String(body.password || '');
     if (!/^\S+@\S+\.\S+$/.test(email)) return { statusCode: 400, headers: CORS, body: JSON.stringify({ error: 'Valid email required' }) };
