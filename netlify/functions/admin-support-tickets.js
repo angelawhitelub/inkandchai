@@ -80,7 +80,7 @@ const BUCKETS = {
 async function list(deps, q, now) {
   const { data, error } = await deps.db.from('support_tickets')
     .select('id,ticket_no,order_id,customer_name,customer_email,customer_phone,category,priority,message,status,created_at,respond_by,due_at,first_response_at,closed_at,evidence,delay_notices,last_customer_at,last_staff_at,reopened_count')
-    .order('created_at', { ascending: false }).limit(500);
+    .order('created_at', { ascending: false }).limit(1000);
   if (error) {
     if (A.MISSING_TABLE.test(error.message || '')) return json(200, { tickets: [], counts: null, table_missing: true });
     return json(500, { error: error.message });

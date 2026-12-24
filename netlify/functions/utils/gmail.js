@@ -88,4 +88,33 @@ async function saveIntegration(values) {
   return data;
 }
 
-module.exports = { GMAIL_API, INTEGRATION_ID, supabase, requireConfig, encrypt, decrypt, redirectUri, oauthUrl, exchangeCode, accessToken, gmailFetch, getIntegration, saveIntegration };
+/** Signed in to the support mailbox: { token, support }. */
+async function connect() {
+  const i = await getIntegration();
+  if (!i || !i.enabled || !i.refresh_token_encrypted) throw new Error('Gmail is not connected for support@ (Admin > More > Admin Access)');
+  return { token: await accessToken(decrypt(i.refresh_token_encrypted)), support: String(i.email || 'support@inkandchai.in').toLowerCase() };
+}
+
+const plain = (s) => String(s || '').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+
+/**
+ * Has this customer written to the support mailbox since then? Read only.
+ * → (email, sinceMs) => { snippet } | null. One sign-in per reader; throws when
+ * the mailbox cannot be read, so the caller never takes that for "no".
+ */
+function mailboxReader({ open = connect, get = gmailFetch } = {}) {
+  let conn;
+  return async (email, sinceMs) => {
+    const from = String(email || '').trim().toLowerCase();
+    if (!/^[^\s"()<>,]+@[^\s"()<>,]+$/.test(from)) return null;
+    conn = conn || open();
+    const { token } = await conn;
+    const q = new URLSearchParams({ q: `from:"${from}" after:${Math.floor(sinceMs / 1000)}`, maxResults: '1', includeSpamTrash: 'true' });
+    const r = await get(`/messages?${q}`, token);
+    if (!r.messages || !r.messages.length) return null;
+    const m = await get(`/messages/${r.messages[0].id}?format=minimal`, token);
+    return { snippet: plain(m.snippet).slice(0, 500) };
+  };
+}
+
+module.exports = { connect, mailboxReader, GMAIL_API, INTEGRATION_ID, supabase, requireConfig, encrypt, decrypt, redirectUri, oauthUrl, exchangeCode, accessToken, gmailFetch, getIntegration, saveIntegration };

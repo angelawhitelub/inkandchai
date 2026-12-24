@@ -14,6 +14,8 @@
  *   • otherwise → cod (COD orders are inserted with razorpay_payment_id = null)
  */
 
+const crypto = require('crypto');
+
 const WALLET_BONUS_RUPEES = 50;                 // extra store credit on top of the refund, until WALLET_BONUS_END
 // The owner ended the bonus on 30 Oct 2026: store credit is now what the
 // customer paid, nothing added. A return requested before this was promised
@@ -114,12 +116,20 @@ function pickReturnItems(order, picked, { noReturn } = {}) {
     items: chosen.map(({ title, qty, price, sku }) => ({ title, qty, price, ...(sku ? { sku } : {}) })) };
 }
 
-function randomCode() {
-  // Avoid ambiguous chars (0/O, 1/I) so customers can type it reliably.
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let s = '';
-  for (let i = 0; i < 6; i++) s += alphabet[Math.floor(Math.random() * alphabet.length)];
-  return `SCRATCH-${s}`;
+const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';   // no 0/O or 1/I, so customers can type it
+
+/**
+ * The code for an order's nth store credit. The same order always gives the
+ * same code and codes are unique in the database, so two people (or a double
+ * click) issuing at the same moment cannot both succeed. Keyed with the server
+ * secret, so a code cannot be worked out from an order number.
+ */
+function creditCode(orderId, n, attempt, env = process.env) {
+  const secret = env.ADMIN_TOKEN_SECRET || env.ADMIN_SECRET || env.SUPABASE_SERVICE_KEY;
+  const bytes = orderId && secret
+    ? crypto.createHmac('sha256', String(secret)).update(`store-credit|${orderId}|${n}|${attempt}`).digest()
+    : crypto.randomBytes(6);
+  return `SCRATCH-${[...bytes.subarray(0, 6)].map((b) => ALPHABET[b % ALPHABET.length]).join('')}`;
 }
 
 /**
@@ -128,9 +138,12 @@ function randomCode() {
  * a discount). It's created already 'scratched' so it's immediately redeemable,
  * with min_subtotal = its own value so no credit is forfeited.
  *
+ * `already` = store credits this order has (utils/store-credit-guard). Throws
+ * with code 'ALREADY_ISSUED' when that credit was made a moment ago by someone else.
+ *
  * @returns {Promise<{code:string, value_paise:number, expires_at:string}>}
  */
-async function mintWalletCredit(supabase, { order, valuePaise }) {
+async function mintWalletCredit(supabase, { order, valuePaise, already = 0 }) {
   const value = Math.max(100, Math.round(valuePaise));           // ≥ ₹1
   const expiresAt = new Date(Date.now() + WALLET_EXPIRY_DAYS * 24 * 3600 * 1000).toISOString();
   const row = {
@@ -145,12 +158,17 @@ async function mintWalletCredit(supabase, { order, valuePaise }) {
     expires_at:         expiresAt,
   };
 
-  // Retry a couple of times on the (rare) unique-code collision.
   for (let attempt = 0; attempt < 4; attempt++) {
-    const code = randomCode();
+    const code = creditCode(row.source_order_id, already, attempt);
     const { error } = await supabase.from('scratch_cards').insert({ ...row, code });
     if (!error) return { code, value_paise: value, expires_at: expiresAt };
     if (error.code !== '23505') throw error;                     // not a dup → real failure
+    const { data: taken, error: readError } = await supabase.from('scratch_cards').select('code, source_order_id').eq('code', code).maybeSingle();
+    if (readError) throw readError;
+    if (taken && taken.source_order_id === row.source_order_id) {
+      throw Object.assign(new Error(`Store credit ${code} was already issued for this order.`), { code: 'ALREADY_ISSUED' });
+    }
+    // Another order's code happens to be the same: try the next one.
   }
   throw new Error('Could not mint a unique wallet code after several attempts');
 }
@@ -239,6 +257,7 @@ module.exports = {
   refundBasePaise,
   pickReturnItems,
   mintWalletCredit,
+  creditCode,
   MANUAL_PAYOUT_TYPES,
   needsManualPayout,
   resolvePayoutDestination,

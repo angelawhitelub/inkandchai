@@ -315,8 +315,10 @@ async function attachEvidence(deps, body, { eventBody = null } = {}) {
   }
 
   const merged = [...have, ...accepted];
-  const { error: upErr } = await deps.db.from(TICKETS)
-    .update({ evidence: merged, updated_at: new Date(nowOf(deps)).toISOString() }).eq('id', ticket.id);
+  const iso = new Date(nowOf(deps)).toISOString();
+  // A photo is an answer: the ticket waits on us again.
+  const { error: upErr } = await deps.db.from(TICKETS).update({ evidence: merged, updated_at: iso, last_customer_at: iso,
+    ...(ticket.status === 'waiting_customer' ? { status: 'in_progress' } : {}) }).eq('id', ticket.id);
   if (upErr) return fail(500, 'Your files uploaded but could not be attached. Please try again.');
   await addEvent(deps, ticket.id, { actor: 'customer', kind: 'message', body: eventBody || `Attached ${accepted.length} file${accepted.length === 1 ? '' : 's'}.`, attachments: accepted });
 
@@ -463,7 +465,7 @@ async function staffSetStatus(deps, { id, status }) {
  * `quiet` (owner, 25 Dec 2026: old tickets already settled) closes with no
  * email or WhatsApp; the ticket page still shows the resolution.
  */
-async function staffClose(deps, { id, resolution, quiet }) {
+async function staffClose(deps, { id, resolution, quiet, noReply = false }) {
   const silent = quiet === true;
   const { ticket, error } = await loadById(deps, id);
   if (error) return error;
@@ -480,7 +482,7 @@ async function staffClose(deps, { id, resolution, quiet }) {
     return ok({ status: 'closed', messaged: false });
   }
   const t = { ...ticket, ...patch };
-  await sendBoth(deps, { to: t.customer_email, mail: T.customerClosed(t), wa: { phone: t.customer_phone, ...T.customerWhatsApp('closed', t) } });
+  await sendBoth(deps, { to: t.customer_email, mail: T.customerClosed(t, { noReply }), wa: { phone: t.customer_phone, ...T.customerWhatsApp('closed', t) } });
   return ok({ status: 'closed' });
 }
 
@@ -510,6 +512,23 @@ async function staffReopen(deps, { id }) {
  * Each notice is CLAIMED with a conditional update before it is sent, so two
  * overlapping runs cannot both send it.
  */
+// We have answered and the next step is theirs: "this is taking longer, you do not
+// need to do anything" would be wrong. Any doubt sends the notice as before.
+async function waitsOnCustomer(deps, t, now) {
+  const events = await loadEvents(deps, t.id);
+  if (!events.some((e) => e.actor === 'staff' && e.kind === 'message' && !e.internal)) return false;
+  let order = null; let ret = null;
+  if (t.order_id && !/^ENQ-/.test(t.order_id)) {
+    const [o, r] = await Promise.all([
+      deps.db.from('orders').select('*').eq('razorpay_order_id', t.order_id).limit(1).maybeSingle(),
+      deps.db.from('return_requests').select('status,refund_status').eq('order_display_id', t.order_id).limit(1).maybeSingle(),
+    ]);
+    if (o.error || r.error) return false;
+    order = o.data || null; ret = r.data || null;
+  }
+  return require('./ticket-silence').waitingOnCustomer({ ticket: t, events, order, ret, now });
+}
+
 async function runSlaSweep(deps, { dryRun = false, limit = 60 } = {}) {
   const now = nowOf(deps);
   const { data, error } = await deps.db.from(TICKETS).select('*').in('status', ['open', 'in_progress']).order('due_at', { ascending: true }).limit(500);
@@ -534,9 +553,9 @@ async function runSlaSweep(deps, { dryRun = false, limit = 60 } = {}) {
       }
     }
 
-    if (T.delayNoticeDue(t, now)) {
+    const n = Number(t.delay_notices) || 0;
+    if (T.delayNoticeDue(t, now) && !(await safe('waiting on the customer', () => waitsOnCustomer(deps, t, now)))) {
       if (dryRun) { out.delay_notices.push(t.ticket_no); sent += 1; continue; }
-      const n = Number(t.delay_notices) || 0;
       const claim = await deps.db.from(TICKETS)
         .update({ delay_notices: n + 1, delay_notified_at: new Date(now).toISOString() })
         .eq('id', t.id).eq('delay_notices', n).in('status', ['open', 'in_progress']).select('id');

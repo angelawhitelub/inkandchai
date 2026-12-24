@@ -2,7 +2,7 @@
  * Netlify Function: admin-issue-store-credit   (admin: the owner, or a login ticked “Give store credit”)
  * POST /.netlify/functions/admin-issue-store-credit
  *   { order_id: "IC-…" or its last 5 letters, amount: 534, reason: "…",
- *     email: false, allow_another: false, dry_run = true }
+ *     email: false, dry_run = true }
  *
  * Owner, 16 Dec 2026: "add feature in admin panel to issue store credit for
  * specific orders" (first for IC-CW-20261126-JST80, a wrong-book return that
@@ -13,15 +13,17 @@
  *
  * Dry run by default: it shows what the customer paid, the credits already
  * minted for this order and the code that would be made, and changes nothing.
- * A second credit for the same order is refused unless allow_another is sent,
- * so a double click can't hand out the money twice. The customer is emailed
- * only when email:true; the reply always carries a message the owner can
- * paste into WhatsApp.
+ * One order gets one store credit (owner, 25 Dec 2026), whoever gave it and
+ * whether by hand or for a return: a second is refused, with no way round it
+ * (utils/store-credit-guard). If the check cannot be made, nothing is issued.
+ * The customer is emailed only when email:true; the reply always carries a
+ * message the owner can paste into WhatsApp.
  */
 
 const { createClient } = require('@supabase/supabase-js');
 const { requireAdmin, getAdminPayload } = require('./utils/admin-auth');
 const staffPermissions = require('./utils/staff-permissions');
+const guard = require('./utils/store-credit-guard');
 const { mintWalletCredit, refundBasePaise, WALLET_EXPIRY_DAYS } = require('./utils/return-refund');
 const { sendEmail } = require('./utils/email');
 
@@ -74,6 +76,11 @@ function emailHtml(order, code, valueRs, reason) {
   </div>`;
 }
 
+function alreadyText(order, credits) {
+  const list = credits.map((c) => `${c.code} ₹${c.value} (${c.used_on ? `used on ${c.used_on}` : c.status}${c.order_id && c.order_id !== order.razorpay_order_id ? `, given on ${c.order_id}` : ''})`).join(', ');
+  return `Store credit was already given for this order: ${list}. A second one cannot be issued.`;
+}
+
 async function issueStoreCredit(supabase, body = {}, deps = {}) {
   const mint = deps.mintWalletCredit || mintWalletCredit;
   const mail = deps.sendEmail || sendEmail;
@@ -84,16 +91,24 @@ async function issueStoreCredit(supabase, body = {}, deps = {}) {
   const order = found.order;
 
   const paidRs = rupees(refundBasePaise(order));
-  const { data: existing } = await supabase.from('scratch_cards')
-    .select('code, value_paise, min_subtotal_paise, status, created_at, redeemed_order_id')
-    .eq('source_order_id', order.razorpay_order_id).order('created_at', { ascending: true });
-  // Only store credit counts: not the prepaid cashback or a reward scratch card
-  // the order earned (every prepaid order has one).
-  const { isCashback } = require('./utils/cashback');
-  const credits = (existing || []).filter((c) => Number(c.min_subtotal_paise) === Number(c.value_paise) && !isCashback(c)).map((c) => ({
-    code: c.code, value: rupees(c.value_paise), status: c.status,
+  let checked;
+  try {
+    checked = await Promise.all([
+      (deps.creditsFor || guard.creditsFor)(supabase, order),
+      supabase.from('return_requests').select('status, refund_method, refund_status, refund_amount_paise').eq('order_id', order.id).limit(5),
+    ]);
+    if (checked[1].error) throw new Error(checked[1].error.message);
+  } catch (e) {
+    console.error('[admin-issue-store-credit] check failed:', e.message);
+    return { status: 503, error: 'Could not check whether this order already has store credit, so nothing was issued. Please try again.' };
+  }
+  const credits = checked[0].map((c) => ({
+    code: c.code, value: rupees(c.value_paise), status: c.status, order_id: c.source_order_id,
     created_at: c.created_at, used_on: c.redeemed_order_id || null,
   }));
+  // A return that will give its own credit when the courier picks it up.
+  const due = (checked[1].data || []).find((r) => r.refund_method === 'wallet' && r.refund_status === 'awaiting_return_delivery'
+    && !['rejected', 'cancelled'].includes(String(r.status || '').toLowerCase()));
 
   const info = {
     order_id: order.razorpay_order_id,
@@ -102,6 +117,7 @@ async function issueStoreCredit(supabase, body = {}, deps = {}) {
     order_status: order.status,
     paid: paidRs,
     existing_credits: credits,
+    return_credit_due: due ? rupees(due.refund_amount_paise) : 0,
   };
 
   const hasAmount = body.amount !== undefined && body.amount !== null && String(body.amount).trim() !== '';
@@ -113,16 +129,18 @@ async function issueStoreCredit(supabase, body = {}, deps = {}) {
   if (!Number.isFinite(amount) || amount < 1) return { status: 400, error: 'The amount must be at least ₹1.', ...info };
   if (amount > MAX_RUPEES) return { status: 400, error: `₹${amount} looks like a typo (the most is ₹${MAX_RUPEES}).`, ...info };
   if (!order.customer_phone && !order.customer_email) return { status: 409, error: 'This order has no phone or email, so the credit could not be tied to the customer.', ...info };
-  if (credits.length && body.allow_another !== true) {
-    const list = credits.map((c) => `${c.code} ₹${c.value} (${c.status})`).join(', ');
-    return { status: 409, error: `This order already has store credit: ${list}. Tick "issue another" to add one more.`, already: true, ...info };
-  }
+  if (credits.length) return { status: 409, error: alreadyText(order, credits), already: true, ...info };
 
   const reason = String(body.reason || '').trim().slice(0, 120);
   const preview = { ...info, amount, reason, email: body.email === true && !!order.customer_email, valid_days: WALLET_EXPIRY_DAYS };
   if (dryRun) return { status: 200, dry_run: true, ...preview };
 
-  const minted = await mint(supabase, { order, valuePaise: amount * 100 });
+  let minted;
+  try { minted = await mint(supabase, { order, valuePaise: amount * 100, already: 0 }); }
+  catch (e) {
+    if (e && e.code === 'ALREADY_ISSUED') return { status: 409, error: `${e.message} Nothing more was issued.`, already: true, ...info };
+    throw e;
+  }
   const valueRs = rupees(minted.value_paise);
   let emailed = false;
   if (preview.email) {

@@ -21,6 +21,7 @@ function realDeps(env = process.env) {
     whatsappOn: whatsappOn(env),
     ownerEmail: T.ownerEmail(env),
     newTicketCopies: T.newTicketCopies(env),
+    mailFrom: require('./gmail').mailboxReader(),
     r2: {
       configured: r2EbookConfigured(env),
       // The bucket has no public base; the placeholder only satisfies the signer

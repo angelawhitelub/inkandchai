@@ -25,12 +25,6 @@ const MAX_TRIES = 8;             // then the owner is told and it is left
 const SEEN_TTL = 14 * 24 * 3600;
 const UPLOAD = 'https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=media';
 
-async function connect() {
-  const i = await G.getIntegration();
-  if (!i || !i.enabled || !i.refresh_token_encrypted) throw new Error('Gmail is not connected for support@ (Admin > More > Admin Access)');
-  return { token: await G.accessToken(G.decrypt(i.refresh_token_encrypted)), support: String(i.email || 'support@inkandchai.in').toLowerCase() };
-}
-
 async function sendRaw(token, bytes) {
   const res = await fetch(UPLOAD, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'message/rfc822' }, body: bytes });
   const d = await res.json().catch(() => ({}));
@@ -39,7 +33,7 @@ async function sendRaw(token, bytes) {
 }
 
 const realDeps = () => ({
-  connect, sendRaw, gmail: G.gmailFetch, now: () => Date.now(), env: process.env,
+  connect: G.connect, sendRaw, gmail: G.gmailFetch, now: () => Date.now(), env: process.env,
   hasOrder: async (email) => {
     const { data, error } = await G.supabase().from('orders').select('id').ilike('customer_email', email.replace(/[\\%_]/g, '\\$&')).limit(1);
     if (error) throw error;

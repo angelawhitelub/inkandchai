@@ -36,6 +36,7 @@ function fakeDb(state) {
       in(k, vs) { q.filters.push((r) => vs.map(String).includes(String(r[k]))); return api; },
       is(k, v) { q.filters.push((r) => (r[k] ?? null) === v); return api; },
       limit(n) { q.limit = n; return api; },
+      order() { return api; },
       update(p) { q.patch = p; return api; },
       insert(row) { q.insert = row; return api; },
       single() { return api.maybeSingle(); },

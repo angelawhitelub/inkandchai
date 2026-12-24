@@ -35,6 +35,7 @@ const { issuePhonePeRefund } = require('./phonepe-refund-core');
 const { getRefundStatus, refundUtrFrom } = require('./phonepe-core');
 const { sendRefundInitiated } = require('./refund-notifications');
 const { mintWalletCredit, walletBonusRupees } = require('./return-refund');
+const { creditsFor } = require('./store-credit-guard');
 const { sendEmail } = require('./email');
 const { sendText }  = require('./whatsapp');
 
@@ -58,7 +59,21 @@ async function issueReturnWallet(supabase, ret, order, { atPickup = false } = {}
   const amountRs = Math.round(amountPaise / 100);
   const bonus = walletBonusRupees(ret.created_at);
   try {
-    const minted = await mintWalletCredit(supabase, { order: order || ret, valuePaise: amountPaise + bonus * 100 });
+    // One order, one store credit: what was already given for it comes off
+    // this one, and when that covers the return no new code is made.
+    const had = await creditsFor(supabase, order || { razorpay_order_id: ret.order_display_id, id: ret.order_id });
+    const given = had.reduce((n, c) => n + Number(c.value_paise || 0), 0);
+    const due = amountPaise + bonus * 100;
+    const hadText = had.map((c) => `${c.code} ₹${Math.round(c.value_paise / 100)}`).join(', ');
+    if (given && due - given < 100) {
+      const { error: linkErr } = await supabase.from('return_requests').update({
+        refund_status: 'wallet_issued', wallet_code: had[had.length - 1].code, refunded_at: new Date().toISOString(),
+      }).eq('id', ret.id);
+      if (linkErr) throw linkErr;
+      await ownerAlert(`ℹ️ Return ${atPickup ? 'picked up' : 'received'}, no new store credit\nOrder: ${oid}\nThe return is worth ₹${Math.round(due / 100)} and the customer already has ${hadText} for this order, so a second credit was not made.`);
+      return { matched: true, refunded: true, provider: 'wallet', code: had[had.length - 1].code, value_paise: 0, already: true };
+    }
+    const minted = await mintWalletCredit(supabase, { order: order || ret, valuePaise: due - given, already: had.length });
     const creditRs = Math.round(minted.value_paise / 100);
     await supabase.from('return_requests').update({
       refund_status: 'wallet_issued', wallet_code: minted.code, refunded_at: new Date().toISOString(),
@@ -73,18 +88,19 @@ async function issueReturnWallet(supabase, ret, order, { atPickup = false } = {}
           <div style="margin:16px 0;padding:16px;background:#f4ecd9;border:1px dashed #c9a84c;text-align:center;">
             <div style="font-family:monospace;font-size:22px;color:#8a3a1f;margin:4px 0;">${minted.code}</div>
             <div style="font-size:20px;color:#4a9d4a;font-weight:600;">₹${creditRs.toLocaleString('en-IN')}</div>
-            <div style="font-size:12px;color:#8a7a62;">${bonus ? `(₹${amountRs} refund + ₹${bonus} bonus) · ` : ''}valid 6 months</div>
+            <div style="font-size:12px;color:#8a7a62;">${given ? `(₹${Math.round(due / 100)} for this return, less the ₹${Math.round(given / 100)} store credit you already have for this order) · ` : bonus ? `(₹${amountRs} refund + ₹${bonus} bonus) · ` : ''}valid 6 months</div>
           </div>
           <p style="font-size:13px;">Enter the code in the coupon box at checkout on your next order.</p>
           <p style="font-size:12px;color:#8a7a62;margin-top:20px;">Ink &amp; Chai · inkandchai.in</p>
         </div>`,
       }).catch(() => {});
     }
-    await ownerAlert(`✅ Return ${atPickup ? 'picked up' : 'received'} → store credit issued\nOrder: ${oid}\n${minted.code} worth ₹${creditRs} emailed to the customer.`);
+    await ownerAlert(`✅ Return ${atPickup ? 'picked up' : 'received'} → store credit issued\nOrder: ${oid}\n${minted.code} worth ₹${creditRs} emailed to the customer.${given ? `\nThe return is worth ₹${Math.round(due / 100)}; ${hadText} was already given for this order, so only the difference was issued.` : ''}`);
     return { matched: true, refunded: true, provider: 'wallet', code: minted.code, value_paise: minted.value_paise };
   } catch (e) {
     await supabase.from('return_requests').update({ refund_status: 'awaiting_return_delivery' }).eq('id', ret.id);
-    await ownerAlert(`⚠️ Store credit FAILED for return ${oid}: ${e.message}\nReturn is ${atPickup ? 'picked up' : 'received'} — issue ₹${amountRs + bonus} credit by hand.`);
+    // Someone issued it by hand this very moment: the next check links that one.
+    if (e.code !== 'ALREADY_ISSUED') await ownerAlert(`⚠️ Store credit FAILED for return ${oid}: ${e.message}\nReturn is ${atPickup ? 'picked up' : 'received'} — issue ₹${amountRs + bonus} credit by hand.`);
     return { matched: true, refunded: false, error: e.message };
   }
 }

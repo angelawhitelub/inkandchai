@@ -363,7 +363,15 @@ function customerDelay(t, now = Date.now()) {
   };
 }
 
-function customerClosed(t) {
+function customerClosed(t, { noReply = false } = {}) {
+  if (noReply) return {
+    subject: subjectFor(t, `ticket ${t.ticket_no} is closed, reply to reopen it`, `Ticket ${t.ticket_no} is closed — reply to reopen it`),
+    html: shell('We have closed your ticket', [
+      p(`Hi ${firstName(t)}, about your ticket <strong style="color:#c9a84c;">${esc(t.ticket_no)}</strong>:`),
+      quote(t.resolution),
+      button(statusUrl(t), 'Reply or reopen'),
+    ].join('')),
+  };
   return {
     subject: subjectFor(t, `resolved, ticket ${t.ticket_no} is closed`, `Resolved — ticket ${t.ticket_no} is closed`),
     html: shell('Your ticket is resolved', [

@@ -11,6 +11,12 @@
  * autoEligible pass (plain "where is my order" on an order moving with a fresh
  * courier scan). The text sent is our fact template, never model text.
  *
+ * Under the auto-close switch (settings close:true) it also closes, by itself:
+ *   - tickets whose order is already settled (support-ticket-ai autoClose);
+ *   - cancel requests on unshipped cash on delivery orders (ticket-cod-cancel);
+ *   - tickets the customer has not answered for 48 hours (ticket-silence);
+ *   - requests for a book we do not sell, saved to Book Requests (ticket-book-request).
+ *
  * Over HTTP (owner) it is always a preview: nothing is
  * stored, nothing is sent.
  */
@@ -21,6 +27,8 @@ const AI = require('./utils/support-ticket-ai');
 const A = require('./utils/support-ticket-actions');
 const D = require('./utils/support-ticket-deps');
 const TC = require('./utils/ticket-cod-cancel');
+const Silence = require('./utils/ticket-silence');
+const Books = require('./utils/ticket-book-request');
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -39,7 +47,7 @@ async function run(deps, { dryRun }) {
   const settings = (await store.get(AI.SETTINGS_KEY, { type: 'json' }).catch(() => null)) || { auto: false };
 
   const { data: tickets, error } = await deps.db.from('support_tickets').select('*')
-    .in('status', ['open', 'in_progress']).order('created_at', { ascending: false }).limit(400);
+    .in('status', ['open', 'in_progress', 'waiting_customer']).order('created_at', { ascending: false }).limit(500);
   if (error) throw new Error(error.message);
   const ids = (tickets || []).map((t) => t.id);
   const evRows = [];
@@ -84,6 +92,13 @@ async function run(deps, { dryRun }) {
         closedIds.add(t.id);
       } catch (e) { out.failed.push({ ticket: t.ticket_no, error: e.message }); }
     }
+    // Neither of these may stop the drafts below.
+    try {
+      Object.assign(out, await Silence.closeSilent(deps, { tickets: (tickets || []).filter((t) => !closedIds.has(t.id)), replies, orders, now, dryRun, ...(dryRun ? { limit: 500 } : {}) }));
+    } catch (e) { out.failed.push({ ticket: 'silent tickets', error: e.message }); }
+    try {
+      Object.assign(out, await Books.recordAndClose(deps, { waiting, replies, closedIds, store, now, dryRun }));
+    } catch (e) { out.failed.push({ ticket: 'book requests', error: e.message }); }
   }
   // A cancel request on an unshipped Cash on Delivery order: cancel it and
   // close the ticket (owner, 8 Dec 2026; utils/ticket-cod-cancel). Under the
@@ -193,7 +208,7 @@ exports.handler = async (event = {}) => {
   if (!process.env.OPENAI_API_KEY) return json(200, { ok: true, skipped: 'OPENAI_API_KEY not set' });
   try {
     const out = await run(D.realDeps(), { dryRun: !fromCron });
-    console.log(`[ticket-ai] ${fromCron ? 'run' : 'preview'} waiting=${out.waiting} drafted=${out.drafted.length} sent=${out.sent.length} failed=${out.failed.length} auto=${out.auto}`);
+    console.log(`[ticket-ai] ${fromCron ? 'run' : 'preview'} waiting=${out.waiting} drafted=${out.drafted.length} sent=${out.sent.length} failed=${out.failed.length} auto=${out.auto} silent_closed=${(out.silent_closed || []).length} silent_quiet=${(out.silent_quiet || []).length} silent_held=${(out.silent_held || []).length} email_replies=${(out.email_replies || []).length} books=${(out.book_recorded || []).length} problems=${JSON.stringify([...(out.silent_failed || []), ...(out.book_failed || [])]).slice(0, 400)}`);
     return json(200, { ok: true, preview: !fromCron, ...out });
   } catch (e) {
     console.error('[ticket-ai]', e);

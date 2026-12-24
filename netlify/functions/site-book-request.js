@@ -20,11 +20,10 @@
 
 const { createClient } = require('@supabase/supabase-js');
 const { requireAdmin } = require('./utils/admin-auth');
-const { parseRequest, demandByTitle, STATUSES } = require('./utils/site-book-request');
+const { TABLE, parseRequest, saveRequest, demandByTitle, STATUSES } = require('./utils/site-book-request');
 const { buildBookRequestsPdf } = require('./utils/book-requests-pdf');
 const { ALLOWED_ORIGINS, overEdgeLimit } = require('./ink-ai');
 
-const TABLE = 'site_book_requests';
 const MISSING_TABLE = /relation .* does not exist|Could not find the table/i;
 
 const headers = (origin) => ({
@@ -64,30 +63,8 @@ async function save(event, origin) {
   if (error) return json(400, { ok: false, error }, origin);
 
   try {
-    const client = db();
-    const { data: existing, error: findErr } = await client.from(TABLE)
-      .select('id, request_count, author, note, customer_name, phone, email')
-      .eq('contact_key', row.contact_key).eq('title_key', row.title_key).maybeSingle();
-    if (findErr) throw findErr;
-
-    if (existing) {
-      const { error: upErr } = await client.from(TABLE).update({
-        request_count: (existing.request_count || 1) + 1,
-        updated_at: new Date().toISOString(),
-        author: existing.author || row.author,
-        note: row.note || existing.note,
-        customer_name: existing.customer_name || row.customer_name,
-        phone: existing.phone || row.phone,
-        email: existing.email || row.email,
-      }).eq('id', existing.id);
-      if (upErr) throw upErr;
-      return json(200, { ok: true, again: true }, origin);
-    }
-
-    const { error: insErr } = await client.from(TABLE).insert(row);
-    // Two taps at once: the other one saved it.
-    if (insErr && insErr.code !== '23505') throw insErr;
-    return json(200, { ok: true }, origin);
+    const { again } = await saveRequest(db(), row);
+    return json(200, again ? { ok: true, again: true } : { ok: true }, origin);
   } catch (e) {
     console.warn('[site-book-request] save:', e.message);
     return json(503, { ok: false, error: 'Could not save your request just now. Please try again, or message us on WhatsApp.' }, origin);

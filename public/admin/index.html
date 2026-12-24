@@ -4672,7 +4672,7 @@ async function tkLoadAiBar() {
       + (on ? '<strong style="color:#6dbf6d;">ON</strong>' : '<strong>OFF</strong>')
       + (owner ? ' <button class="btn-outline" style="margin-left:.4rem;" onclick="tkSetAuto(' + (!on) + ', this)">' + (on ? 'Turn off' : 'Turn on') + '</button>'
         + ' <button class="btn-outline" onclick="tkAiPreview(this)">Preview</button>' : '')
-      + '<br/>Auto-close tickets whose order is already settled (full refund completed, or cancelled cash on delivery); the customer gets the closing email + WhatsApp and can reply to reopen: '
+      + '<br/>Auto-close, with the closing email + WhatsApp (the customer can reopen it for 7 days): tickets whose order is already settled (full refund completed, or cancelled cash on delivery); tickets the customer has not answered for 48 hours after our reply; and requests for a book we do not have, saved to Book Requests. A ticket stays open while we owe a refund, a return is not finished, or our last reply promised to come back: '
       + (d.settings && d.settings.close ? '<strong style="color:#6dbf6d;">ON</strong>' : '<strong>OFF</strong>')
       + (owner ? ' <button class="btn-outline" style="margin-left:.4rem;" onclick="tkSetClose(' + !(d.settings && d.settings.close) + ', this)">' + (d.settings && d.settings.close ? 'Turn off' : 'Turn on') + '</button>' : '');
   } catch (e) { bar.style.display = 'none'; }
@@ -4708,7 +4708,12 @@ async function tkAiPreview(btn) {
     if (d.skipped) { alert(d.skipped); return; }
     const lines = (d.drafted || []).map(r => r.ticket + ' — ' + r.intent + (r.auto_ok ? ' — WOULD AUTO-REPLY' : ' — suggestion only (' + (r.why || '') + ')'));
     const closing = (d.would_close || []).map(r => r.ticket + ' — ' + (r.kind === 'refunded' ? 'refunded' : 'COD cancelled'));
-    alert((closing.length ? 'Would auto-close ' + closing.length + ':\n' + closing.slice(0, 15).join('\n') + (closing.length > 15 ? '\n…' : '') + '\n\n' : '') + 'Waiting on us: ' + d.waiting + ' · already have a suggestion: ' + d.already + '\nNext ' + lines.length + ' (preview, nothing sent):\n\n' + (lines.join('\n') || 'none'));
+    const silent = d.would_close_silent || [], held = d.silent_held || [], books = d.would_record || [];
+    const some = (list) => list.slice(0, 15).join('\n') + (list.length > 15 ? '\n…' : '') + '\n\n';
+    alert((silent.length ? 'No answer for 48 hours, would close ' + silent.length + ':\n' + some(silent.map(r => r.ticket + (r.quiet ? ' — no message' : ''))) : '')
+      + (held.length ? 'No answer for 48 hours but kept open ' + held.length + ':\n' + some(held.map(r => r.ticket + ' — ' + r.why)) : '')
+      + (books.length ? 'Book requests ' + books.length + ':\n' + some(books.map(r => r.ticket + ' — ' + (r.closes ? 'would record and close: ' + r.books.join(', ') : 'stays open, we sell: ' + r.on_sale.join(', ')))) : '')
+      + (closing.length ? 'Would auto-close ' + closing.length + ':\n' + closing.slice(0, 15).join('\n') + (closing.length > 15 ? '\n…' : '') + '\n\n' : '') + 'Waiting on us: ' + d.waiting + ' · already have a suggestion: ' + d.already + '\nNext ' + lines.length + ' (preview, nothing sent):\n\n' + (lines.join('\n') || 'none'));
   } catch (e) { alert('Preview failed: ' + e.message); }
   finally { btn.disabled = false; btn.textContent = orig; }
 }
@@ -9870,8 +9875,7 @@ function productLifetimeOrders() {
 // ── Issue store credit for one order (owner, 16 Dec 2026). Dry run first:
 // shows what the customer paid and any credit already on the order, then asks
 // the amount, a reason and whether to email the code. Nothing is minted until
-// the last confirm. admin-issue-store-credit refuses a second credit for the
-// same order unless "issue another" is confirmed.
+// the last confirm. One order gets one store credit: a second is refused.
 async function issueStoreCreditUi(orderId) {
   const id = String(orderId || prompt('Order number (full, or its last 5 letters):', '') || '').trim();
   if (!id) return;
@@ -9887,25 +9891,25 @@ async function issueStoreCreditUi(orderId) {
     if (!first.ok) { alert('Store credit: ' + (first.d.error || ('HTTP ' + first.status))); return; }
     const info = first.d;
     const had = (info.existing_credits || []);
-    const hadText = had.length
-      ? '\n\nAlready on this order:\n' + had.map(c => `  • ${c.code} ₹${c.value} — ${c.used_on ? 'used on ' + c.used_on : c.status}`).join('\n')
-      : '';
+    if (had.length) {
+      alert(`Store credit was already given for ${info.order_id}:\n`
+        + had.map(c => `  • ${c.code} ₹${c.value} — ${c.used_on ? 'used on ' + c.used_on : c.status}${c.order_id && c.order_id !== info.order_id ? ' (given on ' + c.order_id + ')' : ''}`).join('\n')
+        + '\n\nA second one cannot be issued.');
+      return;
+    }
     const amountText = prompt(
       `${info.order_id} · ${info.customer || 'customer'} · ${String(info.order_status || '').replace(/_/g, ' ')}\n`
-      + `Customer paid ₹${info.paid}.${hadText}\n\nStore credit amount in ₹:`, String(info.suggested_amount || info.paid || ''));
+      + `Customer paid ₹${info.paid}.`
+      + (info.return_credit_due ? `\n\n⚠️ This order has a return that gives ₹${info.return_credit_due} store credit by itself when the courier picks it up. Anything you give now comes off it.` : '')
+      + `\n\nStore credit amount in ₹:`, String(info.suggested_amount || info.paid || ''));
     if (amountText === null) return;
     const amount = Math.round(Number(String(amountText).replace(/[^\d.]/g, '')));
     if (!amount || amount < 1) { alert('Enter an amount of at least ₹1.'); return; }
-    let allowAnother = false;
-    if (had.length) {
-      allowAnother = confirm(`This order already has store credit (${had.map(c => c.code + ' ₹' + c.value).join(', ')}).\n\nIssue ANOTHER ₹${amount}?`);
-      if (!allowAnother) return;
-    }
     const reason = prompt('Reason (optional, goes in the email):', '');
     if (reason === null) return;
     const email = info.has_email ? confirm(`Email the code to the customer?\n\nOK = email it · Cancel = don't email (you'll get a message to paste on WhatsApp)`) : false;
     if (!confirm(`Issue ₹${amount} store credit to ${info.customer || 'the customer'} for ${info.order_id}?\n\nValid 6 months, usable on an order of ₹${amount} or more.${email ? '\nThe code will be emailed.' : '\nNothing is sent to the customer.'}`)) return;
-    const done = await call({ order_id: info.order_id, amount, reason: reason || '', email, allow_another: allowAnother, dry_run: false });
+    const done = await call({ order_id: info.order_id, amount, reason: reason || '', email, dry_run: false });
     if (!done.ok || !done.d.issued) { alert('Store credit not issued: ' + (done.d.error || ('HTTP ' + done.status))); return; }
     const r = done.d;
     try { await navigator.clipboard.writeText(r.message); } catch (_) {}

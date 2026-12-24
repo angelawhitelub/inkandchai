@@ -12,7 +12,7 @@
 const { isValidIndianMobile, isValidEmail, normalizeIndianPhone } = require('./spam-filter');
 
 const STATUSES = ['new', 'sourcing', 'added', 'unavailable', 'closed'];
-const SOURCES = ['overlay', 'books', 'product', 'home', 'other'];
+const SOURCES = ['overlay', 'books', 'product', 'home', 'ticket', 'other'];
 
 const clean = (v, max) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 
@@ -55,6 +55,35 @@ function parseRequest(body = {}) {
   };
 }
 
+const TABLE = 'site_book_requests';
+
+/** Save a parsed row: one per customer per book, asking again adds to request_count. → { again } */
+async function saveRequest(client, row) {
+  const { data: existing, error: findErr } = await client.from(TABLE)
+    .select('id, request_count, author, note, customer_name, phone, email')
+    .eq('contact_key', row.contact_key).eq('title_key', row.title_key).maybeSingle();
+  if (findErr) throw findErr;
+
+  if (existing) {
+    const { error: upErr } = await client.from(TABLE).update({
+      request_count: (existing.request_count || 1) + 1,
+      updated_at: new Date().toISOString(),
+      author: existing.author || row.author,
+      note: row.note || existing.note,
+      customer_name: existing.customer_name || row.customer_name,
+      phone: existing.phone || row.phone,
+      email: existing.email || row.email,
+    }).eq('id', existing.id);
+    if (upErr) throw upErr;
+    return { again: true };
+  }
+
+  const { error: insErr } = await client.from(TABLE).insert(row);
+  // Two taps at once: the other one saved it.
+  if (insErr && insErr.code !== '23505') throw insErr;
+  return { again: false };
+}
+
 /**
  * Admin view: demand per book, so the most wanted titles are sourced first.
  * rows: site_book_requests rows (one per customer per book).
@@ -93,4 +122,4 @@ function groupByBook(rows) {
   return demand.map((d) => byKey.get(d.title_key));
 }
 
-module.exports = { parseRequest, titleKey, demandByTitle, groupByBook, asked, STATUSES, SOURCES };
+module.exports = { TABLE, parseRequest, saveRequest, titleKey, demandByTitle, groupByBook, asked, STATUSES, SOURCES };
