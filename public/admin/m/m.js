@@ -375,17 +375,30 @@
   async function viewOrders() {
     const o = state.orders;
     const root = mount(appbar({ title: 'Orders', sub: o.total ? ordersSub() : '', actions: refreshBtn })
-      + `<label class="search">${ICON.search}<input type="search" placeholder="Order id, name, phone, AWB…" value="${esc(o.q)}" enterkeyhint="search" data-q>${o.q ? `<button data-clear aria-label="Clear">${ICON.x}</button>` : ''}</label>
+      + `<label class="search">${ICON.search}<input type="search" aria-label="Search orders" placeholder="Order ID, name, phone, AWB…" value="${esc(o.q)}" enterkeyhint="search" data-q><button data-clear aria-label="Clear" ${o.q ? '' : 'hidden'}>${ICON.x}</button></label>
       <div class="chips">${ORDER_FILTERS.map(([id, label]) => `<button class="chip ${id === o.filter && !o.q ? 'on' : ''}" data-f="${id}">${label}</button>`).join('')}</div>
       <div class="list" data-list></div><div data-more></div>`, { tab: 'orders' });
     const input = root.querySelector('[data-q]');
-    const run = debounce(() => { o.q = input.value.trim(); resetOrders(); viewOrders(); }, 450);
+    // Updating results in place keeps the keyboard open while typing.
+    const run = debounce(async () => {
+      if (!root.isConnected || input.value.trim() === o.q) return;
+      o.q = input.value.trim();
+      resetOrders();
+      root.querySelector('[data-clear]').hidden = !o.q;
+      root.querySelectorAll('[data-f]').forEach(b => b.classList.toggle('on', !o.q && b.dataset.f === o.filter));
+      root.querySelector('[data-more]').replaceChildren();
+      try { await loadOrders(); } catch { return; }
+      if (root.isConnected && (o.done || o.list.length)) drawOrders();
+    }, 350);
     input.addEventListener('input', run);
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { input.blur(); } });
     const clear = root.querySelector('[data-clear]');
     if (clear) clear.onclick = () => { o.q = ''; resetOrders(); viewOrders(); };
     root.querySelectorAll('[data-f]').forEach((b) => { b.onclick = () => { o.filter = b.dataset.f; o.q = ''; resetOrders(); viewOrders(); }; });
-    if (!o.list.length && !o.done) await loadOrders();
+    if (!o.list.length && !o.done) {
+      try { await loadOrders(); } catch { return; }
+    }
+    if (!root.isConnected || (!o.done && !o.list.length)) return;
     drawOrders();
     if (o.scroll) { window.scrollTo(0, o.scroll); o.scroll = 0; }
   }
@@ -395,21 +408,25 @@
     return `${o.total.toLocaleString('en-IN')} ${what}`;
   }
   function resetOrders() { Object.assign(state.orders, { list: [], page: 0, total: 0, done: false, scroll: 0 }); }
+  let ordersRequest = 0;
   async function loadOrders() {
+    const request = ++ordersRequest;
     const o = state.orders;
     const listEl = app.querySelector('[data-list]');
     if (listEl && !o.list.length) listEl.innerHTML = skeletonList();
     try {
       const statuses = o.q ? null : ORDER_FILTERS.find((f) => f[0] === o.filter)[2];
       const data = await api('get-orders', { query: { page: o.page + 1, limit: 30, statuses, q: o.q || undefined } });
+      if (request !== ordersRequest) return;
       o.page += 1;
       o.total = data.total || 0;
       for (const row of data.orders || []) { o.list.push(row); o.byRef.set(orderRef(row), row); }
       o.done = (data.orders || []).length < 30;
       o.loadedAt = Date.now();
-      const sub = app.querySelector('.appbar .sub');
+      const sub = listEl?.closest('main')?.querySelector('.appbar .sub');
       if (sub) sub.textContent = ordersSub();
     } catch (e) {
+      if (request !== ordersRequest) return;
       if (!e.quiet && listEl) listEl.innerHTML = errorBox(e);
       o.done = true;
       throw e;
@@ -427,16 +444,17 @@
     }
     listEl.innerHTML = o.list.map((row) => {
       const m = money(row);
+      const payment = ['cod_pending','partial_cod_pending','partial_cod'].includes(row.status) ? '' : payPill(row);
       return `<div class="card"><a class="list-item" href="#/order/${encodeURIComponent(orderRef(row))}">
         <div class="oi-top"><span class="oi-id">${esc(orderRef(row))}</span><span class="oi-when">${esc(ago(row.created_at))}</span></div>
         <div class="oi-name ellipsis">${esc(row.customer_name || 'No name')}</div>
         <div class="oi-items ellipsis">${esc(itemsSummary(row))}</div>
-        <div class="oi-bottom"><span class="oi-amt">${rupees(m.full)}</span><span class="row" style="gap:6px">${payPill(row)}${statusPill(row.status)}</span></div>
+        <div class="oi-bottom"><span class="oi-amt">${rupees(m.full)}</span><span class="row" style="gap:6px">${payment}${statusPill(row.status)}</span></div>
       </a></div>`;
     }).join('');
     more.innerHTML = o.done ? '' : '<button class="more-btn" data-load>Load more</button>';
     const btn = more.querySelector('[data-load]');
-    if (btn) btn.onclick = () => busy(btn, async () => { await loadOrders().catch(() => {}); drawOrders(); });
+    if (btn) btn.onclick = () => busy(btn, async () => { await loadOrders().catch(() => {}); if (btn.isConnected) drawOrders(); });
   }
 
   async function viewOrder(ref) {
@@ -1065,12 +1083,22 @@
     const root = mount(appbar({ title: 'More', sub: who ? `Signed in as ${who}${state.session.role && state.session.role !== 'owner' ? ' · ' + state.session.role : ''}` : '' }) + `
       <div class="section-title">Appearance</div>
       <div class="seg" data-theme-seg>${[['system', 'Auto'], ['light', 'Light'], ['dark', 'Dark']].map(([id, l]) => `<button class="${theme === id ? 'on' : ''}" data-th="${id}">${l}</button>`).join('')}</div>
+      <div class="section-title">Text size</div>
+      <div class="seg" role="group" aria-label="Text size">${['Standard','Large'].map((label,i) => {
+        const active = document.documentElement.classList.contains('large-type') === !!i;
+        return `<button class="${active ? 'on' : ''}" aria-pressed="${active}" data-size="${i}">${label}</button>`;
+      }).join('')}</div>
       <div class="section-title">Desktop admin</div>
       <div class="links">${desk.map(([id, l]) => `<a class="menu-item" href="/admin/?desktop=1#${id}"><span class="ic">${ICON.desktop}</span><span>${l}</span></a>`).join('')}</div>
       <div class="section-title">Store</div>
       <div class="links"><a class="menu-item" href="/" target="_blank" rel="noopener"><span class="ic">${ICON.link}</span><span>Open inkandchai.in</span></a>
       <button class="menu-item" data-out><span class="ic red">${ICON.out}</span><span>Sign out</span></button></div>
       <div class="foot">Ink &amp; Chai mobile admin</div>`, { tab: 'more' });
+    root.querySelectorAll('[data-size]').forEach(b => b.onclick = () => {
+      document.documentElement.classList.toggle('large-type', b.dataset.size === '1');
+      try { localStorage.iac_m_large = b.dataset.size; } catch {}
+      viewMore();
+    });
     root.querySelectorAll('[data-th]').forEach((b) => { b.onclick = () => {
       const v = b.dataset.th;
       try { if (v === 'system') localStorage.removeItem('iac_m_theme'); else localStorage.setItem('iac_m_theme', v); } catch (e) {}

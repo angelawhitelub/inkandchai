@@ -35,46 +35,46 @@ function open({ inner, outer = inner, dpr = 2, touch = false, store = {} }) {
 }
 
 test('Auto follows the display: laptop, Full HD, big monitor, phone', () => {
-  assert.equal(open({ inner: 1366, dpr: 1 }).label, 'Auto 74%');
-  assert.equal(open({ inner: 1470 }).label, 'Auto 74%');
-  assert.equal(open({ inner: 1710 }).label, 'Auto 75%');
-  assert.equal(open({ inner: 1920, dpr: 1 }).label, 'Auto 84%');
+  assert.equal(open({ inner: 1366, dpr: 1 }).label, 'Auto 94%');
+  assert.equal(open({ inner: 1470 }).label, 'Auto 94%');
+  assert.equal(open({ inner: 1710 }).label, 'Auto 100%');
+  assert.equal(open({ inner: 1920, dpr: 1 }).label, 'Auto 100%');
   assert.equal(open({ inner: 2560, dpr: 1 }).label, 'Auto 100%');
   assert.equal(open({ inner: 390, dpr: 3, touch: true }).label, 'Auto 100%');
-  assert.equal(open({ inner: 1180, touch: true }).label, 'Auto 90%');
+  assert.equal(open({ inner: 1180, touch: true }).label, 'Auto 100%');
 });
 
 test('moving the window to another display changes the size at once', () => {
   const page = open({ inner: 1470 });
-  assert.equal(page.style.zoom, '0.74');
+  assert.equal(page.style.zoom, '0.94');
   page.resize({ innerWidth: 1920, outerWidth: 1920, devicePixelRatio: 1 });
-  assert.equal(page.style.zoom, '0.84');
+  assert.equal(page.style.zoom, '');
   page.resize({ innerWidth: 2560, outerWidth: 2560 });
   assert.equal(page.style.zoom, '');
 });
 
 test('browser zoom still works: it is not cancelled out', () => {
-  // Chrome at 80% on a 1710px Mac: 2137 CSS px inside, pixel ratio 1.6.
-  assert.equal(open({ inner: 2137, outer: 1710, dpr: 1.6 }).label, 'Auto 75%');
+  // Chrome at 80% on a 1540px Mac: 1925 CSS px inside, pixel ratio 1.6.
+  assert.equal(open({ inner: 1925, outer: 1540, dpr: 1.6 }).label, 'Auto 96%');
   // A side panel narrows the page without zoom: use the room that is left.
-  assert.equal(open({ inner: 1350, outer: 1710, dpr: 2 }).label, 'Auto 74%');
+  assert.equal(open({ inner: 1350, outer: 1710, dpr: 2 }).label, 'Auto 94%');
 });
 
 test('a size picked before stays as it looked, and scales on another display', () => {
-  const page = open({ inner: 2137, outer: 1710, dpr: 1.6, store: { iac_admin_font_scale: '0.7' } });
+  const page = open({ inner: 1925, outer: 1540, dpr: 1.6, store: { iac_admin_font_scale: '0.7' } });
   assert.equal(page.label, '70%');
   page.resize({ innerWidth: 2400, outerWidth: 1920, devicePixelRatio: 0.8 });
-  assert.equal(page.label, '79%');
+  assert.equal(page.label, '73%');
   page.window.resetFontScale();
-  assert.equal(page.label, 'Auto 84%');
+  assert.equal(page.label, 'Auto 100%');
 });
 
 test('A+ and A- change the size; back to the automatic size reads Auto', () => {
   const page = open({ inner: 1920, dpr: 1 });
   page.window.bumpFontScale(0.1);
-  assert.equal(page.label, '94%');
+  assert.equal(page.label, '110%');
   page.window.bumpFontScale(-0.1);
-  assert.equal(page.label, 'Auto 84%');
+  assert.equal(page.label, 'Auto 100%');
   for (let i = 0; i < 12; i++) page.window.bumpFontScale(-0.1);
   assert.equal(page.label, '50%');
 });

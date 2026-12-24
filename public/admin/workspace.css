@@ -1,0 +1,250 @@
+/* App shell. The other admin sections still use the shared admin colour tokens. */
+:root {
+  --ui:system-ui,-apple-system,"Segoe UI",sans-serif;
+  --bar:72px; --rail:clamp(235px,14rem,305px);
+  --bg:#f5f7fa; --surface:#fff; --line:#dfe5e9; --edge:#cdd6dc;
+  --ink:#172836; --sub:#35485a; --muted:#586b7d; --accent:#05685b;
+  --tint:#def3ed; --hover:#f2f7f7; --soft:#f7f9fb;
+  --gold:var(--accent); --gold-light:#08564e; --gold-dim:#376859;
+  --cream:var(--ink); --cream-dim:var(--muted);
+}
+html[data-theme=dark] {
+  --surface:#191f27; --bg:#10151d; --ink:#f5f7fa; --sub:#d4e0ec; --muted:#adbed0;
+  --accent:#70e1c8; --line:#303c49; --edge:#475767; --hover:#22303d; --soft:#1f2935; --tint:#173d3b;
+}
+body { background:var(--bg); font-family:var(--ui); line-height:1.5 }
+#dashboard { padding:26px clamp(18px,2.25vw,46px) 50px; min-width:0; transition:margin-left .18s ease,width .18s ease }
+@media(min-width:1081px) {
+  .rail-open #dashboard { margin-left:var(--rail); width:calc(100% - var(--rail)) }
+}
+#dashboard .admin-section { min-width:0 }
+#appHeader, #dashboard { font-family:var(--ui); color:var(--ink) }
+#appHeader {
+  height:var(--bar); padding:0 1.5rem 0 0; justify-content:flex-start; align-items:center;
+  flex-wrap:nowrap; gap:16px; background:var(--surface); box-shadow:none; border-color:var(--line);
+}
+body:not(:has(#dashboard .admin-section.active)) #appHeader :is(.account,.crumb,#navToggle) { display:none }
+#appHeader .brand, .crumb, .nav-right, .app-btn, .view-switch, .order-controls, .list-tools, .dates, #listSelection {
+  display:flex; align-items:center; gap:10px;
+}
+#appHeader .brand {
+  flex:none; width:var(--rail); height:100%; padding-left:24px; font-size:24px; font-weight:750;
+  letter-spacing:-.04em; white-space:nowrap; color:var(--ink);
+}
+.brand span, .account [data-icon=person] { display:grid; place-items:center; width:36px; height:36px; border-radius:10px; background:#08695c; color:white }
+.app-icon { display:block; width:19px; height:19px; flex:none; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
+.brand .app-icon { width:23px; height:23px }
+.app-btn, #appHeader :is(#refreshBtn,#themeToggle), #appHeader .fontzoom {
+  justify-content:center; min-height:44px; padding:9px 14px; gap:8px;
+  color:var(--sub); border:1px solid var(--edge); border-radius:10px; background:var(--surface);
+  font:600 max(15px,.88rem)/1.35 var(--ui); letter-spacing:0; box-shadow:0 1px 2px #152b3f06;
+  white-space:nowrap; cursor:pointer; list-style:none; transition:background .15s;
+}
+.app-btn::-webkit-details-marker { display:none }
+.app-btn [data-icon=down] svg, .crumb svg { width:15px; height:15px }
+.crumb { font-size:max(15px,.9rem); color:var(--muted) }
+.crumb strong { color:var(--ink); font-weight:600 }
+#appHeader .nav-right { margin-left:auto; width:auto; flex-wrap:nowrap }
+#appHeader :is(.fontzoom,#themeToggle,#navToggle,.account summary) { padding:0; min-width:42px }
+#appHeader :is(#navToggle,.account summary) { border-color:transparent; box-shadow:none }
+#appHeader .account summary { padding:0 5px; gap:6px }
+.account [data-icon=person] { background:var(--tint); color:var(--accent); border-radius:50%; width:32px; height:32px }
+#appHeader #adminChip { border:0; padding:0; color:var(--ink)!important; background:none; font:600 max(15px,.88rem) var(--ui); letter-spacing:0 }
+#appHeader .fontzoom { gap:0 }
+#appHeader .fontzoom button { height:42px; color:var(--sub); font-family:var(--ui) }
+#appHeader #fzVal { font-size:max(14px,.82rem) }
+#appHeader #themeToggle { font-size:18px }
+#appHeader #refreshBtn:hover, #appHeader .app-btn:hover, .app-btn:hover, .app-menu[open] summary { background:var(--hover); transform:none }
+.app-btn[aria-expanded=true], .app-btn[aria-pressed=true] { background:var(--tint); color:var(--accent); border-color:var(--accent) }
+.app-btn.primary, #loginPanel #emailLoginBtn { background:#08695c; border-color:#08695c; color:#fff; font-weight:650; border-radius:10px }
+.app-btn.primary:hover, #loginPanel #emailLoginBtn:hover { background:#055548 }
+.app-menu { position:relative }
+.menu-content {
+  position:absolute; z-index:40; top:calc(100% + 6px); right:0; width:max-content; max-width:90vw;
+  padding:7px; border:1px solid var(--line); border-radius:12px; background:var(--surface); box-shadow:0 10px 30px #102c4521;
+}
+.app-menu .menu-content :is(button,a) {
+  display:block; width:100%; text-align:left; padding:10px; border:0; border-radius:7px;
+  background:transparent; box-shadow:none; color:var(--sub); font-family:var(--ui);
+}
+.app-menu .menu-content :is(button,a):hover { transform:none; color:var(--accent); background:var(--hover) }
+#loginPanel { background:var(--surface); border:1px solid var(--line); border-radius:20px; padding:32px; width:min(460px,94%); margin:8vh auto }
+#loginPanel h2, #tab-orders h1 { font:730 2rem/1.16 var(--ui)!important; letter-spacing:-.04em; color:var(--ink) }
+#loginPanel input:not([type=checkbox]) { border-radius:10px; min-height:48px }
+#tab-orders .dash-header { align-items:center; margin-bottom:22px }
+#dashSubtitle { font-size:max(15px,.88rem); letter-spacing:0; color:var(--muted); margin:4px 0 0; font-weight:500 }
+.order-controls { flex-wrap:wrap }
+#tab-orders [hidden], #tab-orders[data-view=list] .order-size-panel { display:none!important }
+#tab-orders>.stats-row { grid-template-columns:repeat(5,minmax(0,1fr)); gap:14px; margin-bottom:22px }
+#tab-orders .stats-row .stat-card, #orderWorkspace, #insights, #actionTools {
+  border:1px solid var(--line); background:var(--surface); border-radius:15px; box-shadow:0 2px 4px #142a3d05;
+}
+#tab-orders .stats-row .stat-card {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; align-content:center; text-align:left;
+  padding:16px 18px; min-height:110px; transition:border-color .15s,background .15s;
+}
+#tab-orders .stats-row button:hover { border-color:var(--accent); transform:none }
+#tab-orders .stats-row .stat-card.active {
+  border-color:var(--accent); box-shadow:inset 0 0 0 .5px var(--accent);
+  background:color-mix(in srgb,var(--tint) 52%,var(--surface));
+}
+#tab-orders .stats-row .stat-label { font:550 max(15px,.91rem)/1.4 var(--ui); color:var(--sub); letter-spacing:0; grid-column:1; overflow-wrap:anywhere }
+#tab-orders .stats-row .stat-val {
+  font:700 1.87rem/1.2 var(--ui)!important; color:var(--ink)!important; grid-column:1/-1;
+  letter-spacing:-.035em; font-variant-numeric:tabular-nums; margin-top:6px; white-space:normal;
+}
+#tab-orders .stats-row .stat-card.active .stat-val { color:var(--accent)!important }
+.stats-row i { grid-area:1/2/3/3; align-self:start; padding:9px; margin-left:3px; border-radius:11px; color:var(--accent); background:var(--tint) }
+.stats-row [data-status=__unshipped] i { color:#a55b06; background:#fff0d7 }
+.stats-row [data-status=shipped] i { color:#2262bf; background:#e5efff }
+.stats-row [data-status=delivered] i { color:#19724b; background:#dcf6e7 }
+.stats-row [data-status=cancelled] i { color:#b4404e; background:#ffe9ec }
+.stats-row #statCopies { grid-column:1/-1 }
+.stats-row #statCopies:empty { display:none }
+#insights, #actionTools { padding:20px; margin-bottom:20px }
+#insights .stats-row { grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr)); gap:10px }
+#insights .stats-row .stat-label { grid-column:1/-1 }
+#actionTools .focus-actions { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr)); gap:9px; margin-bottom:16px; justify-content:start }
+#actionTools h3, #actionTools .focus-actions>span { grid-column:1/-1; max-width:none!important; margin-top:10px }
+#actionTools button { border-radius:10px; padding:9px 12px; font-family:var(--ui); white-space:normal; text-align:left }
+#actionTools p { color:var(--muted) }
+#orderWorkspace { scroll-margin-top:calc(var(--bar) + 12px); container-type:inline-size }
+.list-tools { padding:18px; flex-wrap:wrap }
+.list-tools .order-search { flex:1 1 240px; margin:0; position:relative }
+.list-tools .order-search label { position:absolute; top:50%; left:14px; transform:translateY(-50%); color:var(--muted); margin:0 }
+#searchBox {
+  font:450 max(16px,.93rem)/1.35 var(--ui); padding:10px 14px 10px 43px; min-height:45px;
+  border:1px solid var(--edge); border-radius:10px; color:var(--ink); background:var(--soft); box-shadow:none;
+}
+#searchBox:focus { outline:2px solid var(--accent); outline-offset:1px }
+#orderSearchHint { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+.view-switch { border:1px solid var(--edge); border-radius:10px; padding:3px; gap:1px }
+.view-switch button { padding:8px 10px; min-height:36px; border:0; border-radius:7px; box-shadow:none }
+#dateTools, #filterTools { padding:0 18px 16px }
+#orderWorkspace .toolbar, .dates, #orderWorkspace .region-bar { display:flex; flex-wrap:wrap; gap:8px; overflow:visible; margin-bottom:10px }
+#orderWorkspace :is(.filter-btn,.region-btn,select,input[type=date]) {
+  padding:8px 12px; min-height:42px; border-radius:9px; font:550 max(15px,.9rem) var(--ui); color:var(--sub); background:var(--surface); border:1px solid var(--edge);
+}
+#orderWorkspace :is(.filter-btn,.region-btn).active { color:var(--accent); border-color:var(--accent); background:var(--tint) }
+#orderWorkspace :is(.hint,.sub-toolbar,.order-size-panel) { padding-inline:18px; margin:0 0 12px!important }
+#appliedFilters:not(:empty), #listSelection { display:flex; padding:0 18px 14px; flex-wrap:wrap; gap:8px }
+#appliedFilters button { color:var(--accent); background:var(--tint); padding:6px 12px; cursor:pointer; font:600 .88rem var(--ui); border:0; border-radius:7px }
+#filterCount:empty { display:none }
+#orderList { font-size:max(16px,.94rem); line-height:1.4; font-weight:450 }
+.list-head, .order-line {
+  display:grid; align-items:center; grid-template-columns:24px minmax(0,1.2fr) minmax(0,1fr) minmax(0,1.25fr) minmax(0,.7fr) minmax(0,1fr) 18px;
+  padding:15px 20px; gap:16px; border-top:1px solid var(--line); overflow-wrap:anywhere;
+}
+.list-head { padding-block:12px; color:var(--muted); font-size:max(15px,.86rem); font-weight:600; background:var(--soft) }
+#orderList button { border:0; background:none; color:inherit; font:inherit; cursor:pointer; text-align:left; overflow-wrap:anywhere }
+.list-head button::after { content:attr(data-direction); margin-left:6px }
+#orderList input { width:18px; height:18px; cursor:pointer; accent-color:var(--accent); margin:auto }
+.order-line { cursor:pointer; transition:background .12s }
+.order-line label { display:grid; min-height:42px; cursor:pointer }
+.order-line:hover { background:var(--hover) }
+.order-line:has(:checked) { background:var(--tint) }
+.order-line strong, #orderList .order-line button { font-weight:630 }
+#orderList .order-line button { color:var(--accent) }
+#orderList .order-line button:hover { text-decoration:underline }
+.order-line small { display:block; color:var(--muted); margin-top:3px; font-size:max(14px,.84rem); font-weight:450 }
+.order-line .book-name { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden }
+.order-line>.app-icon { color:var(--muted) }
+.state-tag {
+  display:inline-flex; align-items:center; border-radius:8px; padding:5px 9px; gap:7px;
+  font-size:max(15px,.84rem); font-weight:600; line-height:1.3; color:#8a4900; background:#fff0d5;
+}
+.state-tag::before { content:""; flex:none; width:7px; height:7px; border-radius:50%; background:currentColor }
+.state-tag:is([data-state=shipped],[data-state=in_transit],[data-state=out_for_delivery]) { color:#2056aa; background:#e5efff }
+.state-tag:is([data-state=paid],[data-state=delivered]) { color:#116346; background:#dcf5e9 }
+.state-tag:is([data-state=confirmed],[data-state=refunded]) { color:#6641a3; background:#f0eaff }
+.state-tag:is([data-state=cancel_requested],[data-state=cancelled],[data-state=delivery_failed]) { color:#aa303d; background:#ffe6e9 }
+#ordersPagination { border:0; border-top:1px solid var(--line); margin:0; padding:15px 18px; background:transparent; flex-wrap:wrap }
+#orderPanel { font-family:var(--ui); zoom:1; --op-w:min(32rem,100vw); background:var(--surface) }
+#orderPanel .op-body { font-size:max(16px,.95rem) }
+#orderPanel .op-btn { font:600 max(16px,.9rem)/1.35 var(--ui) }
+#orderPanel .op-dim, #orderPanel .op-body .items-cell { font-size:max(15px,.88rem) }
+#orderWorkspace .orders-pagination-actions button { font-size:max(15px,.88rem); letter-spacing:0; min-height:44px; text-transform:none }
+#orderWorkspace #allCancHidden { font-size:max(15px,.87rem)!important }
+html[data-theme=dark] #searchBox::placeholder { color:var(--muted) }
+#orderWorkspace #orderList .list-head input { display:block }
+#tab-orders .stats-row .stat-card:has(.stat-val:empty) .stat-label { align-self:center; grid-row:1/3 }
+#tab-orders .stats-row .stat-val:empty { display:none }
+#appHeader .crumb { min-width:0; flex-shrink:1 }
+#appHeader .crumb strong { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+#appHeader .nav-right #refreshBtn { padding:9px 12px; min-height:44px; font-family:var(--ui); letter-spacing:0 }
+#appHeader .nav-right #refreshBtn .spinner { margin-right:3px }
+#appHeader .nav-right .fontzoom button { padding-inline:5px }
+#appHeader .nav-right #fzVal { letter-spacing:0 }
+#appHeader .nav-right .account summary { padding-inline:3px }
+.staff-view #cancelWindowBox { display:none!important }
+@container (max-width:960px) {
+  .list-head,.order-line { grid-template-columns:20px 1.5fr 1fr .8fr 1fr 18px; gap:10px; padding-inline:14px }
+  :is(.list-head,.order-line)>:nth-child(4) { display:none }
+}
+@container (max-width:720px) {
+  .list-tools { padding:14px; gap:7px }
+  .list-tools .order-search { flex-basis:100% }
+  .list-tools>.app-btn { padding-inline:9px }
+  .list-head,.order-line { grid-template-columns:20px minmax(0,1fr) minmax(0,1fr) }
+  .order-line>label { grid-row:1/3 }
+  .order-line>div:nth-child(5),.list-head button:nth-child(5) { grid-column:2 }
+  .order-line>.app-icon { display:none }
+}
+@media(max-width:1200px) {
+  #tab-orders>.stats-row .stat-card { padding:13px }
+  #tab-orders>.stats-row i { padding:5px }
+}
+@media(max-width:965px) {
+  #appHeader .crumb { display:none }
+  #tab-orders>.stats-row { grid-template-columns:repeat(auto-fit,minmax(150px,1fr))!important; gap:9px }
+}
+@media(max-width:930px) {
+  #appHeader .brand { width:auto; font-size:21px; padding-left:14px }
+  #appHeader .account #adminChip, #appHeader .account [data-icon=down] { display:none }
+}
+@media(max-width:760px) {
+  :root { --bar:64px }
+  #appHeader { padding:0 9px; gap:5px }
+  #appHeader .brand { display:none }
+  #appHeader .nav-right { gap:6px }
+  #appHeader .nav-right #refreshBtn { padding:7px }
+  #appHeader .fontzoom button { min-width:36px }
+  #dashboard { padding:16px 10px 24px }
+  #tab-orders>.stats-row { grid-template-columns:repeat(2,minmax(0,1fr))!important }
+  #tab-orders>.stats-row .stat-card { min-height:78px }
+  #tab-orders>.stats-row .stat-card:first-child { grid-column:1/-1 }
+  .order-controls { gap:6px }
+  .order-controls .app-btn { padding-inline:10px }
+  .order-controls .menu-content { right:auto; left:-70px }
+}
+@media(max-width:480px) {
+  #appHeader .nav-right #refreshBtn { font-size:0!important; width:38px; padding:0 }
+  #refreshBtn::before { content:'↻'; font-size:20px }
+  #appHeader .fontzoom button { padding-inline:2px }
+  #appHeader #fzVal { min-width:63px }
+  #appHeader #themeToggle { min-width:32px }
+  #orderWorkspace input[type=date] { max-width:100% }
+}
+@media(max-width:360px) {
+  #appHeader { padding:0 3px; gap:2px }
+  #appHeader .nav-right { gap:3px }
+  #appHeader #fzVal { letter-spacing:0; font-size:12px; min-width:55px }
+  #appHeader .fontzoom button { min-width:30px }
+  #appHeader #navToggle, #appHeader .account summary { min-width:35px; padding:0 }
+}
+@media(prefers-reduced-motion:reduce) {
+  #dashboard, #adminTabBar.grouped-nav, #dashboard *, #appHeader * { transition:none!important; animation:none!important }
+}
+
+/* Keep book titles legible even with the sidebar open. Explicitly sized
+   columns still use the widths stored by the table editor. */
+@media(min-width:821px) {
+  #ordersTableSection table:not(.order-table-sized) :is(th,td):nth-child(2) { min-width:12rem }
+  #ordersTableSection table:not(.order-table-sized) td.items-cell { min-width:18rem }
+  #ordersTableSection table:not(.order-table-sized) td[data-label=Amount] { min-width:8rem }
+  #ordersTableSection table:not(.order-table-sized) td[data-label=Payment] { min-width:9rem }
+  #ordersTableSection table:not(.order-table-sized) td[data-label=Status] { min-width:12rem }
+  #ordersTableSection table:not(.order-table-sized) td.addr-cell { min-width:16rem }
+  #ordersTableSection { max-height:calc(100dvh - var(--bar) - 24px); overflow:auto }
+  #ordersTableSection th { position:sticky; top:0; z-index:3 }
+}

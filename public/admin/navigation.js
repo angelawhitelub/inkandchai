@@ -1,84 +1,87 @@
-/* Group existing admin links without changing routing or permission checks. */
+/* Sidebar links stay in the original permission and tab routing system. */
 (() => {
   const nav = document.getElementById('adminTabBar');
-  if (!nav?.classList.contains('grouped-nav')) return;
+  const toggle = document.getElementById('navToggle');
+  const narrow = matchMedia('(max-width: 1080px)');
   const groups = [...nav.querySelectorAll('.admin-nav-group')];
-  let openGroup = null, closeTimer, hoverOpened = false;
-  const linksFor = group => [...group.querySelectorAll('.admin-tab')].filter(link => !link.hidden && link.style.display !== 'none');
-  function close() {
-    clearTimeout(closeTimer);
-    if (!openGroup) return;
-    openGroup.classList.remove('is-open');
-    openGroup.querySelector('button').setAttribute('aria-expanded', 'false');
-    openGroup.querySelector('.admin-nav-menu').hidden = true;
-    openGroup = null;
+  const visible = el => !el.hidden && el.style.display !== 'none';
+  const linksFor = group => [...group.querySelectorAll('.admin-tab')].filter(visible);
+
+  function showRail(show) {
+    document.body.classList.toggle('rail-open', show);
+    toggle.setAttribute('aria-expanded', String(show));
+    nav.inert = !show;
   }
-  function open(group, focus = false, last = false, hover = false) {
-    clearTimeout(closeTimer);
-    if (openGroup !== group) close();
-    openGroup = group;
-    hoverOpened = hover;
-    group.classList.add('is-open');
-    const menu = group.querySelector('.admin-nav-menu');
-    menu.hidden = false;
-    group.querySelector('button').setAttribute('aria-expanded', 'true');
-    menu.style.removeProperty('--menu-shift');
-    if (matchMedia('(min-width:761px)').matches) {
-      const rect = menu.getBoundingClientRect();
-      const shift = Math.min(0, window.innerWidth - 16 - rect.right);
-      if (shift) menu.style.setProperty('--menu-shift', shift + 'px');
+  function resetRail() {
+    let collapsed = false;
+    try { collapsed = localStorage.iac_admin_rail === 'closed'; } catch {}
+    showRail(!narrow.matches && !collapsed);
+  }
+  resetRail();
+  narrow.addEventListener('change', resetRail);
+  toggle.onclick = () => {
+    showRail(nav.inert);
+    if (narrow.matches && !nav.inert) nav.querySelector('.admin-tab.active')?.focus();
+    if (!narrow.matches) {
+      try { localStorage.iac_admin_rail = nav.inert ? 'closed' : 'open'; } catch {}
     }
-    if (focus) { const links = linksFor(group); (last ? links.at(-1) : links[0])?.focus(); }
+  };
+  document.getElementById('navBackdrop').onclick = () => { showRail(false); toggle.focus(); };
+  nav.addEventListener('click', event => {
+    if (!event.target.closest('a') || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (narrow.matches) showRail(false);
+    window.scrollTo(0,0);
+  });
+  function expand(current) {
+    for (const group of groups) {
+      group.querySelector('button').setAttribute('aria-expanded', String(current === group));
+      group.querySelector('.admin-nav-menu').hidden = group !== current;
+    }
   }
   for (const group of groups) {
     const trigger = group.querySelector('button');
-    trigger.addEventListener('click', event => {
-      if (openGroup === group && !hoverOpened) close(); else open(group, event.detail === 0);
-    });
-    trigger.addEventListener('keydown', event => {
-      if (!['ArrowDown','ArrowUp'].includes(event.key)) return;
-      event.preventDefault(); open(group, true, event.key === 'ArrowUp');
-    });
-    group.addEventListener('pointerenter', event => {
-      if (event.pointerType !== 'mouse') return;
-      if (openGroup !== group) open(group, false, false, true); else clearTimeout(closeTimer);
-    });
-    group.addEventListener('pointerleave', event => {
-      if (event.pointerType === 'mouse') closeTimer = setTimeout(() => {
-        if (openGroup === group && !group.querySelector('.admin-nav-menu').contains(document.activeElement)) close();
-      }, 160);
-    });
-    group.addEventListener('focusout', () => setTimeout(() => { if (openGroup === group && !group.contains(document.activeElement)) close(); }, 0));
-    group.querySelector('.admin-nav-menu').addEventListener('keydown', event => {
-      if (!['ArrowDown','ArrowUp','Home','End'].includes(event.key)) return;
-      const links = linksFor(group), current = links.indexOf(document.activeElement);
-      if (!links.length) return;
+    trigger.onclick = () => expand(trigger.getAttribute('aria-expanded') === 'true' ? null : group);
+    group.addEventListener('keydown', event => {
+      const links = linksFor(group);
+      if (!links.length || !['ArrowDown','ArrowUp','Home','End'].includes(event.key)) return;
       event.preventDefault();
-      const index = event.key === 'Home' ? 0 : event.key === 'End' ? links.length - 1 : (current + (event.key === 'ArrowDown' ? 1 : -1) + links.length) % links.length;
+      expand(group);
+      const current = links.indexOf(event.target);
+      const index = event.key === 'Home' ? 0 : event.key === 'End' ? links.length - 1 :
+        event.key === 'ArrowDown' ? (current + 1) % links.length : (current < 1 ? links.length : current) - 1;
       links[index].focus();
     });
   }
-  nav.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && openGroup) { const trigger = openGroup.querySelector('button'); close(); trigger.focus(); event.preventDefault(); }
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    const trigger = nav.querySelector('[aria-expanded=true]');
+    if (trigger && nav.contains(event.target)) { expand(null); trigger.focus(); }
+    else if (narrow.matches && !nav.inert) { showRail(false); toggle.focus(); }
   });
-  nav.addEventListener('click', event => { if (event.target.closest('.admin-tab')) close(); });
-  document.addEventListener('pointerdown', event => { if (!nav.contains(event.target)) close(); });
-  window.addEventListener('resize', close);
+
+  let lastTab;
   function sync() {
+    const active = nav.querySelector('.admin-tab.active');
+    for (const link of nav.querySelectorAll('.admin-tab')) {
+      if (link === active) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    }
+    if (active && active !== lastTab) {
+      lastTab = active;
+      const label = [...active.childNodes].find(n => n.nodeType === 3 && n.textContent.trim());
+      document.getElementById('activePage').textContent = label?.textContent.trim() || 'Admin';
+      expand(active.closest('.admin-nav-group'));
+    }
     for (const group of groups) {
       const links = linksFor(group);
       group.hidden = !links.length;
-      if (group.hidden && openGroup === group) close();
-      group.classList.toggle('has-active', links.some(link => link.classList.contains('active')));
-      for (const link of group.querySelectorAll('.admin-tab')) {
-        if (link.classList.contains('active')) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current');
-      }
-      const count = links.reduce((total, link) => total + [...link.querySelectorAll('span[id]')].reduce((n, badge) => n + (badge.style.display !== 'none' && !badge.hidden ? parseInt(badge.textContent, 10) || 0 : 0), 0), 0);
+      group.classList.toggle('has-active', links.includes(active));
+      const count = links.flatMap(link => [...link.querySelectorAll('span[id]')])
+        .filter(visible).reduce((total, badge) => total + (parseInt(badge.textContent, 10) || 0), 0);
       const badge = group.querySelector('.admin-group-count');
-      badge.hidden = count === 0;
+      badge.hidden = !count;
       badge.textContent = count > 99 ? '99+' : String(count);
       badge.setAttribute('aria-label', count + ' notifications');
-      // Don't leave an orphan separator when staff permissions hide a section.
       const divider = group.querySelector('.admin-menu-divider');
       if (divider) {
         const children = [...divider.parentElement.children], at = children.indexOf(divider);
@@ -86,7 +89,6 @@
       }
     }
   }
-  // Watch original links only: updating group badges must not trigger a loop.
   const observer = new MutationObserver(sync);
   nav.querySelectorAll('.admin-tab').forEach(link => observer.observe(link, {subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['class','style','hidden']}));
   sync();

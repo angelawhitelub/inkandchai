@@ -12,7 +12,7 @@
       if (sessionStorage.getItem('iac_admin_desktop') === '1') return;
       if (window.matchMedia('(max-width: 760px) and (pointer: coarse)').matches) {
         var tk = /^#tickets\/([\w-]+)/.exec(location.hash);   // a ticket link from an email
-        location.replace('/admin/m/' + (tk ? '#/ticket/' + tk[1] : ''));
+        location.replace('/admin/m/' + (tk ? '#/ticket/' + tk[1] : location.hash === '#orders' ? '#/orders' : ''));
       }
     } catch (e) {}
   })();
@@ -860,13 +860,9 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
      100% and then jump. Inline style beats the html{font-size:18px} rule. -->
 <script>
 (function () {
-  // Owner, 22 Dec 2026: the size follows the display. Auto gives the page about
-  // FULL px of room, so the orders table fits without sideways scrolling, and
-  // stops at FLOOR (16px text drawn at about 12px) on a small laptop and at 100% on a
-  // big monitor. A−/A+ is kept as a share of Auto, so a personal choice still
-  // follows the window from one display to another.
   var KEY = 'iac_admin_size_adj', OLD_KEY = 'iac_admin_font_scale';
-  var BASE = 18, MIN = 0.5, MAX = 1.6, STEP = 0.1, FULL = 2280, FLOOR = 0.74, TOUCH_FLOOR = 0.9;
+  // Adapt to laptop displays without shrinking body text below 15px at Auto.
+  var BASE = 18, MIN = 0.5, MAX = 1.6, STEP = 0.1, FULL = 1600, FLOOR = 0.94, TOUCH_FLOOR = 1;
   function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
   function stored(key) { var v; try { v = parseFloat(localStorage.getItem(key)); } catch (e) {} return v > 0 && isFinite(v) ? v : 0; }
   function save(v) { try { localStorage.setItem(KEY, String(v)); } catch (e) {} }
@@ -932,8 +928,8 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
 <link rel="stylesheet" href="/admin/mobile.css?v=20260929"/>
 <script src="/admin/mobile.js?v=20261005" defer></script>
 <link rel="stylesheet" href="/admin/readability.css?v=20261222"/>
-<link rel="stylesheet" href="/admin/navigation.css?v=20261005"/>
-<script src="/admin/navigation.js?v=20261005" defer></script>
+<link rel="stylesheet" href="/admin/navigation.css?v=20261225"/>
+<script src="/admin/navigation.js?v=20261225" defer></script>
 <link rel="stylesheet" href="/admin/table-sizing.css?v=20261002"/>
 <script src="/admin/table-sizing.js?v=20261002" defer></script>
 <script src="/js/claim-evidence.js?v=20261002" defer></script>
@@ -942,6 +938,8 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
      here in <head> so a dark page never flashes white first. Saved per browser. -->
 <link rel="stylesheet" href="/admin/order-panel.css?v=1"/>
 <link rel="stylesheet" href="/admin/dark.css?v=20261210"/>
+<link rel="stylesheet" href="/admin/workspace.css?v=1"/>
+<script src="/admin/workspace.js?v=1" defer></script>
 <script>
 (function () {
   var KEY = 'iac_admin_theme';
@@ -965,8 +963,10 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
 <body>
 <div id="loadingBar"></div>
 
-<nav>
-  <div class="logo"><img src="/images/logo.png" alt="Ink &amp; Chai" width="100" height="34"/><span style="font-size:0.7rem;color:var(--gold-dim);font-family:'Manrope',sans-serif;letter-spacing:0.15em;"> — Admin</span></div>
+<nav id="appHeader" aria-label="Admin controls">
+  <div class="brand"><span data-icon="book"></span>Ink &amp; Chai</div>
+  <button id="navToggle" class="app-btn" aria-controls="adminTabBar" aria-label="Toggle navigation" data-icon="menu"></button>
+  <div class="crumb">Admin <span data-icon="next"></span> <strong id="activePage">Orders</strong></div>
   <div class="nav-right">
     <div class="fontzoom" role="group" aria-label="Text size">
       <button type="button" class="fz-minus" id="fzMinus" aria-label="Decrease text size"
@@ -977,18 +977,16 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
               title="Larger text (Ctrl/⌘ + Shift + +)" onclick="bumpFontScale(__fzStep)">A+</button>
     </div>
     <button type="button" class="theme-toggle" id="themeToggle" onclick="toggleAdminTheme()" title="Switch to dark mode" aria-label="Toggle dark mode">🌙</button>
-    <span class="chip" id="adminChip" style="display:none;border-color:rgba(109,191,109,0.3);color:var(--green);">● Admin</span>
-    <button class="btn-green" id="exportAllBtn" style="display:none;" onclick="exportExcel('all')" title="Download all orders as Excel">
-      ⬇ Export All Orders (.xlsx)
-    </button>
-    <button class="btn-green" id="exportFilteredBtn" style="display:none;" onclick="exportExcel('filtered')" title="Download filtered/visible orders">
-      ⬇ Export Filtered (.xlsx)
-    </button>
-    <button class="btn-outline" id="refreshBtn" style="display:none;" onclick="fetchOrders(true, { full: true })" title="Downloads every order again">↻ Refresh</button>
+    <button class="btn-outline" id="refreshBtn" aria-label="Refresh orders" style="display:none;" onclick="fetchOrders(true, { full: true })" title="Downloads every order again">↻ Refresh</button>
+    <details class="app-menu account">
+      <summary class="app-btn" title="Account menu" aria-label="Account menu"><i data-icon="person"></i><span class="chip" id="adminChip" style="display:none;border-color:rgba(109,191,109,0.3);color:var(--green);">Admin</span><i data-icon="down"></i></summary>
+      <div class="menu-content">
     <button class="btn-outline" id="passkeyRegBtn" style="display:none;" onclick="passkeyRegister()" title="Register Face ID / Touch ID for this device">🔐 Set up Passkey</button>
     <button class="btn-outline" id="changePwBtn" style="display:none;" onclick="openChangePassword()" title="Replace the temporary password you were given">🔑 Change password</button>
     <button class="btn-outline" id="logoutBtn" style="display:none;" onclick="logout()">Sign Out</button>
     <a href="/" class="btn-outline" style="text-decoration:none;">← Store</a>
+      </div>
+    </details>
   </div>
 </nav>
 
@@ -1033,159 +1031,174 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
 <!-- DASHBOARD -->
 <main id="dashboard" style="display:none;">
 
-  <div class="dash-header">
-    <div>
-      <h1>Orders Dashboard</h1>
-      <p class="subtitle" id="dashSubtitle">Loading…</p>
-    </div>
-    <div style="display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;justify-content:flex-end;">
-      <label id="cancelWindowBox" class="owner-only" title="When ON, customers can cancel a paid order (prepaid or partial COD) for a full refund until it gets an AWB, from My Orders or WhatsApp. COD can always be cancelled until pickup."
-        style="display:none;align-items:center;gap:.55rem;border:1px solid var(--border);border-radius:999px;padding:.45rem .85rem;font-size:.74rem;cursor:pointer;user-select:none;">
-        <input type="checkbox" id="cancelWindowToggle" onchange="toggleCancelWindow(this)" style="accent-color:#6dbf6d;width:1rem;height:1rem;cursor:pointer;"/>
-        <span>Cancel until shipped: <strong id="cancelWindowState">…</strong></span>
-      </label>
-      <button class="btn-outline" onclick="switchTab('orders');setTimeout(()=>document.getElementById('ordersTableSection')?.scrollIntoView({behavior:'smooth',block:'start'}),0)">↓ Go to orders table
-      </button>
-    </div>
-  </div>
-
   <!-- Tab bar (hidden until login) -->
   <nav class="admin-tabs grouped-nav" id="adminTabBar" aria-label="Admin sections" style="display:none">
+    <div class="rail-label">Workspace</div>
+        <a class="admin-tab" data-tab="orders" href="/admin/#orders" onclick="return adminTabClick(event,'orders')"><i data-icon="box"></i>Orders </a>
+        <a class="admin-tab" data-tab="products" href="/admin/#products" onclick="return adminTabClick(event,'products')"><i data-icon="book"></i>Products &amp; prices </a>
+        <a class="admin-tab" data-tab="tickets" href="/admin/#tickets" onclick="return adminTabClick(event,'tickets')"><i data-icon="ticket"></i>Tickets <span id="ticketsBadge" style="display:none;background:#c98a36;color:#fff;border-radius:10px;padding:0 5px;font-size:.55rem;margin-left:2px;line-height:1.6"></span></a>
+        <a class="admin-tab" data-tab="returns" href="/admin/#returns" onclick="return adminTabClick(event,'returns')"><i data-icon="return"></i>Returns <span id="pendingReturnsBadge" style="display:none;background:#c93636;color:#fff;border-radius:10px;padding:0 5px;font-size:.55rem;margin-left:2px;line-height:1.6"></span></a>
+        <a class="admin-tab" data-tab="reports" href="/admin/#reports" onclick="return adminTabClick(event,'reports')"><i data-icon="chart"></i>Reports </a>
+    <div class="rail-label">Manage</div>
     <div class="admin-nav-group" data-nav-group="orders">
-      <button type="button" class="admin-nav-trigger" aria-expanded="false" aria-controls="admin-menu-orders"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 7 9-4 9 4-9 4-9-4Z"/><path d="M3 7v10l9 4 9-4V7M12 11v10"/></svg><span>Orders</span><span class="admin-group-count" hidden></span><svg class="nav-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
+      <button type="button" class="admin-nav-trigger" aria-expanded="false" aria-controls="admin-menu-orders"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 7 9-4 9 4-9 4-9-4Z"/><path d="M3 7v10l9 4 9-4V7M12 11v10"/></svg><span>Order tools</span><span class="admin-group-count" hidden></span><svg class="nav-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
       <div class="admin-nav-menu" id="admin-menu-orders" hidden><p class="admin-menu-title">Orders & reporting</p>
-        <a class="admin-tab" data-tab="orders" href="/admin/#orders" onclick="return adminTabClick(event,'orders')">📦 Orders</a>
-        <a class="admin-tab owner-only" data-tab="tools" href="/admin/#tools" onclick="return adminTabClick(event,'tools')">🛠 Tools</a>
-        <a class="admin-tab owner-only" data-tab="ordersources" href="/admin/#ordersources" onclick="return adminTabClick(event,'ordersources')" title="Which orders came from Instagram, Google, WhatsApp and so on">📣 Order Sources</a>
-        <a class="admin-tab" data-tab="reports" href="/admin/#reports" onclick="return adminTabClick(event,'reports')">📊 Reports</a>
-        <a class="admin-tab owner-only" data-tab="profit" href="/admin/#profit" onclick="return adminTabClick(event,'profit')">💰 Profit</a>
+        <a class="admin-tab owner-only" data-tab="tools" href="/admin/#tools" onclick="return adminTabClick(event,'tools')">Tools</a>
+        <a class="admin-tab owner-only" data-tab="ordersources" href="/admin/#ordersources" onclick="return adminTabClick(event,'ordersources')" title="Which orders came from Instagram, Google, WhatsApp and so on">Order Sources</a>
+        <a class="admin-tab owner-only" data-tab="profit" href="/admin/#profit" onclick="return adminTabClick(event,'profit')">Profit</a>
       </div>
     </div>
     <div class="admin-nav-group" data-nav-group="catalogue">
       <button type="button" class="admin-nav-trigger" aria-expanded="false" aria-controls="admin-menu-catalogue"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h5v16H4zM9 4h5v16H9zM16 4l4-1 4 16-4 1z" transform="translate(-1 0)"/></svg><span>Catalogue</span><span class="admin-group-count" hidden></span><svg class="nav-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
       <div class="admin-nav-menu" id="admin-menu-catalogue" hidden><p class="admin-menu-title">Books & listings</p>
-        <a class="admin-tab" data-tab="create" href="/admin/#create" onclick="return adminTabClick(event,'create')">➕ Create Listing</a>
-        <a class="admin-tab" data-tab="products" href="/admin/#products" onclick="return adminTabClick(event,'products')">✏️ Products &amp; Prices</a>
-        <a class="admin-tab" data-tab="deleted" href="/admin/#deleted" onclick="return adminTabClick(event,'deleted')" title="Product pages taken down (410 Gone), each one restorable">🗑️ Deleted Pages</a>
-        <a class="admin-tab owner-only" data-tab="inventory" href="/admin/#inventory" onclick="return adminTabClick(event,'inventory')">📋 Manage Inventory</a>
-        <a class="admin-tab owner-only" data-tab="ebooks" href="/admin/#ebooks" onclick="return adminTabClick(event,'ebooks')">📄 eBooks</a>
+        <a class="admin-tab" data-tab="create" href="/admin/#create" onclick="return adminTabClick(event,'create')">Create Listing</a>
+        <a class="admin-tab" data-tab="deleted" href="/admin/#deleted" onclick="return adminTabClick(event,'deleted')" title="Product pages taken down (410 Gone), each one restorable">Deleted Pages</a>
+        <a class="admin-tab owner-only" data-tab="inventory" href="/admin/#inventory" onclick="return adminTabClick(event,'inventory')">Manage Inventory</a>
+        <a class="admin-tab owner-only" data-tab="ebooks" href="/admin/#ebooks" onclick="return adminTabClick(event,'ebooks')">eBooks</a>
         <div class="admin-menu-divider" aria-hidden="true"></div>
-        <a class="admin-tab" data-tab="bundles" href="/admin/#bundles" onclick="return adminTabClick(event,'bundles')">📦 Bundles</a>
-        <a class="admin-tab owner-only" data-tab="bestsellers" href="/admin/#bestsellers" onclick="return adminTabClick(event,'bestsellers')">📈 Bestsellers <span id="bestsellersBadge" style="display:none;background:#5d9b55;color:#fff;border-radius:10px;padding:0 5px;font-size:.55rem;margin-left:2px;line-height:1.6"></span></a>
-        <a class="admin-tab owner-only" data-tab="readinglists" href="/admin/#readinglists" onclick="return adminTabClick(event,'readinglists')">📚 Reading Lists <span id="readingListsBadge" style="display:none;background:#5d9b55;color:#fff;border-radius:10px;padding:0 5px;font-size:.55rem;margin-left:2px;line-height:1.6"></span></a>
-        <a class="admin-tab" data-tab="bookreq" href="/admin/#bookreq" onclick="return adminTabClick(event,'bookreq')">📥 Book Requests <span id="bookReqBadge" style="display:none;background:#5d9b55;color:#fff;border-radius:10px;padding:0 5px;font-size:.55rem;margin-left:2px;line-height:1.6"></span></a>
+        <a class="admin-tab" data-tab="bundles" href="/admin/#bundles" onclick="return adminTabClick(event,'bundles')">Bundles</a>
+        <a class="admin-tab owner-only" data-tab="bestsellers" href="/admin/#bestsellers" onclick="return adminTabClick(event,'bestsellers')">Bestsellers <span id="bestsellersBadge" style="display:none;background:#5d9b55;color:#fff;border-radius:10px;padding:0 5px;font-size:.55rem;margin-left:2px;line-height:1.6"></span></a>
+        <a class="admin-tab owner-only" data-tab="readinglists" href="/admin/#readinglists" onclick="return adminTabClick(event,'readinglists')">Reading Lists <span id="readingListsBadge" style="display:none;background:#5d9b55;color:#fff;border-radius:10px;padding:0 5px;font-size:.55rem;margin-left:2px;line-height:1.6"></span></a>
+        <a class="admin-tab" data-tab="bookreq" href="/admin/#bookreq" onclick="return adminTabClick(event,'bookreq')">Book Requests <span id="bookReqBadge" style="display:none;background:#5d9b55;color:#fff;border-radius:10px;padding:0 5px;font-size:.55rem;margin-left:2px;line-height:1.6"></span></a>
       </div>
     </div>
     <div class="admin-nav-group" data-nav-group="marketing">
       <button type="button" class="admin-nav-trigger" aria-expanded="false" aria-controls="admin-menu-marketing"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 17-6v16L3 14v-4ZM7 15l2 6h4l-2-5M20 9h2v6h-2"/></svg><span>Marketing</span><span class="admin-group-count" hidden></span><svg class="nav-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
       <div class="admin-nav-menu" id="admin-menu-marketing" hidden><p class="admin-menu-title">Promote your store</p>
-        <a class="admin-tab owner-only" data-tab="promotions" href="/admin/#promotions" onclick="return adminTabClick(event,'promotions')">🏷 Promotions</a>
-        <a class="admin-tab" data-tab="reels" href="/admin/#reels" onclick="return adminTabClick(event,'reels')">🎬 Video Reels</a>
-        <a class="admin-tab owner-only" data-tab="banners" href="/admin/#banners" onclick="return adminTabClick(event,'banners')">🎨 Banner Studio</a>
+        <a class="admin-tab owner-only" data-tab="promotions" href="/admin/#promotions" onclick="return adminTabClick(event,'promotions')">Promotions</a>
+        <a class="admin-tab" data-tab="reels" href="/admin/#reels" onclick="return adminTabClick(event,'reels')">Video Reels</a>
+        <a class="admin-tab owner-only" data-tab="banners" href="/admin/#banners" onclick="return adminTabClick(event,'banners')">Banner Studio</a>
         <div class="admin-menu-divider" aria-hidden="true"></div>
-        <a class="admin-tab" data-tab="coupons" href="/admin/#coupons" onclick="return adminTabClick(event,'coupons')">🏷️ Coupons</a>
-        <a class="admin-tab owner-only" data-tab="titlealerts" href="/admin/#titlealerts" onclick="return adminTabClick(event,'titlealerts')">📣 Title Alerts</a>
-        <a class="admin-tab" data-tab="abandoned" href="/admin/#abandoned" onclick="return adminTabClick(event,'abandoned')">🛒 Abandoned Carts</a>
+        <a class="admin-tab" data-tab="coupons" href="/admin/#coupons" onclick="return adminTabClick(event,'coupons')">Coupons</a>
+        <a class="admin-tab owner-only" data-tab="titlealerts" href="/admin/#titlealerts" onclick="return adminTabClick(event,'titlealerts')">Title Alerts</a>
+        <a class="admin-tab" data-tab="abandoned" href="/admin/#abandoned" onclick="return adminTabClick(event,'abandoned')">Abandoned Carts</a>
       </div>
     </div>
     <div class="admin-nav-group" data-nav-group="care">
       <button type="button" class="admin-nav-trigger" aria-expanded="false" aria-controls="admin-menu-care"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11a8 8 0 1 1 2 7M4 4v7h7"/></svg><span>Customer Care</span><span class="admin-group-count" hidden></span><svg class="nav-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
       <div class="admin-nav-menu" id="admin-menu-care" hidden><p class="admin-menu-title">Replacements & returns</p>
-        <a class="admin-tab" data-tab="replacements" href="/admin/#replacements" onclick="return adminTabClick(event,'replacements')">🔄 Replacements <span id="replacementRequestsBadge" style="display:none;background:#5d9b55;color:#fff;border-radius:10px;padding:0 5px;font-size:.55rem;margin-left:2px;line-height:1.6"></span></a>
-        <a class="admin-tab" data-tab="missingbooks" href="/admin/#missingbooks" onclick="return adminTabClick(event,'missingbooks')">📕 Missing Books <span id="missingBooksBadge" style="display:none;background:#c98a36;color:#fff;border-radius:10px;padding:0 5px;font-size:.55rem;margin-left:2px;line-height:1.6"></span></a>
-        <a class="admin-tab" data-tab="returns" href="/admin/#returns" onclick="return adminTabClick(event,'returns')">↩ Returns <span id="pendingReturnsBadge" style="display:none;background:#c93636;color:#fff;border-radius:10px;padding:0 5px;font-size:.55rem;margin-left:2px;line-height:1.6"></span></a>
+        <a class="admin-tab" data-tab="replacements" href="/admin/#replacements" onclick="return adminTabClick(event,'replacements')">Replacements <span id="replacementRequestsBadge" style="display:none;background:#5d9b55;color:#fff;border-radius:10px;padding:0 5px;font-size:.55rem;margin-left:2px;line-height:1.6"></span></a>
+        <a class="admin-tab" data-tab="missingbooks" href="/admin/#missingbooks" onclick="return adminTabClick(event,'missingbooks')">Missing Books <span id="missingBooksBadge" style="display:none;background:#c98a36;color:#fff;border-radius:10px;padding:0 5px;font-size:.55rem;margin-left:2px;line-height:1.6"></span></a>
         <div class="admin-menu-divider" aria-hidden="true"></div>
-        <a class="admin-tab" data-tab="tickets" href="/admin/#tickets" onclick="return adminTabClick(event,'tickets')">🎫 Tickets <span id="ticketsBadge" style="display:none;background:#c98a36;color:#fff;border-radius:10px;padding:0 5px;font-size:.55rem;margin-left:2px;line-height:1.6"></span></a>
-        <a class="admin-tab owner-only" data-tab="paylater" href="/admin/#paylater" onclick="return adminTabClick(event,'paylater')">💳 Pay Later <span id="plBadge" style="display:none;background:#c93636;color:#fff;border-radius:10px;padding:0 5px;font-size:.55rem;margin-left:2px;line-height:1.6"></span></a>
-        <a class="admin-tab owner-only" data-tab="copyright" href="/admin/#copyright" onclick="return adminTabClick(event,'copyright')">©️ Copyright <span id="crBadge" style="display:none;background:#c93636;color:#fff;border-radius:10px;padding:0 5px;font-size:.55rem;margin-left:2px;line-height:1.6"></span></a>
-        <a class="admin-tab" data-tab="reviews" href="/admin/#reviews" onclick="return adminTabClick(event,'reviews')">⭐ Reviews <span id="pendingReviewsBadge" style="display:none;background:#e07020;color:#fff;border-radius:10px;padding:0 5px;font-size:.55rem;margin-left:2px;line-height:1.6"></span></a>
+        <a class="admin-tab owner-only" data-tab="paylater" href="/admin/#paylater" onclick="return adminTabClick(event,'paylater')">Pay Later <span id="plBadge" style="display:none;background:#c93636;color:#fff;border-radius:10px;padding:0 5px;font-size:.55rem;margin-left:2px;line-height:1.6"></span></a>
+        <a class="admin-tab owner-only" data-tab="copyright" href="/admin/#copyright" onclick="return adminTabClick(event,'copyright')">Copyright <span id="crBadge" style="display:none;background:#c93636;color:#fff;border-radius:10px;padding:0 5px;font-size:.55rem;margin-left:2px;line-height:1.6"></span></a>
+        <a class="admin-tab" data-tab="reviews" href="/admin/#reviews" onclick="return adminTabClick(event,'reviews')">Reviews <span id="pendingReviewsBadge" style="display:none;background:#e07020;color:#fff;border-radius:10px;padding:0 5px;font-size:.55rem;margin-left:2px;line-height:1.6"></span></a>
       </div>
     </div>
     <div class="admin-nav-group" data-nav-group="shipping">
       <button type="button" class="admin-nav-trigger" aria-expanded="false" aria-controls="admin-menu-shipping"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h11v12H3zM14 9h4l3 4v4h-7"/><circle cx="7" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></svg><span>Shipping</span><span class="admin-group-count" hidden></span><svg class="nav-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
       <div class="admin-nav-menu" id="admin-menu-shipping" hidden><p class="admin-menu-title">Pickup & refunds</p>
-        <a class="admin-tab" data-tab="notpicked" href="/admin/#notpicked" onclick="return adminTabClick(event,'notpicked')" title="Orders 48 h+ old that no courier has picked up">⏳ Not Picked Up <span id="notPickedBadge" style="display:none;background:#c98a36;color:#fff;border-radius:10px;padding:0 5px;font-size:.55rem;margin-left:2px;line-height:1.6"></span></a>
-        <a class="admin-tab owner-only" data-tab="ndr" href="/admin/#ndr" onclick="return adminTabClick(event,'ndr')" title="Failed deliveries on XpressBees and NimbusPost: AI reads the courier remark and the customer's answers, you send re-attempt / new number">📦 NDR <span id="ndrBadge" style="display:none;background:#c98a36;color:#fff;border-radius:10px;padding:0 5px;font-size:.55rem;margin-left:2px;line-height:1.6"></span></a>
-        <a class="admin-tab owner-only" data-tab="rtorefunds" href="/admin/#rtorefunds" onclick="return adminTabClick(event,'rtorefunds')">↩️ RTO Refunds <span id="rtoRefundBadge" style="display:none;background:#c98a36;color:#fff;border-radius:10px;padding:0 5px;font-size:.55rem;margin-left:2px;line-height:1.6"></span></a>
+        <a class="admin-tab" data-tab="notpicked" href="/admin/#notpicked" onclick="return adminTabClick(event,'notpicked')" title="Orders 48 h+ old that no courier has picked up">Not Picked Up <span id="notPickedBadge" style="display:none;background:#c98a36;color:#fff;border-radius:10px;padding:0 5px;font-size:.55rem;margin-left:2px;line-height:1.6"></span></a>
+        <a class="admin-tab owner-only" data-tab="ndr" href="/admin/#ndr" onclick="return adminTabClick(event,'ndr')" title="Failed deliveries on XpressBees and NimbusPost: AI reads the courier remark and the customer's answers, you send re-attempt / new number">NDR <span id="ndrBadge" style="display:none;background:#c98a36;color:#fff;border-radius:10px;padding:0 5px;font-size:.55rem;margin-left:2px;line-height:1.6"></span></a>
+        <a class="admin-tab owner-only" data-tab="rtorefunds" href="/admin/#rtorefunds" onclick="return adminTabClick(event,'rtorefunds')">RTO Refunds <span id="rtoRefundBadge" style="display:none;background:#c98a36;color:#fff;border-radius:10px;padding:0 5px;font-size:.55rem;margin-left:2px;line-height:1.6"></span></a>
         <div class="admin-menu-divider" aria-hidden="true"></div>
-        <a class="admin-tab" data-tab="npcancelled" href="/admin/#npcancelled" onclick="return adminTabClick(event,'npcancelled')">🚫 NP Cancelled <span id="npCancelledBadge" style="display:none;background:#c93636;color:#fff;border-radius:10px;padding:0 5px;font-size:.55rem;margin-left:2px;line-height:1.6"></span></a>
-        <a class="admin-tab" data-tab="recover" href="/admin/#recover" onclick="return adminTabClick(event,'recover')">⚡ Recover Payment</a>
+        <a class="admin-tab" data-tab="npcancelled" href="/admin/#npcancelled" onclick="return adminTabClick(event,'npcancelled')">NP Cancelled <span id="npCancelledBadge" style="display:none;background:#c93636;color:#fff;border-radius:10px;padding:0 5px;font-size:.55rem;margin-left:2px;line-height:1.6"></span></a>
+        <a class="admin-tab" data-tab="recover" href="/admin/#recover" onclick="return adminTabClick(event,'recover')">Recover Payment</a>
       </div>
     </div>
     <div class="admin-nav-group" data-nav-group="more">
       <button type="button" class="admin-nav-trigger" aria-expanded="false" aria-controls="admin-menu-more"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg><span>More</span><span class="admin-group-count" hidden></span><svg class="nav-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
       <div class="admin-nav-menu" id="admin-menu-more" hidden><p class="admin-menu-title">Insights & settings</p>
-        <a class="admin-tab" data-tab="insights" href="/admin/#insights" onclick="return adminTabClick(event,'insights')">💡 Insights</a>
-        <a class="admin-tab owner-only" data-tab="abroad" href="/admin/#abroad" onclick="return adminTabClick(event,'abroad')" title="Which countries and cities outside India visit the site, and how far they get">🌍 Visitors Abroad</a>
-        <a class="admin-tab" data-tab="feedback" href="/admin/#feedback" onclick="return adminTabClick(event,'feedback')">📝 Feedback</a>
-        <a class="admin-tab" data-tab="bugs" href="/admin/#bugs" onclick="return adminTabClick(event,'bugs')">🐞 Bug reports <span id="bugNewBadge" style="display:none;background:#e06060;color:#fff;border-radius:999px;padding:0 6px;font-size:0.6rem;margin-left:4px;"></span></a>
-        <a class="admin-tab" data-tab="inkai" href="/admin/#inkai" onclick="return adminTabClick(event,'inkai')">✨ Ink AI</a>
-        <a class="admin-tab" data-tab="bot" href="/admin/#bot" onclick="return adminTabClick(event,'bot')">🤖 Bot Instructions</a>
-        <a class="admin-tab owner-only" data-tab="adminaccess" href="/admin/#adminaccess" onclick="return adminTabClick(event,'adminaccess')">🔐 Admin Access</a>
+        <a class="admin-tab" data-tab="insights" href="/admin/#insights" onclick="return adminTabClick(event,'insights')">Insights</a>
+        <a class="admin-tab owner-only" data-tab="abroad" href="/admin/#abroad" onclick="return adminTabClick(event,'abroad')" title="Which countries and cities outside India visit the site, and how far they get">Visitors Abroad</a>
+        <a class="admin-tab" data-tab="feedback" href="/admin/#feedback" onclick="return adminTabClick(event,'feedback')">Feedback</a>
+        <a class="admin-tab" data-tab="bugs" href="/admin/#bugs" onclick="return adminTabClick(event,'bugs')">Bug reports <span id="bugNewBadge" style="display:none;background:#e06060;color:#fff;border-radius:999px;padding:0 6px;font-size:0.6rem;margin-left:4px;"></span></a>
+        <a class="admin-tab" data-tab="inkai" href="/admin/#inkai" onclick="return adminTabClick(event,'inkai')">Ink AI</a>
+        <a class="admin-tab" data-tab="bot" href="/admin/#bot" onclick="return adminTabClick(event,'bot')">Bot Instructions</a>
+        <a class="admin-tab owner-only" data-tab="adminaccess" href="/admin/#adminaccess" onclick="return adminTabClick(event,'adminaccess')">Admin Access</a>
       </div>
     </div>
     <a class="admin-tab admin-inbox-link" data-tab="botinbox" href="/admin/inbox.html"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 4H3v13h4v4l5-4h9V4Z"/></svg> Bot Inbox <span id="botUnreadBadge" style="display:none;background:#1a7fcf;color:#fff;border-radius:10px;padding:0 5px;font-size:.55rem;margin-left:2px;line-height:1.6"></span></a>
+    <a class="store-link" href="/" target="_blank" rel="noopener"><i data-icon="store"></i>View store<i data-icon="external"></i></a>
   </nav>
+  <button id="navBackdrop" aria-label="Close navigation" tabindex="-1"></button>
 
   <!-- ═══ ORDERS TAB ═══ -->
   <div class="admin-section" id="tab-orders">
 
+  <div class="dash-header">
+    <div>
+      <h1>Orders</h1>
+      <p class="subtitle" id="dashSubtitle">Loading…</p>
+    </div>
+
+    <div class="order-controls">
+      <button class="app-btn" aria-expanded="false" aria-controls="insights"><i data-icon="chart"></i>Overview</button>
+      <details class="app-menu owner-only">
+        <summary class="app-btn"><i data-icon="export"></i>Export<i data-icon="down"></i></summary>
+        <div class="menu-content">
+    <button class="btn-green" id="exportAllBtn" style="display:none;" onclick="exportExcel('all')" title="Download all orders as Excel">
+      ⬇ Export All Orders (.xlsx)
+    </button>
+    <button class="btn-green" id="exportFilteredBtn" style="display:none;" onclick="exportExcel('filtered')" title="Download filtered/visible orders">
+      ⬇ Export Filtered (.xlsx)
+    </button>
+        </div>
+      </details>
+      <button class="app-btn" aria-expanded="false" aria-controls="actionTools"><i data-icon="tools"></i>Actions<i data-icon="down"></i></button>
+      <button class="app-btn primary" onclick="openScreenshotOrder()" title="Upload or paste screenshots of a WhatsApp chat: the name, number, address and books are read for you, priced from the catalogue, and you check everything before the order is created."><i data-icon="plus"></i>Order from screenshot</button>
+    </div>
+  </div>
   <!-- Stats (click to filter) -->
   <div class="stats-row">
-    <div class="stat-card active" data-status="" onclick="setFilter(this,'')">
-      <div class="stat-label">Total Orders</div>
-      <div class="stat-val" id="statTotal">—</div>
-    </div>
-    <div class="stat-card" data-status="__unshipped" onclick="setFilter(this,'__unshipped')">
-      <div class="stat-label">Unshipped</div>
-      <div class="stat-val" id="statUnshipped" style="color:var(--red);">—</div>
-    </div>
-    <div class="stat-card" data-status="cod_pending" onclick="setFilter(this,'cod_pending')">
-      <div class="stat-label">COD Pending</div>
-      <div class="stat-val" id="statCod" style="color:var(--orange);">—</div>
-    </div>
-    <div class="stat-card" data-status="partial_cod_pending" onclick="setFilter(this,'partial_cod_pending')">
-      <div class="stat-label">Partial COD</div>
-      <div class="stat-val" id="statPartial" style="color:var(--orange);">—</div>
-    </div>
-    <div class="stat-card" data-status="online_pending" onclick="setFilter(this,'online_pending')">
-      <div class="stat-label">Online Pending</div>
-      <div class="stat-val" id="statOnlinePending" style="color:#a275d6;">—</div>
-    </div>
-    <div class="stat-card" data-status="paid" onclick="setFilter(this,'paid')">
-      <div class="stat-label">Paid Online</div>
-      <div class="stat-val" id="statPaid" style="color:var(--green);">—</div>
-    </div>
-    <div class="stat-card" data-status="shipped" onclick="setFilter(this,'shipped')">
-      <div class="stat-label">Shipped</div>
-      <div class="stat-val" id="statShipped" style="color:var(--gold);">—</div>
-    </div>
-    <div class="stat-card" data-status="__in_transit" onclick="setFilter(this,'__in_transit')">
-      <div class="stat-label">In Transit</div>
-      <div class="stat-val" id="statInTransit" style="color:#4db8ff;">—</div>
-    </div>
-    <div class="stat-card" data-status="__delivery_failed" onclick="setFilter(this,'__delivery_failed')">
-      <div class="stat-label">Delivery Failed</div>
-      <div class="stat-val" id="statDeliveryFailed" style="color:var(--red);">—</div>
-    </div>
-    <div class="stat-card" data-status="delivered" onclick="setFilter(this,'delivered')">
-      <div class="stat-label">Delivered</div>
-      <div class="stat-val" id="statDelivered" style="color:var(--green);">—</div>
-    </div>
-    <div class="stat-card" data-status="cancelled" onclick="setFilter(this,'cancelled')">
-      <div class="stat-label">Cancelled</div>
-      <div class="stat-val" id="statCancelled" style="color:var(--red);">—</div>
-    </div>
-    <div class="stat-card" data-status="refunded" onclick="setFilter(this,'refunded')">
-      <div class="stat-label">Refunded</div>
-      <div class="stat-val" id="statRefunded" style="color:#a09080;">—</div>
-    </div>
+    <button type="button" class="stat-card active" data-status="" onclick="setFilter(this,'')">
+      <span class="stat-label">Total Orders</span>
+      <span class="stat-val" id="statTotal">—</span>
+    </button>
+    <button type="button" class="stat-card" data-status="__unshipped" onclick="setFilter(this,'__unshipped')">
+      <span class="stat-label">Unshipped</span>
+      <span class="stat-val" id="statUnshipped" style="color:var(--red);">—</span>
+    </button>
+    <button type="button" class="stat-card" data-status="shipped" onclick="setFilter(this,'shipped')">
+      <span class="stat-label">Shipped</span>
+      <span class="stat-val" id="statShipped" style="color:var(--gold);">—</span>
+    </button>
+    <button type="button" class="stat-card" data-status="delivered" onclick="setFilter(this,'delivered')">
+      <span class="stat-label">Delivered</span>
+      <span class="stat-val" id="statDelivered" style="color:var(--green);">—</span>
+    </button>
+    <button type="button" class="stat-card" data-status="cancelled" onclick="setFilter(this,'cancelled')">
+      <span class="stat-label">Cancelled</span>
+      <span class="stat-val" id="statCancelled" style="color:var(--red);">—</span>
+    </button>
+  </div>
+
+
+  <section id="insights" hidden>
+    <div class="stats-row">
+    <button type="button" class="stat-card" data-status="cod_pending" onclick="setFilter(this,'cod_pending')">
+      <span class="stat-label">COD Pending</span>
+      <span class="stat-val" id="statCod" style="color:var(--orange);">—</span>
+    </button>
+    <button type="button" class="stat-card" data-status="partial_cod_pending" onclick="setFilter(this,'partial_cod_pending')">
+      <span class="stat-label">Partial COD</span>
+      <span class="stat-val" id="statPartial" style="color:var(--orange);">—</span>
+    </button>
+    <button type="button" class="stat-card" data-status="online_pending" onclick="setFilter(this,'online_pending')">
+      <span class="stat-label">Online Pending</span>
+      <span class="stat-val" id="statOnlinePending" style="color:#a275d6;">—</span>
+    </button>
+    <button type="button" class="stat-card" data-status="paid" onclick="setFilter(this,'paid')">
+      <span class="stat-label">Paid Online</span>
+      <span class="stat-val" id="statPaid" style="color:var(--green);">—</span>
+    </button>
+    <button type="button" class="stat-card" data-status="__in_transit" onclick="setFilter(this,'__in_transit')">
+      <span class="stat-label">In Transit</span>
+      <span class="stat-val" id="statInTransit" style="color:#4db8ff;">—</span>
+    </button>
+    <button type="button" class="stat-card" data-status="__delivery_failed" onclick="setFilter(this,'__delivery_failed')">
+      <span class="stat-label">Delivery Failed</span>
+      <span class="stat-val" id="statDeliveryFailed" style="color:var(--red);">—</span>
+    </button>
+    <button type="button" class="stat-card" data-status="refunded" onclick="setFilter(this,'refunded')">
+      <span class="stat-label">Refunded</span>
+      <span class="stat-val" id="statRefunded" style="color:#a09080;">—</span>
+    </button>
     <div class="stat-card owner-figure">
       <div class="stat-label">Revenue</div>
       <div class="stat-val" id="statRev" style="font-size:1.4rem;">—</div>
     </div>
-  </div>
-
+    </div>
   <!-- Full status breakdown — shows every status so the maths always adds up to Total -->
   <div id="statusBreakdown" style="font-size:0.58rem;color:#7a6330;letter-spacing:0.06em;
        padding:0.5rem 0.2rem;margin:-0.5rem 0 0.8rem;flex-wrap:wrap;display:flex;gap:0.9rem;"></div>
@@ -1242,44 +1255,70 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
     </div>
   </div>
 
-  <section class="focus-panel">
+  </section>
+  <section class="action-groups" id="actionTools" hidden>
     <div>
       <strong>Unshipped orders</strong>
       <p>Orders without shipment tracking and not marked shipped, out for delivery, delivered, cancelled, or refunded.</p>
     </div>
     <div class="focus-actions">
-      <button class="btn-gold" onclick="openScreenshotOrder()" title="Upload or paste screenshots of a WhatsApp chat: the name, number, address and books are read for you, priced from the catalogue, and you check everything before the order is created.">📸 Order from screenshot</button>
-      <button class="btn-outline" onclick="setFilter(this,'__unshipped')">View Unshipped</button>
+      <h3>Orders and reports</h3>
+      <button class="btn-outline" onclick="setFilter(null,'__unshipped');document.querySelector('[aria-controls=actionTools]').click()">View Unshipped</button>
       <button class="btn-green" onclick="exportUnshippedCsv()">Download Unshipped CSV</button>
-      <button class="btn-green" onclick="orderReportPdf(this,'unshipped')" title="PDF of every unshipped order: all books with their total quantity, most copies first (a pick list), then the orders, most copies first.">📄 Unshipped Report (PDF)</button>
-      <button class="btn-outline" onclick="orderReportPdf(this,'selected')" title="The same PDF for only the orders you have ticked in the list below.">📄 Selected Orders Report (PDF)</button>
-      <button class="btn-outline" onclick="issueStoreCreditUi()" title="Give a customer a store-credit code for one order: you choose the amount and confirm.">🎟️ Issue Store Credit</button>
-      <button class="btn-outline" onclick="productLifetimeOrders()" title="Type a book name: lifetime orders with it, cancelled ones removed (all dates, any status).">🧮 Product Lifetime Orders</button>
-      <button class="btn-green" onclick="pickupPendingReportPdf(this)" title="One PDF of every shipment waiting for courier pickup in BOTH panels, last 30 days: XpressBees Ready to Pickup + NimbusPost Pickups. Same layout as the packing program's order summary: product totals (most copies first), order mix, then the orders with late and prepaid ones marked. Read-only at both couriers.">📄 Pickup Pending Report (XB + NP)</button>
-      <button class="btn-outline" onclick="amazonForOrders(getSelectedOrders(), 'Orders', this)" title="Every book in the ticked orders, copies added up, searched on amazon.in and added to your Amazon cart by the helper on your Mac. You check out yourself.">🛒 Amazon cart (ticked)</button>
+      <button class="btn-green" onclick="orderReportPdf(this,'unshipped')" title="PDF of every unshipped order: all books with their total quantity, most copies first (a pick list), then the orders, most copies first.">Unshipped Report (PDF)</button>
+      <button class="btn-outline" onclick="orderReportPdf(this,'selected')" title="The same PDF for only the orders you have ticked in the list below.">Selected Orders Report (PDF)</button>
+      <button class="btn-outline" onclick="issueStoreCreditUi()" title="Give a customer a store-credit code for one order: you choose the amount and confirm.">Issue Store Credit</button>
+      <button class="btn-outline" onclick="productLifetimeOrders()" title="Type a book name: lifetime orders with it, cancelled ones removed (all dates, any status).">Product Lifetime Orders</button>
+      <button class="btn-green" onclick="pickupPendingReportPdf(this)" title="One PDF of every shipment waiting for courier pickup in BOTH panels, last 30 days: XpressBees Ready to Pickup + NimbusPost Pickups. Same layout as the packing program's order summary: product totals (most copies first), order mix, then the orders with late and prepaid ones marked. Read-only at both couriers.">Pickup Pending Report (XB + NP)</button>
+      <button class="btn-outline" onclick="amazonForOrders(getSelectedOrders(), 'Orders', this)" title="Every book in the ticked orders, copies added up, searched on amazon.in and added to your Amazon cart by the helper on your Mac. You check out yourself.">Amazon cart (ticked)</button>
+      <h3>Courier panels and labels</h3>
       <button class="btn-green" onclick="pushAllToNimbusPanel(this)" title="Checks which unshipped orders XpressBees can deliver first, then lets you push only the XpressBees-unserviceable ones to the NimbusPost Orders panel, or all of them. No couriers chosen, no AWBs generated.">Push to NimbusPost Panel (No AWB)</button>
-      <button class="btn-green" onclick="pushAllToXpressbeesPanel(this)" style="background:rgba(228,0,43,0.14);border-color:rgba(228,0,43,0.55);color:#ff6a5e;" title="Make every unshipped order visible to the XpressBees Sales Channel. Recent orders are collected automatically; this also queues the older ones. No courier is chosen and no AWB is generated.">Push to XpressBees Panel (No AWB)</button>
-      <button class="btn-green" onclick="downloadCourierLabels(this,'xpressbees','latest')" style="background:rgba(228,0,43,0.14);border-color:rgba(228,0,43,0.55);color:#ff6a5e;" title="Only the XpressBees labels you have not downloaded yet (from either label button): the fresh batch, so nothing is printed twice. One PDF sorted for packing: pick list first, same-book orders grouped, book names stamped under each label. Read-only at XpressBees.">🏷️ XpressBees Labels — Latest dispatched</button>
-      <button class="btn-outline" onclick="downloadCourierLabels(this,'xpressbees','all')" style="border-color:rgba(228,0,43,0.55);color:#ff6a5e;" title="Every XpressBees shipment in Ready to Pickup, downloaded before or not, as one label PDF sorted for packing (no 500 limit). Read-only at XpressBees.">🏷️ XpressBees Labels — All ready to pickup</button>
-      <button class="btn-outline" onclick="sendCourierLabelsToTeam(this,'xpressbees')" style="border-color:rgba(228,0,43,0.55);color:#ff6a5e;" title="WhatsApp the sorted XpressBees label PDF to the packing team now. Only labels not sent before (runs by itself at 09:00 and 14:00 IST). Shows what would go first.">📲 Send XpressBees Labels to Team</button>
-      <button class="btn-green" onclick="downloadCourierLabels(this,'nimbuspost')" style="background:rgba(201,168,76,0.15);border-color:rgba(201,168,76,0.5);color:var(--gold);" title="Every NimbusPost shipment in Waiting for Pickup (DTDC, Delhivery…) as one label PDF sorted for packing: pick list first, same-book orders grouped with the biggest quantities first, mixed orders after, the book names stamped under each label, and a blank page last. Read-only at NimbusPost.">🏷️ NimbusPost Labels (sorted)</button>
-      <button class="btn-outline" onclick="sendCourierLabelsToTeam(this,'nimbuspost')" style="border-color:rgba(201,168,76,0.5);color:var(--gold);" title="WhatsApp the sorted NimbusPost label PDF to the packing team now. Only labels not sent before (runs by itself at 09:00 and 14:00 IST). Shows what would go first.">📲 Send NimbusPost Labels to Team</button>
-      <button class="btn-outline" onclick="downloadDtdcUpload(this)" style="border-color:rgba(255,204,0,0.55);color:#ffcc00;" title="Every unshipped order (no AWB, last 30 days) filled into DTDC's Bulk Upload template (sample-consignment-upload.xlsx): COD amount only on COD orders, the balance on partial COD. Upload it in the DTDC customer portal. Books nothing.">⬇ DTDC Bulk Upload (.xlsx)</button>
-      <button class="btn-green" onclick="pushAllToIthinkPanel(this)" style="background:rgba(120,160,255,0.14);border-color:rgba(120,160,255,0.55);color:#8fb4ff;" title="Import unshipped orders into the iThink Logistics panel. Shows a dry-run preview with the COD collectable total before anything is sent. No courier is chosen and no AWB is generated. A suffix is added to the order number sent to iThink so the batch is identifiable and does not collide with records already in the panel.">Push to iThink Panel (No AWB)</button>
-      <button class="btn-outline" onclick="xbReconcile(this)" style="border-color:rgba(228,0,43,0.55);color:#ff6a5e;" title="Compare every XpressBees and NimbusPost (DTDC, Delhivery, Ekart …) shipment of the last 30 days with our orders: which are shown as shipped here, which still say paid / COD pending, which have no AWB here, and which look booked twice. Shows the list first; you choose what to fix.">🔁 Check Couriers ↔ Admin</button>
-      <button class="btn-outline" onclick="xbClearShipped(this)" style="border-color:rgba(228,0,43,0.55);color:#ff6a5e;" title="Remove orders from the XpressBees panel's Pending list that another courier is already carrying (they have an AWB here) or that were cancelled/refunded here. Only unbooked rows are touched, never a real XpressBees shipment. Shows the list first; nothing is sent to customers. Runs by itself every 15 minutes (newest rows) and daily at 09:00 IST (all rows); an admin cancel clears its own row at once.">🧹 Clear Shipped from XpressBees Pending</button>
-      <button class="btn-green" onclick="xbBookOpen()" style="background:rgba(228,0,43,0.14);border-color:rgba(228,0,43,0.55);color:#ff6a5e;" title="Book orders on XpressBees through the Custom API: real AWBs, charged to the XpressBees wallet, customer notified. Uses the ticked orders, or every unshipped order. Preview with prices first; failures grouped by cause with what to do.">🐝 Book on XpressBees (API, AWB)</button>
-      <button class="btn-green" onclick="pushServiceableToDelhivery(this)" style="background:rgba(181,107,18,0.12);border-color:rgba(181,107,18,0.55);color:var(--orange);" title="Book every unshipped order whose pincode Delhivery serves. Shows a preview first; each booked order gets a real AWB and is charged to the Delhivery wallet. Failures are grouped by cause with what to do next.">🚚 Book Serviceable on Delhivery (AWB)</button>
-      <button class="btn-green" onclick="npBulkShip(this)" style="background:rgba(201,168,76,0.15);border-color:rgba(201,168,76,0.5);color:var(--gold);" title="Create NimbusPost shipments now. This assigns couriers and AWBs immediately.">🚀 Create All NimbusPost Shipments (AWB)</button>
-      <button class="btn-outline" onclick="syncNimbusAwbs(this)" title="Pull AWBs assigned inside the NimbusPost panel back onto your orders, flip them to shipped, and notify customers. Also runs automatically every 15 minutes.">🔄 Sync AWBs from NimbusPost</button>
-      <button class="btn-outline" onclick="sendTestEmail(this)" title="Send one test email to the store owner and report which provider (Mailjet/Resend/Brevo) delivered it. Use this to verify email is working after changing providers.">✉️ Send test email</button>
-      <button class="btn-outline" onclick="emailMissedOrders(this)" title="Email yourself ONE digest of every order placed in the last N hours. Use this to recover order alerts that never arrived because email was failing.">📋 Email me missed orders</button>
+      <button class="btn-green" onclick="pushAllToXpressbeesPanel(this)" title="Make every unshipped order visible to the XpressBees Sales Channel. Recent orders are collected automatically; this also queues the older ones. No courier is chosen and no AWB is generated.">Push to XpressBees Panel (No AWB)</button>
+      <button class="btn-green" onclick="downloadCourierLabels(this,'xpressbees','latest')" title="Only the XpressBees labels you have not downloaded yet (from either label button): the fresh batch, so nothing is printed twice. One PDF sorted for packing: pick list first, same-book orders grouped, book names stamped under each label. Read-only at XpressBees.">XpressBees Labels — Latest dispatched</button>
+      <button class="btn-outline" onclick="downloadCourierLabels(this,'xpressbees','all')" title="Every XpressBees shipment in Ready to Pickup, downloaded before or not, as one label PDF sorted for packing (no 500 limit). Read-only at XpressBees.">XpressBees Labels — All ready to pickup</button>
+      <button class="btn-outline" onclick="sendCourierLabelsToTeam(this,'xpressbees')" title="WhatsApp the sorted XpressBees label PDF to the packing team now. Only labels not sent before (runs by itself at 09:00 and 14:00 IST). Shows what would go first.">Send XpressBees Labels to Team</button>
+      <button class="btn-green" onclick="downloadCourierLabels(this,'nimbuspost')" title="Every NimbusPost shipment in Waiting for Pickup (DTDC, Delhivery…) as one label PDF sorted for packing: pick list first, same-book orders grouped with the biggest quantities first, mixed orders after, the book names stamped under each label, and a blank page last. Read-only at NimbusPost.">NimbusPost Labels (sorted)</button>
+      <button class="btn-outline" onclick="sendCourierLabelsToTeam(this,'nimbuspost')" title="WhatsApp the sorted NimbusPost label PDF to the packing team now. Only labels not sent before (runs by itself at 09:00 and 14:00 IST). Shows what would go first.">Send NimbusPost Labels to Team</button>
+      <button class="btn-outline" onclick="downloadDtdcUpload(this)" title="Every unshipped order (no AWB, last 30 days) filled into DTDC's Bulk Upload template (sample-consignment-upload.xlsx): COD amount only on COD orders, the balance on partial COD. Upload it in the DTDC customer portal. Books nothing.">DTDC Bulk Upload (.xlsx)</button>
+      <button class="btn-green" onclick="pushAllToIthinkPanel(this)" title="Import unshipped orders into the iThink Logistics panel. Shows a dry-run preview with the COD collectable total before anything is sent. No courier is chosen and no AWB is generated. A suffix is added to the order number sent to iThink so the batch is identifiable and does not collide with records already in the panel.">Push to iThink Panel (No AWB)</button>
+      <button class="btn-outline" onclick="xbReconcile(this)" title="Compare every XpressBees and NimbusPost (DTDC, Delhivery, Ekart …) shipment of the last 30 days with our orders: which are shown as shipped here, which still say paid / COD pending, which have no AWB here, and which look booked twice. Shows the list first; you choose what to fix.">Check Couriers ↔ Admin</button>
+      <button class="btn-outline" onclick="xbClearShipped(this)" title="Remove orders from the XpressBees panel's Pending list that another courier is already carrying (they have an AWB here) or that were cancelled/refunded here. Only unbooked rows are touched, never a real XpressBees shipment. Shows the list first; nothing is sent to customers. Runs by itself every 15 minutes (newest rows) and daily at 09:00 IST (all rows); an admin cancel clears its own row at once.">Clear Shipped from XpressBees Pending</button>
+      <h3>Create shipments and sync tracking</h3>
+      <button class="btn-green" onclick="xbBookOpen()" title="Book orders on XpressBees through the Custom API: real AWBs, charged to the XpressBees wallet, customer notified. Uses the ticked orders, or every unshipped order. Preview with prices first; failures grouped by cause with what to do.">Book on XpressBees (API, AWB)</button>
+      <button class="btn-green" onclick="pushServiceableToDelhivery(this)" title="Book every unshipped order whose pincode Delhivery serves. Shows a preview first; each booked order gets a real AWB and is charged to the Delhivery wallet. Failures are grouped by cause with what to do next.">Book Serviceable on Delhivery (AWB)</button>
+      <button class="btn-green" onclick="npBulkShip(this)" title="Create NimbusPost shipments now. This assigns couriers and AWBs immediately.">Create All NimbusPost Shipments (AWB)</button>
+      <button class="btn-outline" onclick="syncNimbusAwbs(this)" title="Pull AWBs assigned inside the NimbusPost panel back onto your orders, flip them to shipped, and notify customers. Also runs automatically every 15 minutes.">Sync AWBs from NimbusPost</button>
+      <h3>Email</h3>
+      <button class="btn-outline" onclick="sendTestEmail(this)" title="Send one test email to the store owner and report which provider (Mailjet/Resend/Brevo) delivered it. Use this to verify email is working after changing providers.">Send test email</button>
+      <button class="btn-outline" onclick="emailMissedOrders(this)" title="Email yourself ONE digest of every order placed in the last N hours. Use this to recover order alerts that never arrived because email was failing.">Email me missed orders</button>
       <span style="font-size:0.62rem;color:var(--cream-dim);line-height:1.5;max-width:290px;">Panel import creates draft orders only. Shipment creation assigns couriers and AWBs. “Sync AWBs” pulls panel-assigned AWBs back here (auto every 15 min).</span>
     </div>
+      <label id="cancelWindowBox" class="owner-only" title="When ON, customers can cancel a paid order (prepaid or partial COD) for a full refund until it gets an AWB, from My Orders or WhatsApp. COD can always be cancelled until pickup."
+        style="display:none;align-items:center;gap:.55rem;border:1px solid var(--border);border-radius:999px;padding:.45rem .85rem;font-size:.74rem;cursor:pointer;user-select:none;">
+        <input type="checkbox" id="cancelWindowToggle" onchange="toggleCancelWindow(this)" style="accent-color:#6dbf6d;width:1rem;height:1rem;cursor:pointer;"/>
+        <span>Cancel until shipped: <strong id="cancelWindowState">…</strong></span>
+      </label>
   </section>
 
-  <!-- ── Export bar ─────────────────────────────────────────── -->
 
+  <div id="orderWorkspace">
+  <div class="list-tools">
+  <!-- Search stays visible independently of the horizontally scrollable filters. -->
+  <div class="order-search">
+    <label for="searchBox" data-icon="search" aria-label="Search orders"></label>
+    <input class="search-box" id="searchBox" type="search" placeholder="Search by order ID, customer, phone or book…" aria-describedby="orderSearchHint" oninput="onOrderSearchInput()" onkeydown="if(event.key==='Enter')applyFilters()"/>
+    <p id="orderSearchHint">Order or payment ID, AWB, customer, phone, email or book title. Spaces and dashes don't matter; paste several IDs separated by commas to see them together. A search looks through every order; click a card or tab afterwards to narrow it.</p>
+  </div>
+
+
+    <button class="app-btn" aria-controls="dateTools" aria-expanded="false"><i data-icon="calendar"></i><span id="dateLabel">All time</span><i data-icon="down"></i></button>
+    <button class="app-btn" aria-controls="filterTools" aria-expanded="false"><i data-icon="filter"></i>Filters<span id="filterCount"></span></button>
+    <div class="view-switch" role="group" aria-label="Order view">
+      <button class="app-btn" data-view="list" title="Order list" aria-label="Order list" data-icon="list"></button>
+      <button class="app-btn" data-view="table" title="Detailed table" aria-label="Detailed table" data-icon="table"></button>
+    </div>
+  </div>
+  <div id="dateTools" hidden>
   <!-- ── Day-range filters ──────────────────────────────────── -->
   <div class="toolbar" style="border-bottom:none;padding-bottom:0;">
     <span class="section-title">Quick range:</span>
@@ -1291,15 +1330,12 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
     <button class="filter-btn day-btn" data-days="-1"  onclick="setDayRange(this,-1)">All time</button>
   </div>
 
-  <!-- Search stays visible independently of the horizontally scrollable filters. -->
-  <div class="order-search">
-    <label for="searchBox">Search orders</label>
-    <input class="search-box" id="searchBox" type="search" placeholder="Search orders…" aria-describedby="orderSearchHint" oninput="onOrderSearchInput()" onkeydown="if(event.key==='Enter')applyFilters()"/>
-    <div id="searchScopeNote" class="hint" role="status" aria-live="polite" style="display:none;margin:.35rem 0 0;"></div>
-    <div id="bookSearchSummary" class="hint" style="display:none;margin:.35rem 0 0;font-size:.8rem;line-height:1.6;"></div>
-    <p id="orderSearchHint">Order or payment ID, AWB, customer, phone, email or book title. Spaces and dashes don't matter; paste several IDs separated by commas to see them together. A search looks through every order; click a card or tab afterwards to narrow it.</p>
+    <div class="dates">    <input type="date" id="dateFrom" aria-label="From date" onchange="applyFilters()" title="From date"/>
+    <span class="date-sep">→</span>
+    <input type="date" id="dateTo" aria-label="Through date" onchange="applyFilters()" title="To date"/>
+    </div>
   </div>
-
+  <div id="filterTools" hidden>
   <!-- ── Domestic / International (combines with every status tab) ── -->
   <div class="region-bar" role="group" aria-label="Domestic or international orders">
     <button class="region-btn active" data-region="" aria-pressed="true" onclick="setRegion(this,'')">All orders</button>
@@ -1326,10 +1362,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
     <button class="filter-btn" data-status="cancelled" onclick="setFilter(this,'cancelled')">Cancelled</button>
     <button class="filter-btn" data-status="cancel_requested" onclick="setFilter(this,'cancel_requested')" style="border-color:rgba(232,160,48,0.5);color:var(--orange);" title="Live orders where the customer requested cancellation (request only — not yet cancelled)">⏳ Cancel Requests</button>
     <button class="filter-btn" data-status="__duplicates" onclick="setFilter(this,'__duplicates')" style="border-color:rgba(224,96,96,0.5);color:var(--red);" title="Orders held as possible duplicates: same phone and books within 72 h of another live order. No courier ships them until you cancel one or press Not a duplicate.">⛔ Duplicates <span id="dupHoldsCount"></span></button>
-    <input type="date" id="dateFrom" onchange="applyFilters()" title="From date"/>
-    <span class="date-sep">→</span>
-    <input type="date" id="dateTo" onchange="applyFilters()" title="To date"/>
-    <select id="shipByFilter" onchange="onShipByFilter()" title="Unshipped orders by the day we told the customer it ships (order time, handling days, pre-order date, holidays)" style="background:var(--bg3);border:1px solid var(--border);color:var(--cream-dim);padding:0.45rem 0.6rem;font-family:'Manrope',sans-serif;font-size:0.78rem;">
+    <select id="shipByFilter" aria-label="Ship by" onchange="onShipByFilter()" title="Unshipped orders by the day we told the customer it ships (order time, handling days, pre-order date, holidays)" style="background:var(--bg3);border:1px solid var(--border);color:var(--cream-dim);padding:0.45rem 0.6rem;font-family:'Manrope',sans-serif;font-size:0.78rem;">
       <option value="">🚚 Ship by: any</option>
       <option value="overdue">Overdue (ship-by passed)</option>
       <option value="today">Ship by today</option>
@@ -1338,8 +1371,14 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
       <option value="later">Later than tomorrow</option>
       <option value="date">On a date…</option>
     </select>
-    <input type="date" id="shipByOn" onchange="applyFilters()" title="Ship-by date" style="display:none;"/>
+    <input type="date" id="shipByOn" aria-label="Ship by date" onchange="applyFilters()" title="Ship-by date" style="display:none;"/>
   </div>
+  </div>
+  <div id="appliedFilters" aria-live="polite"></div>
+    <div id="searchScopeNote" class="hint" role="status" aria-live="polite" style="display:none;margin:.35rem 0 0;"></div>
+    <div id="bookSearchSummary" class="hint" style="display:none;margin:.35rem 0 0;font-size:.8rem;line-height:1.6;"></div>
+
+
   <div id="allCancHidden" class="hint" style="display:none;margin:-0.4rem 0 0.8rem;font-size:0.72rem;color:var(--cream-dim);"></div>
 
   <!-- ── Cancelled sub-filters (shown only when the Cancelled tab is active) ── -->
@@ -1354,6 +1393,18 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
     <span class="sub-count" id="cancSubCount"></span>
   </div>
 
+  <div id="listSelection" hidden><span></span><button class="app-btn" onclick="clearSelection()">Clear selection</button></div>
+  <div id="orderList" hidden aria-label="Order list" role="region">
+    <div class="list-head">
+      <input type="checkbox" aria-label="Select visible orders" onchange="toggleAllVisible(this.checked)"/>
+      <button data-sort="created_at">Order date</button>
+      <button data-sort="customer_name">Customer</button>
+      <span>Books</span>
+      <button data-sort="amount_paise">Amount</button>
+      <button data-sort="status">Status</button>
+    </div>
+    <div id="listRows"></div>
+  </div>
   <!-- ── Orders table ───────────────────────────────────────── -->
   <div class="tbl-wrap" id="ordersTableSection">
     <table>
@@ -1389,6 +1440,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
     </div>
   </div>
 
+  </div><!-- /orderWorkspace -->
   </div><!-- /tab-orders -->
 
   <!-- ═══ CREATE LISTING TAB ═══ -->
@@ -8553,7 +8605,7 @@ function changeOrdersPage(delta) {
   const totalPages = Math.max(1, Math.ceil(filtered.length / tablePageSize));
   tablePage = Math.min(totalPages, Math.max(1, tablePage + Number(delta || 0)));
   renderTable();
-  document.getElementById('ordersTableSection')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  document.getElementById('orderWorkspace')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 function orderIsUnshipped(o) {
@@ -8757,7 +8809,7 @@ function searchOrdersTable(value) {
   // network refresh here made the result disappear until all pages returned.
   if (typeof setFilter === 'function') setFilter(null, '');
   else applyFilters();
-  setTimeout(() => document.getElementById('ordersTableSection')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0);
+  setTimeout(() => document.getElementById('orderWorkspace')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0);
 }
 
 function itemLineHtml(i) {
@@ -10138,6 +10190,10 @@ function _drawTable() {
   // Preserve scroll position — prevents page jumping to top on redraw
   const savedY = window.scrollY;
 
+  const totalPages = Math.max(1, Math.ceil(filtered.length / tablePageSize));
+  if (tablePage > totalPages) tablePage = totalPages;
+  const pageOrders = visiblePageOrders();
+  const listMode = window.orderWorkspaceUI?.render(pageOrders);
   if (!filtered.length) {
     body.innerHTML = '';
     const empty = document.getElementById('emptyState');
@@ -10161,9 +10217,6 @@ function _drawTable() {
     return;
   }
   document.getElementById('emptyState').style.display = 'none';
-  const totalPages = Math.max(1, Math.ceil(filtered.length / tablePageSize));
-  if (tablePage > totalPages) tablePage = totalPages;
-  const pageOrders = visiblePageOrders();
   const firstRow = (tablePage - 1) * tablePageSize + 1;
   const lastRow = firstRow + pageOrders.length - 1;
   const pagination = document.getElementById('ordersPagination');
@@ -10179,6 +10232,11 @@ function _drawTable() {
   if (prevBtn) prevBtn.disabled = tablePage <= 1;
   if (nextBtn) nextBtn.disabled = tablePage >= totalPages;
 
+  if (listMode) {
+    if (body.rows.length) body.replaceChildren();
+    syncSelectionUi();
+    return;
+  }
   body.innerHTML = pageOrders.map(o => {
     const items   = itemsWithRefunds(o);
     const payInfo = orderPaymentBreakdown(o);
@@ -23026,7 +23084,7 @@ function applyRoleVisibility() {
   const pw = document.getElementById('changePwBtn');
   if (pw) pw.style.display = limited ? '' : 'none';
   const chip = document.getElementById('adminChip');
-  if (chip && limited) chip.textContent = '● Customer care';
+  if (chip && limited) chip.textContent = 'Customer care';
   if (typeof refreshTicketBadge === 'function') refreshTicketBadge();
   if (typeof refreshNotPickedBadge === 'function') refreshNotPickedBadge();
 }
