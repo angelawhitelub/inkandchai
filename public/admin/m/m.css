@@ -482,6 +482,9 @@ html.large-type { font-size: 115%; }
 .oi-id { color: var(--accent); font-size: .98rem; font-weight: 650; }
 .oi-name { font-size: 1.09rem; font-weight: 650; }
 .oi-items { font-size: .97rem; }
+.oi-book { display:flex; align-items:center; gap:11px }
+.oi-book>div { min-width:0 }
+.oi-cover { flex:none; width:38px; height:53px; margin-top:5px; border-radius:4px; object-fit:contain; background:#fff; box-shadow:0 1px 4px #071e3226 }
 .oi-when { flex: none; font-weight: 500; }
 .oi-amt { font-size: 1.13rem; font-weight: 700; }
 .oi-bottom, .oi-bottom .row { flex-wrap: wrap; }

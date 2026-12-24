@@ -1,6 +1,7 @@
 /**
  * Netlify Function: admin-support-tickets   (admin)
  *
+ *   GET  ?guide=1 and POST { action:'guide_seen' } → staff's own Tickets walkthrough
  *   GET  ?status=needs_reply|replied|active|waiting|closed|all&q=…   → { tickets, counts }
  *        needs_reply (default) = unresolved and no staff reply since the customer last wrote
  *        &counts=1 leaves the tickets out (the badge asks every 3 minutes)
@@ -20,6 +21,8 @@
  */
 
 const { requireAdmin, getAdminPayload } = require('./utils/admin-auth');
+const { isStaff, normEmail } = require('./utils/staff-permissions');
+const { createHash } = require('node:crypto');
 const T = require('./utils/support-ticket');
 const A = require('./utils/support-ticket-actions');
 const D = require('./utils/support-ticket-deps');
@@ -211,6 +214,22 @@ async function evidence(deps, id, index) {
   });
 }
 
+// The login determines whose guide is acknowledged. Never touch a ticket or
+// accept another employee's identity from the browser.
+async function ticketGuide(event, deps, markSeen) {
+  const user = getAdminPayload(event);
+  const email = normEmail(user?.sub);
+  if (!isStaff(user) || !email) return json(403, { error: 'Staff only' });
+  const store = deps.guideStore || require('@netlify/blobs').getStore('admin');
+  const key = 'ticket-guide-v1-' + createHash('sha256').update(email).digest('hex');
+  if (markSeen) {
+    await store.setJSON(key, { seen: true });
+    return json(200, { ok: true });
+  }
+  const saved = await store.get(key, { type: 'json' });
+  return json(200, { key, seen: saved?.seen === true });
+}
+
 async function handle(event, injected) {
   if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: CORS, body: '' };
   const blocked = requireAdmin(event, CORS);
@@ -222,6 +241,7 @@ async function handle(event, injected) {
   try {
     if (event.httpMethod === 'GET') {
       const q = event.queryStringParameters || {};
+      if (q.guide === '1') return await ticketGuide(event, deps, false);
       if (q.evidence) {
         if (!UUID.test(q.evidence)) return json(400, { error: 'Bad id' });
         return await evidence(deps, q.evidence, Number(q.i));
@@ -244,6 +264,7 @@ async function handle(event, injected) {
 
     let body;
     try { body = JSON.parse(event.body || '{}'); } catch { return json(400, { error: 'Invalid JSON' }); }
+    if (body.action === 'guide_seen') return await ticketGuide(event, deps, true);
     if (body.action === 'ai_settings') return await aiSettings(deps, body, event);
     if (!UUID.test(String(body.id || ''))) return json(400, { error: 'Bad id' });
     if (body.action === 'suggest') return await suggest(deps, body, now);

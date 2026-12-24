@@ -254,6 +254,7 @@
 
   // ── Login ─────────────────────────────────────────────────────────────────
   function showLogin() {
+    window.ticketGuide?.reset();
     closeSheet();
     tabbar.hidden = true;
     app.innerHTML = `<div class="login"><form class="box" autocomplete="on">
@@ -444,11 +445,16 @@
     }
     listEl.innerHTML = o.list.map((row) => {
       const m = money(row);
+      const first = items(row)[0];
+      const src = String(first?.img || first?.image || first?.image_url || '');
+      const cover = src && !src.startsWith('data:') ? `<img class="oi-cover" alt="" loading="lazy" decoding="async" src="${esc(src)}" onerror="this.remove()">` : '';
       const payment = ['cod_pending','partial_cod_pending','partial_cod'].includes(row.status) ? '' : payPill(row);
       return `<div class="card"><a class="list-item" href="#/order/${encodeURIComponent(orderRef(row))}">
         <div class="oi-top"><span class="oi-id">${esc(orderRef(row))}</span><span class="oi-when">${esc(ago(row.created_at))}</span></div>
-        <div class="oi-name ellipsis">${esc(row.customer_name || 'No name')}</div>
-        <div class="oi-items ellipsis">${esc(itemsSummary(row))}</div>
+        <div class="oi-book">${cover}<div>
+          <div class="oi-name ellipsis">${esc(row.customer_name || 'No name')}</div>
+          <div class="oi-items ellipsis">${esc(itemsSummary(row))}</div>
+        </div></div>
         <div class="oi-bottom"><span class="oi-amt">${rupees(m.full)}</span><span class="row" style="gap:6px">${payment}${statusPill(row.status)}</span></div>
       </a></div>`;
     }).join('');
@@ -1202,6 +1208,14 @@
       return;
     }
     route();
+    if (state.session?.role && state.session.role !== 'owner' && state.session.permissions?.tickets !== false) {
+      window.ticketGuide?.show(window.fetch.bind(window), () => {
+        state.care.ticketFilter = 'needs_reply';
+        state.care.scroll = 0;
+        if (location.hash === '#/care/tickets') viewCare('tickets');
+        else location.hash = '#/care/tickets';
+      }, true);
+    }
     // Fill the Care badge in the background when the first screen is not Today.
     if (!/^#\/?(today)?$/.test(location.hash || '#/today')) {
       Promise.allSettled([api('admin-support-tickets', { query: { status: 'active' } }), api('bot-inbox', { query: { action: 'list' } })]).then(([t, c]) => {

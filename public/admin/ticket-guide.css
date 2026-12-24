@@ -1,0 +1,25 @@
+#ticket-guide {
+  box-sizing:border-box; width:min(32rem,calc(100% - 28px)); max-height:90vh; max-height:90dvh;
+  margin:auto; padding:clamp(18px,4vw,30px); border:1px solid var(--line); border-radius:20px;
+  background:var(--surface); color:var(--ink); font:inherit; text-align:left; overflow:auto;
+  box-shadow:0 22px 80px #00132438; overscroll-behavior:contain;
+}
+#ticket-guide::backdrop { background:rgba(7,19,31,.55); backdrop-filter:blur(3px) }
+#ticket-guide .tg-label { color:var(--accent); font-weight:700; font-size:.88rem; letter-spacing:.04em }
+#ticket-guide h2 { outline:none; margin:4px 0 20px; color:inherit; font:700 1.45rem/1.25 system-ui; letter-spacing:-.025em }
+#ticket-guide ol { margin:0; padding:0; counter-reset:step }
+#ticket-guide li { display:flex; gap:12px; margin:16px 0; line-height:1.4; counter-increment:step }
+#ticket-guide li::before {
+  content:counter(step); display:grid; place-items:center; flex:none; width:1.75rem; height:1.75rem;
+  background:var(--tint,var(--accent-soft)); color:var(--accent); border-radius:50%; font-weight:700;
+}
+#ticket-guide p { margin:4px 0 0; color:var(--sub,var(--ink-2)); font-size:max(15px,.94rem); line-height:1.5 }
+#ticket-guide b { font-weight:650 }
+#ticket-guide .tg-actions { display:flex; flex-wrap:wrap; gap:10px; padding-top:18px; border-top:1px solid var(--line) }
+#ticket-guide button {
+  flex:1 0 auto; min-height:46px; background:transparent; color:inherit; border:1px solid var(--edge,var(--line-strong));
+  padding:10px 14px; font:inherit; font-weight:650; cursor:pointer; border-radius:10px;
+}
+#ticket-guide button[data-open] { background:#06695c; color:#fff; border-color:transparent }
+#ticket-guide button:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+#ticket-guide button:hover { box-shadow:inset 0 0 0 40px #829cad22 }

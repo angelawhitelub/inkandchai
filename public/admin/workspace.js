@@ -91,7 +91,7 @@
       <label><input type="checkbox" aria-label="Select ${ref}" value="${esc(key)}" ${chosen ? 'checked' : ''}></label>
       <button type="button" title="Open ${ref}">${ref}<small>${Number.isFinite(when) ? dateFormat.format(when) : '—'}</small></button>
       <div><strong>${esc(o.customer_name || 'No name')}</strong><small>${esc(o.customer_phone || '')}</small></div>
-      <div title="${esc(titles)}"><span class="book-name">${esc(titles || '—')}</span><small>${count} ${count === 1 ? 'book' : 'books'}${refunded ? ' · '+refunded+' refunded' : ''}</small></div>
+      <div class="order-books" title="${esc(titles)}">${itemThumbHtml(items[0])}<div><span class="book-name">${esc(titles || '—')}</span><small>${count} ${count === 1 ? 'book' : 'books'}${refunded ? ' · '+refunded+' refunded' : ''}</small></div></div>
       <div><strong>${amount ? '₹'+amount.toLocaleString('en-IN') : '—'}</strong><small>${payment}</small></div>
       <div><span class="state-tag" data-state="${esc(status)}">${esc(text)}</span></div>
       ${icon('next')}

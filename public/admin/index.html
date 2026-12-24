@@ -938,8 +938,10 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
      here in <head> so a dark page never flashes white first. Saved per browser. -->
 <link rel="stylesheet" href="/admin/order-panel.css?v=1"/>
 <link rel="stylesheet" href="/admin/dark.css?v=20261210"/>
-<link rel="stylesheet" href="/admin/workspace.css?v=2"/>
-<script src="/admin/workspace.js?v=2" defer></script>
+<link rel="stylesheet" href="/admin/workspace.css?v=3"/>
+<link rel="stylesheet" href="/admin/ticket-guide.css?v=1">
+<script src="/admin/ticket-guide.js?v=1" defer></script>
+<script src="/admin/workspace.js?v=3" defer></script>
 <script>
 (function () {
   var KEY = 'iac_admin_theme';
@@ -7592,6 +7594,7 @@ function saveAdminSession() {
   try { sessionStorage.setItem(ADMIN_TOKEN_KEY, JSON.stringify({ token: adminToken, exp: adminTokenExp, role: adminRole, permissions: adminPerms })); } catch {}
 }
 function clearAdminSession() {
+  window.ticketGuide?.reset();
   adminKey = ''; adminToken = ''; adminTokenExp = 0; adminCookieSession = false; adminRole = 'owner'; adminPerms = null;
   try { sessionStorage.removeItem(ADMIN_TOKEN_KEY); } catch {}
   if (adminIdleTimer) { clearTimeout(adminIdleTimer); adminIdleTimer = null; }
@@ -23077,6 +23080,8 @@ async function refreshStaffPerms() {
 function applyRoleVisibility() {
   const limited = adminRole !== 'owner';
   document.body.classList.toggle('staff-view', limited);
+  if (limited && staffTabOpen('tickets')) window.ticketGuide?.show(adminFetch, () => switchTab('tickets'));
+  else window.ticketGuide?.reset();
   applyStaffButtons();
   if (limited && !staffPermsTimer) { staffPermsTimer = setInterval(refreshStaffPerms, 180000); refreshStaffPerms(); }
   if (typeof updateStats === 'function' && typeof allOrders !== 'undefined' && allOrders.length) { try { updateStats({ light: true }); } catch {} }
