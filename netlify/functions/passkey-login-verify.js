@@ -8,7 +8,7 @@
  */
 
 const { verifyAuthenticationResponse } = require('@simplewebauthn/server');
-const { RP_ID, RP_ORIGIN, USERNAME, supa, json, preflight, adminSessionResponse, consumeChallenge } = require('./utils/passkey');
+const { RP_ID, RP_ORIGIN, json, preflight, adminSessionResponse, readPasskeys, readCounter, saveCounter, consumeChallenge } = require('./utils/passkey');
 
 exports.handler = async (event) => {
   const pre = preflight(event); if (pre) return pre;
@@ -22,18 +22,11 @@ exports.handler = async (event) => {
   }
 
   try {
-    const sb = supa();
-
-    const { data: cred } = await sb
-      .from('admin_passkeys')
-      .select('id, credential_id, public_key, counter, transports')
-      .eq('credential_id', authResp.id)
-      .eq('username', USERNAME)
-      .maybeSingle();
+    const cred = (await readPasskeys()).find((c) => c.credential_id === authResp.id);
     if (!cred) return json(400, { error: 'Unknown passkey' });
 
     const clientData = JSON.parse(Buffer.from(authResp.response.clientDataJSON, 'base64').toString('utf8'));
-    const challengeOk = await consumeChallenge(sb, clientData.challenge, 'login');
+    const challengeOk = await consumeChallenge(clientData.challenge, 'login');
     if (!challengeOk) return json(400, { error: 'Challenge expired — try again' });
 
     const verification = await verifyAuthenticationResponse({
@@ -44,19 +37,14 @@ exports.handler = async (event) => {
       credential: {
         id: cred.credential_id,
         publicKey: new Uint8Array(Buffer.from(cred.public_key, 'base64url')),
-        counter: Number(cred.counter || 0),
+        counter: await readCounter(cred),
         transports: cred.transports ? cred.transports.split(',') : undefined,
       },
       requireUserVerification: false,
     });
     if (!verification.verified) return json(401, { error: 'Verification failed' });
 
-    // Advance counter + record usage (counter==0 means the authenticator doesn't
-    // track it, which is normal for platform passkeys; no replay concern there).
-    await sb.from('admin_passkeys').update({
-      counter: verification.authenticationInfo.newCounter || cred.counter || 0,
-      last_used_at: new Date().toISOString(),
-    }).eq('id', cred.id);
+    await saveCounter(cred.credential_id, verification.authenticationInfo.newCounter);
 
     // Issue a short-lived signed token (preferred) AND the legacy raw key
     // (so admin SPAs already deployed in caches keep working until refresh).

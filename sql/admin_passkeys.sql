@@ -1,3 +1,6 @@
+-- NOT USED since 25 Dec 2026: passkeys are kept in KV (utils/passkey.js).
+-- These tables were never created.
+--
 -- Admin WebAuthn passkey storage. One row per registered passkey (you can have
 -- multiple devices). Lost a device? Just DELETE that row — password login still
 -- works as the fallback.

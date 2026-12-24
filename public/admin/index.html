@@ -8015,7 +8015,7 @@ async function passkeyRegister() {
 
     alert(vData.already
       ? 'Passkey already exists for this device.'
-      : '✓ Passkey set up! Next time, just tap "Sign in with Passkey" — no password needed.');
+      : '✓ Passkey set up! Next time, just tap "Sign in with Passkey" — no password needed. The button can take a minute to appear on the sign-in page.');
   } catch (e) {
     alert('Passkey setup failed: ' + (e.message || e));
   } finally {

@@ -242,6 +242,7 @@ function staffMay(event, id) {
 }
 
 module.exports = {
+  getSigningSecret,
   staffMay,
   TOKEN_TTL_MS,
   ADMIN_COOKIE_NAME,

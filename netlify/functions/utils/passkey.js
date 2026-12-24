@@ -6,9 +6,8 @@
  *   PASSKEY_RP_ORIGIN  (default 'https://inkandchai.in')
  */
 
-const { createClient } = require('@supabase/supabase-js');
 const crypto = require('crypto');
-const { getAdminPayload, legacyKeyOk, signAdminToken } = require('./admin-auth');
+const { getAdminPayload, getSigningSecret, legacyKeyOk, signAdminToken } = require('./admin-auth');
 const { isStaff } = require('./staff-permissions');
 
 const RP_ID     = process.env.PASSKEY_RP_ID     || 'inkandchai.in';
@@ -22,12 +21,6 @@ const CORS = {
   'Access-Control-Allow-Headers': 'Content-Type, X-Admin-Key, X-Admin-Token',
   'Content-Type':                 'application/json',
 };
-
-function supa() {
-  return createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-}
 
 function json(statusCode, body) {
   return { statusCode, headers: CORS, body: JSON.stringify(body) };
@@ -75,24 +68,68 @@ function adminSecretValue() {
   return process.env.ADMIN_SECRET || process.env.ADMIN_PASSWORD || '';
 }
 
-async function storeChallenge(sb, challenge, purpose) {
-  const { error } = await sb.from('webauthn_challenges').insert({ challenge, purpose, username: USERNAME });
-  if (error) throw new Error(`Could not save the passkey request: ${error.message}`);
+// Registered devices: public keys only, kept in KV like the staff permissions.
+// (Until 25 Dec 2026 this used two Supabase tables that were never created, so
+// no passkey could ever be set up.) KV reads can be up to a minute old.
+const STORE = 'admin';
+const KEY = 'passkeys';
+const MAX_PASSKEYS = 20;
+const store = () => require('@netlify/blobs').getStore(STORE);
+
+async function readPasskeys(st = store()) {
+  const list = await st.get(KEY, { type: 'json' });
+  return Array.isArray(list) ? list : [];
 }
 
-// Consume a challenge — returns true if it was valid (existed + fresh).
-async function consumeChallenge(sb, challenge, purpose) {
-  const { data, error } = await sb
-    .from('webauthn_challenges')
-    .select('challenge, purpose, created_at')
-    .eq('challenge', challenge)
-    .maybeSingle();
-  if (error) throw new Error(`Could not read the passkey request: ${error.message}`);
-  if (!data) return false;
-  await sb.from('webauthn_challenges').delete().eq('challenge', challenge);
-  if (data.purpose !== purpose) return false;
-  const age = Date.now() - new Date(data.created_at).getTime();
-  return age >= 0 && age <= CHALLENGE_TTL_MS;
+/** False when this device is already saved. */
+async function addPasskey(cred, st = store()) {
+  const list = await readPasskeys(st);
+  if (list.some((c) => c.credential_id === cred.credential_id)) return false;
+  if (list.length >= MAX_PASSKEYS) throw new Error(`There are already ${MAX_PASSKEYS} passkeys. Remove one first.`);
+  await st.setJSON(KEY, [...list, { ...cred, created_at: new Date().toISOString() }]);
+  return true;
 }
 
-module.exports = { RP_ID, RP_ORIGIN, RP_NAME, USERNAME, CORS, supa, json, preflight, adminAuthOk, adminSecretValue, adminSessionResponse, storeChallenge, consumeChallenge };
+// Only some security keys count their uses (Touch ID and phones always say 0).
+// Kept apart from the list, so a sign-in never rewrites it from an old copy.
+const counterKey = (id) => `passkey-counter/${id}`;
+async function readCounter(cred, st = store()) {
+  return Math.max(Number(cred.counter) || 0, Number(await st.get(counterKey(cred.credential_id), { type: 'json' })) || 0);
+}
+async function saveCounter(id, counter, st = store()) {
+  if (counter > 0) await st.setJSON(counterKey(id), counter);
+}
+
+// The one-time code a device signs: purpose, time and random bytes, sealed with
+// the admin signing secret. Nothing is stored until it is used. The sealed text
+// starts with a word no admin token can contain, so neither passes as the other.
+const PURPOSES = { register: 1, login: 2 };
+const HEAD = 25;                                     // purpose 1 + time 8 + random 16
+function seal(head) {
+  const secret = getSigningSecret();
+  if (!secret) throw new Error('Admin auth not configured');
+  return crypto.createHmac('sha256', secret).update('passkey-challenge|').update(head).digest();
+}
+function newChallenge(purpose, now = Date.now()) {
+  const head = Buffer.alloc(HEAD);
+  head[0] = PURPOSES[purpose];
+  head.writeBigUInt64BE(BigInt(now), 1);
+  crypto.randomBytes(16).copy(head, 9);
+  return new Uint8Array(Buffer.concat([head, seal(head)]));
+}
+
+/** True once for a code this site made for this purpose in the last 5 minutes. */
+async function consumeChallenge(challenge, purpose, st = store(), now = Date.now()) {
+  const raw = Buffer.from(String(challenge || ''), 'base64url');
+  if (raw.length !== HEAD + 32) return false;
+  const head = raw.subarray(0, HEAD);
+  if (!crypto.timingSafeEqual(raw.subarray(HEAD), seal(head))) return false;
+  const age = now - Number(head.readBigUInt64BE(1));
+  if (head[0] !== PURPOSES[purpose] || age < 0 || age > CHALLENGE_TTL_MS) return false;
+  const used = `passkey-used/${raw.toString('hex', 9, HEAD)}`;
+  if (await st.get(used)) return false;
+  await st.setJSON(used, 1, { ttl: 600 });
+  return true;
+}
+
+module.exports = { RP_ID, RP_ORIGIN, RP_NAME, USERNAME, CORS, json, preflight, adminAuthOk, adminSecretValue, adminSessionResponse, readPasskeys, addPasskey, readCounter, saveCounter, newChallenge, consumeChallenge };

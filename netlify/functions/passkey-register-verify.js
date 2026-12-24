@@ -7,7 +7,7 @@
  */
 
 const { verifyRegistrationResponse } = require('@simplewebauthn/server');
-const { RP_ID, RP_ORIGIN, USERNAME, supa, json, preflight, adminAuthOk, consumeChallenge } = require('./utils/passkey');
+const { RP_ID, RP_ORIGIN, json, preflight, adminAuthOk, addPasskey, consumeChallenge } = require('./utils/passkey');
 
 exports.handler = async (event) => {
   const pre = preflight(event); if (pre) return pre;
@@ -20,12 +20,10 @@ exports.handler = async (event) => {
   if (!attResp?.response?.clientDataJSON) return json(400, { error: 'Missing attResp' });
 
   try {
-    const sb = supa();
-
     // Pull the challenge from clientDataJSON so we can check it was issued by us
     // within the TTL — then verify the attestation against that challenge.
     const clientData = JSON.parse(Buffer.from(attResp.response.clientDataJSON, 'base64').toString('utf8'));
-    const challengeOk = await consumeChallenge(sb, clientData.challenge, 'register');
+    const challengeOk = await consumeChallenge(clientData.challenge, 'register');
     if (!challengeOk) return json(400, { error: 'Challenge expired or invalid — try again' });
 
     const verification = await verifyRegistrationResponse({
@@ -42,19 +40,14 @@ exports.handler = async (event) => {
     const { credential } = verification.registrationInfo;
     const transports = (attResp.response.transports || []).join(',');
 
-    const { error } = await sb.from('admin_passkeys').insert({
-      username: USERNAME,
+    const added = await addPasskey({
       credential_id: credential.id,        // base64url string
       public_key: Buffer.from(credential.publicKey).toString('base64url'),
       counter: credential.counter || 0,
       transports,
       device_label: String(deviceLabel || '').slice(0, 80) || null,
     });
-    if (error) {
-      if (error.code === '23505') return json(200, { ok: true, already: true });
-      throw error;
-    }
-    return json(200, { ok: true });
+    return json(200, added ? { ok: true } : { ok: true, already: true });
   } catch (e) {
     console.error('[passkey-register-verify]', e);
     return json(500, { error: e.message });

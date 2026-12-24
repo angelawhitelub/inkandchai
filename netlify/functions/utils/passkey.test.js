@@ -9,40 +9,28 @@ const fs = require('node:fs');
 const path = require('node:path');
 const Module = require('node:module');
 
-Object.assign(process.env, { ADMIN_SECRET: 'test-secret-value', SUPABASE_URL: 'x', SUPABASE_SERVICE_KEY: 'x' });
+process.env.ADMIN_SECRET = 'test-secret-value';
 delete process.env.ADMIN_TOKEN_SECRET;
 const auth = require('./admin-auth');
 
-/** The passkey functions over two in-memory tables. */
-function load(tables = { admin_passkeys: [], webauthn_challenges: [] }, broken = '') {
-  const from = (name) => {
-    const where = []; let op = 'select', value;
-    const rows = () => tables[name].filter((r) => where.every(([k, v]) => r[k] === v));
-    const run = () => {
-      if (broken === name) return { data: null, error: { message: `no table ${name}` } };
-      if (op === 'insert') { tables[name].push({ id: crypto.randomUUID(), created_at: new Date().toISOString(), ...value }); return { data: null, error: null }; }
-      if (op === 'delete') { const gone = rows(); tables[name] = tables[name].filter((r) => !gone.includes(r)); return { data: null, error: null }; }
-      if (op === 'update') rows().forEach((r) => Object.assign(r, value));
-      return { data: rows(), error: null };
-    };
-    const q = {
-      select: () => q, eq: (k, v) => { where.push([k, v]); return q; },
-      insert: (v) => { op = 'insert'; value = v; return q; }, update: (v) => { op = 'update'; value = v; return q; }, delete: () => { op = 'delete'; return q; },
-      maybeSingle: async () => { const r = run(); return { data: r.data && r.data[0] ? r.data[0] : null, error: r.error }; },
-      then: (ok, no) => Promise.resolve(run()).then(ok, no),
-    };
-    return q;
+/** The passkey functions over an in-memory settings store. */
+function load() {
+  const kv = new Map();
+  const st = {
+    get: async (k, o) => { const v = kv.get(k); return v === undefined ? null : o && o.type === 'json' ? JSON.parse(v) : v; },
+    setJSON: async (k, v) => { kv.set(k, JSON.stringify(v)); },
   };
   const real = Module._load;
-  Module._load = function (request, ...rest) { return request === '@supabase/supabase-js' ? { createClient: () => ({ from }) } : real.call(this, request, ...rest); };
+  const fake = function (request, ...rest) { return request === '@netlify/blobs' ? { getStore: () => st } : real.call(this, request, ...rest); };
+  Module._load = fake;
   try {
     delete require.cache[require.resolve('./passkey')];
-    const out = { tables };
+    const out = { kv, st, lib: require('./passkey'), saved: () => JSON.parse(kv.get('passkeys') || '[]') };
     for (const n of ['passkey-register-options', 'passkey-register-verify', 'passkey-login-options', 'passkey-login-verify']) {
       const f = path.join(__dirname, `../${n}.js`);
       delete require.cache[f];
       const { handler } = require(f);
-      out[n] = async (headers = {}, body = {}) => { const r = await handler({ httpMethod: 'POST', path: `/.netlify/functions/${n}`, headers, body: JSON.stringify(body) }); return { status: r.statusCode, body: JSON.parse(r.body) }; };
+      out[n] = async (headers = {}, body = {}) => { Module._load = fake; let r; try { r = await handler({ httpMethod: 'POST', path: `/.netlify/functions/${n}`, headers, body: JSON.stringify(body) }); } finally { Module._load = real; } return { status: r.statusCode, body: JSON.parse(r.body) }; };
     }
     return out;
   } finally { Module._load = real; }
@@ -82,13 +70,24 @@ test('a remembered owner login sets up a passkey and the passkey signs in', asyn
   assert.equal(opts.status, 200);
   const saved = await api['passkey-register-verify'](session, { attResp: touch.create(opts.body), deviceLabel: 'Mac (Touch ID)' });
   assert.deepEqual(saved, { status: 200, body: { ok: true } });
-  assert.equal(api.tables.admin_passkeys.length, 1);
-  assert.equal(api.tables.webauthn_challenges.length, 0);
+  assert.equal(api.saved().length, 1);
+  // the same answer cannot be sent twice, and the same device is not saved twice
+  assert.equal((await api['passkey-register-verify'](session, { attResp: touch.create(opts.body) })).status, 400);
+  const twice = await api['passkey-register-options'](session);
+  assert.deepEqual(twice.body.excludeCredentials.map((c) => c.id), [api.saved()[0].credential_id]);
+  assert.equal((await api['passkey-register-verify'](session, { attResp: touch.create(twice.body) })).body.already, true);
+  assert.equal(api.saved().length, 1);
   const ask = await api['passkey-login-options']();
   assert.equal(ask.body.hasPasskeys, true);
-  const signedIn = await api['passkey-login-verify']({}, { authResp: touch.get(ask.body.options) });
+  const answer = touch.get(ask.body.options);
+  const signedIn = await api['passkey-login-verify']({}, { authResp: answer });
   assert.equal(signedIn.status, 200);
   assert.equal(auth.verifyAdminToken(signedIn.body.adminToken).role, 'owner');
+  assert.equal((await api['passkey-login-verify']({}, { authResp: answer })).status, 400);   // replayed
+  // a second device keeps the first one
+  const phone = device(), more = await api['passkey-register-options'](session);
+  await api['passkey-register-verify'](session, { attResp: phone.create(more.body) });
+  assert.equal(api.saved().length, 2);
   // another device's signature does not
   const again = await api['passkey-login-options']();
   const fake = { ...device().get(again.body.options), id: touch.create(opts.body).id, rawId: touch.create(opts.body).id };
@@ -102,16 +101,24 @@ test('an employee, a stranger or an old session cannot set up a passkey', async 
   for (const headers of refused) {
     for (const n of ['passkey-register-options', 'passkey-register-verify']) assert.equal((await api[n](headers, { attResp: { response: { clientDataJSON: 'e30' } } })).status, 401);
   }
-  assert.deepEqual(api.tables, { admin_passkeys: [], webauthn_challenges: [] });
+  assert.equal(api.kv.size, 0);
   assert.equal((await api['passkey-register-options']({ 'x-admin-key': 'test-secret-value' })).status, 200);
 });
 
-test('a missing table is reported, not shown as an expired request', async () => {
-  for (const name of ['admin_passkeys', 'webauthn_challenges']) {
-    const r = await load(undefined, name)['passkey-register-options'](cookie(owner));
-    assert.equal(r.status, 500);
-    assert.match(r.body.error, new RegExp(`no table ${name}`));
-  }
+test('a one-time code is only good for its purpose, for 5 minutes, unchanged', async () => {
+  const { lib, st } = load();
+  const text = (u8) => Buffer.from(u8).toString('base64url');
+  const now = Date.now(), ok = (c, p, at = now) => lib.consumeChallenge(c, p, st, at);
+  const code = text(lib.newChallenge('login', now));
+  assert.equal(await ok(code, 'register'), false);
+  assert.equal(await ok(code, 'login', now + 5 * 60e3 + 1), false);
+  assert.equal(await ok(code, 'login', now - 1), false);
+  const bent = Buffer.from(code, 'base64url'); bent[0] = 1;
+  assert.equal(await ok(text(bent), 'register'), false);
+  for (const junk of ['', null, 'none', text(Buffer.alloc(57)), auth.signAdminToken(owner)]) assert.equal(await ok(junk, 'login'), false);
+  assert.equal(await ok(code, 'login'), true);
+  assert.equal(await ok(code, 'login'), false);
+  assert.equal(auth.verifyAdminToken(code), null);
 });
 
 test('the admin button works in every signed-in state', async () => {

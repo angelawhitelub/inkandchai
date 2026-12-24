@@ -7,23 +7,21 @@
  */
 
 const { generateAuthenticationOptions } = require('@simplewebauthn/server');
-const { RP_ID, USERNAME, supa, json, preflight, storeChallenge } = require('./utils/passkey');
+const { RP_ID, json, preflight, readPasskeys, newChallenge } = require('./utils/passkey');
 
 exports.handler = async (event) => {
   const pre = preflight(event); if (pre) return pre;
   if (event.httpMethod !== 'POST') return json(405, { error: 'Method Not Allowed' });
 
   try {
-    const sb = supa();
-    const { data: creds } = await sb
-      .from('admin_passkeys').select('credential_id, transports').eq('username', USERNAME);
-
-    if (!creds || creds.length === 0) {
+    const creds = await readPasskeys();
+    if (!creds.length) {
       return json(200, { hasPasskeys: false });
     }
 
     const options = await generateAuthenticationOptions({
       rpID: RP_ID,
+      challenge: newChallenge('login'),
       userVerification: 'preferred',
       allowCredentials: creds.map(c => ({
         id: c.credential_id,
@@ -31,7 +29,6 @@ exports.handler = async (event) => {
       })),
     });
 
-    await storeChallenge(sb, options.challenge, 'login');
     return json(200, { hasPasskeys: true, options });
   } catch (e) {
     console.error('[passkey-login-options]', e);
