@@ -21,13 +21,17 @@ const CORS = {
 const json = (statusCode, body) => ({ statusCode, headers: CORS, body: JSON.stringify(body) });
 const MAX_IDS = 200;
 
-/** Book lines of an order: skips payment markers, merges nothing, keeps the order's own sequence. */
+/**
+ * Book lines of an order: merges nothing, keeps the order's own sequence.
+ * A 10%-paid order's terms (`_payment`) sit on its first BOOK, so that line still
+ * counts; a line that is nothing but terms has no title or name and is dropped.
+ */
 function booksOf(order) {
   let items = order && order.cart_items;
   if (typeof items === 'string') { try { items = JSON.parse(items); } catch { items = []; } }
   if (!Array.isArray(items)) return [];
   return items
-    .filter((i) => i && typeof i === 'object' && !i._payment && !i.__payment && String(i.title || i.name || '').trim())
+    .filter((i) => i && typeof i === 'object' && String(i.title || i.name || '').trim())
     .map((i) => {
       const m = /\/product\/([^/?#]+)/i.exec(String(i.url || i.id || ''));
       return {
