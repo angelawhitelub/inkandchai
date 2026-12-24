@@ -943,6 +943,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
 <link rel="stylesheet" href="/admin/ticket-guide.css?v=1">
 <script src="/admin/ticket-guide.js?v=1" defer></script>
 <script src="/admin/workspace.js?v=4" defer></script>
+<script src="/admin/image-viewer.js?v=1" defer></script>
 <script>
 (function () {
   var KEY = 'iac_admin_theme';
@@ -5963,8 +5964,8 @@ function renderTicketDetail(d) {
     : esc(t.order_id) + ' <span style="color:#e0a060;">(order not found)</span>';
   const closed = t.status === 'closed';
   const evidence = (t.evidence || []).map(function (f, i) {
-    return '<div class="tk-ev" data-i="' + i + '" data-type="' + esc(f.type) + '" style="width:120px;">'
-      + '<div class="tk-ev-box" style="height:90px;border:1px solid var(--border);border-radius:8px;display:flex;align-items:center;justify-content:center;overflow:hidden;background:var(--bg3);cursor:pointer;font-size:1.6rem;" onclick="tkOpenEvidence(this.parentNode)">'
+    return '<div class="tk-ev" data-i="' + i + '" data-type="' + esc(f.type) + '" data-name="' + esc(f.name) + '" style="width:120px;">'
+      + '<div class="tk-ev-box" style="height:90px;border:1px solid var(--border);border-radius:8px;display:flex;align-items:center;justify-content:center;overflow:hidden;background:var(--bg3);cursor:pointer;font-size:1.6rem;" role="button" tabindex="0" aria-label="Open ' + esc(f.name) + '" onclick="tkOpenEvidence(this.parentNode)" onkeydown="if(event.key===\'Enter\'){tkOpenEvidence(this.parentNode)}">'
       + (/^image\//.test(f.type) ? '<span style="font-size:0.85rem;color:var(--cream-dim);">loading…</span>' : (/^video\//.test(f.type) ? '🎬' : '📄')) + '</div>'
       + '<div style="font-size:0.76rem;color:var(--cream-dim);margin-top:.2rem;word-break:break-all;">' + esc(f.name) + '</div></div>';
   }).join('');
@@ -6052,9 +6053,10 @@ async function tkPreviewEvidence(node) {
   }
 }
 
-async function tkOpenEvidence(node) {
-  try { window.open(await tkEvidenceUrl(node), '_blank'); }
-  catch (e) { const m = document.getElementById('tkDetailMsg'); if (m) { m.style.color = '#e06060'; m.textContent = 'Could not open the file: ' + e.message; } }
+// All files of the ticket open in the viewer on this page (admin/image-viewer.js).
+function tkOpenEvidence(node) {
+  const all = [...node.parentNode.querySelectorAll('.tk-ev')];
+  openMedia(all.map((n) => ({ load: () => tkEvidenceUrl(n), type: n.dataset.type, name: n.dataset.name })), all.indexOf(node));
 }
 
 async function tkAct(action, payload, btn) {
@@ -6761,7 +6763,7 @@ function _ssoRenderCards() {
         </label>
         <span data-f="state" style="font-size:0.75rem;color:${done ? '#6dbf6d' : o.state === 'error' || o.state === 'exists' ? '#e8a030' : '#a09080'};">${o.msg ? o.msg : missing.length ? 'Not found: ' + missing.join(', ') : ''}</span>
       </div>
-      <div style="display:flex;gap:0.4rem;margin:0.4rem 0;">${o.shots.map(id => `<img src="${_ssoShots.find(s => s.id === id).url}" style="height:64px;border:1px solid rgba(201,168,76,0.25);cursor:zoom-in;" onclick="window.open().document.write('<img src=&quot;'+this.src+'&quot; style=&quot;max-width:100%&quot;>')"/>`).join('')}</div>
+      <div style="display:flex;gap:0.4rem;margin:0.4rem 0;">${o.shots.map(id => `<img src="${_ssoShots.find(s => s.id === id).url}" style="height:64px;border:1px solid rgba(201,168,76,0.25);cursor:zoom-in;" onclick="const all=[...this.parentNode.querySelectorAll('img')];openMedia(all.map(i=>({url:i.src})),all.indexOf(this))"/>`).join('')}</div>
       ${_ssoExistingHtml(o.existing)}${twin}
       ${done ? '' : `
       <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0 0.6rem;">
@@ -14737,7 +14739,7 @@ async function newTitleAlert(kind, _retried) {
     }
     if (kind === 'test') {
       keepSend = !!_ntaDry;
-      out.innerHTML = d.ok ? `Meta accepted the test ✓ — it should arrive within a minute. Variables: ${esc((d.params || []).join(' | '))}${d.cover ? ` · Image: <a href="${esc(d.cover.url)}" target="_blank" rel="noopener">${d.cover.fallback ? 'shop card' : 'cover'}</a>` : ''}` : esc('Test failed: ' + (d.error || ('HTTP ' + res.status)));
+      out.innerHTML = d.ok ? `Meta accepted the test ✓ — it should arrive within a minute. Variables: ${esc((d.params || []).join(' | '))}${d.cover ? ` · Image: <a href="${esc(d.cover.url)}" target="_blank" rel="noopener" data-viewer>${d.cover.fallback ? 'shop card' : 'cover'}</a>` : ''}` : esc('Test failed: ' + (d.error || ('HTTP ' + res.status)));
       return;
     }
     if (!res.ok) { _ntaDry = null; out.innerHTML = esc(d.error || ('HTTP ' + res.status)) + (d.counts ? ntaSummaryHtml(d) : ''); return; }
@@ -15063,7 +15065,7 @@ async function crShowImages(ref, n, btn) {
       if (!res.ok || !data.data) throw new Error(data.error || ('HTTP ' + res.status));
       const bytes = Uint8Array.from(atob(data.data), ch => ch.charCodeAt(0));
       const url = URL.createObjectURL(new Blob([bytes], { type: data.type }));
-      box.insertAdjacentHTML('beforeend', `<a href="${url}" target="_blank" rel="noopener"><img src="${url}" alt="Image ${i}" style="max-width:220px;max-height:220px;border:1px solid rgba(0,0,0,.15);border-radius:4px;"/></a>`);
+      box.insertAdjacentHTML('beforeend', `<a href="${url}" target="_blank" rel="noopener" data-viewer="${esc(data.type || '')}"><img src="${url}" alt="Image ${i}" style="max-width:220px;max-height:220px;border:1px solid rgba(0,0,0,.15);border-radius:4px;"/></a>`);
     } catch (e) {
       box.insertAdjacentHTML('beforeend', `<span class="hint" style="margin:0;">Image ${i}: ${esc(e.message)}</span>`);
     }
@@ -23858,7 +23860,7 @@ function renderReplacementRequests() {
       : [];
     const orderRowId = encodeURIComponent(String(o.id || ''));
     const photoHtml = photos.length
-      ? photos.map((url, i) => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" style="color:var(--gold);display:block;margin-bottom:.25rem;">Photo ${i + 1} ↗</a>`).join('')
+      ? photos.map((url, i) => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" data-viewer style="color:var(--gold);display:block;margin-bottom:.25rem;">Photo ${i + 1}</a>`).join('')
       : '<span style="color:var(--cream-dim)">None</span>';
     const tracking = o.tracking_id
       ? `<div style="font-size:.58rem;color:var(--cream-dim);margin-top:.35rem;">${esc(o.courier_name || 'Courier')} · ${esc(o.tracking_id)}</div>`
@@ -25366,7 +25368,7 @@ async function loadReviews(url) {
             <div style="font-size:.72rem;font-weight:600;color:#2a2018;margin-bottom:.2rem">${esc(r.customer_name || 'Anonymous')}</div>
             <div style="font-size:.65rem;color:#888;margin-bottom:.4rem">Product: <a href="/product/${encodeURIComponent(r.product_slug || '')}/" target="_blank" style="color:var(--gold)">${esc(r.product_slug)}</a> &nbsp;·&nbsp; Order: ${esc(r.order_id)}</div>
             ${r.comment ? `<div style="font-size:.72rem;color:#444;line-height:1.65;white-space:pre-line">${esc(r.comment)}</div>` : '<div style="font-size:.68rem;color:#aaa;font-style:italic">No comment</div>'}
-            ${(Array.isArray(r.photos) ? r.photos : []).filter(u => /^https:\/\//.test(u)).length ? `<div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.5rem">${r.photos.filter(u => /^https:\/\//.test(u)).map(u => `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="Review photo" loading="lazy" style="width:64px;height:64px;object-fit:cover;border-radius:4px;border:1px solid var(--border)"/></a>`).join('')}</div>` : ''}
+            ${(Array.isArray(r.photos) ? r.photos : []).filter(u => /^https:\/\//.test(u)).length ? `<div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.5rem">${r.photos.filter(u => /^https:\/\//.test(u)).map(u => `<a href="${esc(u)}" target="_blank" rel="noopener" data-viewer><img src="${esc(u)}" alt="Review photo" loading="lazy" style="width:64px;height:64px;object-fit:cover;border-radius:4px;border:1px solid var(--border)"/></a>`).join('')}</div>` : ''}
             ${/^https:\/\//.test(r.video_url || '') ? `<video src="${esc(r.video_url)}" ${/^https:\/\//.test(r.video_poster || '') ? `poster="${esc(r.video_poster)}"` : ''} controls playsinline preload="none" style="display:block;margin-top:.5rem;width:200px;max-height:200px;background:#080706;border-radius:4px"></video>` : ''}
           </div>
           <div style="display:flex;flex-direction:column;gap:.4rem;flex-shrink:0">
