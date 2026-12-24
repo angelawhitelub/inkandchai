@@ -5908,8 +5908,9 @@ function renderTicketDetail(d) {
         +       (t.status !== 'open' ? '<button class="btn-outline" onclick="tkAct(\'status\', {status:\'open\'}, this)">Mark open</button>' : '')
         +       (t.status !== 'in_progress' ? '<button class="btn-outline" onclick="tkAct(\'status\', {status:\'in_progress\'}, this)">Mark in progress</button>' : '') + '</div></div>'
         +   '</div>'
-        +   '<div style="margin-top:1rem;border-top:1px solid var(--border);padding-top:.9rem;"><div style="font-size:0.81rem;font-weight:700;color:#5d9b55;margin-bottom:.3rem;">Resolve &amp; close — this text is emailed to the customer</div>'
+        +   '<div style="margin-top:1rem;border-top:1px solid var(--border);padding-top:.9rem;"><div style="font-size:0.81rem;font-weight:700;color:#5d9b55;margin-bottom:.3rem;">Resolve &amp; close — this text is sent to the customer</div>'
         +     '<textarea id="tkResolution" rows="3" style="' + inputCss + '" placeholder="What was done to fix it (e.g. replacement dispatched, AWB …; refund of ₹… initiated)"></textarea>'
+        +     (adminRole === 'owner' ? '<label style="display:flex;gap:.45rem;align-items:center;margin-top:.45rem;font-size:0.9rem;cursor:pointer;"><input type="checkbox" id="tkQuiet"/> Close without a message (no email or WhatsApp)</label>' : '')
         +     '<button class="btn-green" style="margin-top:.5rem;" onclick="tkClose(this)">✅ Resolve &amp; close ticket</button></div>')
     + '</div>';
   box.querySelectorAll('.tk-ev[data-type^="image/"]').forEach(function (n) { tkPreviewEvidence(n); });
@@ -5965,9 +5966,10 @@ async function tkAct(action, payload, btn) {
 function tkClose(btn) {
   const text = (document.getElementById('tkResolution').value || '').trim();
   const msg = document.getElementById('tkDetailMsg');
-  if (text.length < 5) { msg.style.color = '#e06060'; msg.textContent = 'Write what was done to resolve it — the customer receives this.'; return; }
-  if (!confirm('Close this ticket and email the customer this resolution?\n\n' + text)) return;
-  tkAct('close', { resolution: text }, btn);
+  const quiet = !!(document.getElementById('tkQuiet') || {}).checked;
+  if (text.length < 5) { msg.style.color = '#e06060'; msg.textContent = quiet ? 'Write why it is being closed — it stays on the ticket.' : 'Write what was done to resolve it — the customer receives this.'; return; }
+  if (!confirm((quiet ? 'Close this ticket WITHOUT telling the customer?' : 'Close this ticket and email the customer this resolution?') + '\n\n' + text)) return;
+  tkAct('close', { resolution: text, ...(quiet ? { quiet: true } : {}) }, btn);
 }
 
 async function loadSiteFeedback() {

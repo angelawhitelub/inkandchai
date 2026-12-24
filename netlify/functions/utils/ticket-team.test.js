@@ -79,6 +79,15 @@ test('counts the tickets each person resolved, and only for the owner to see', a
   assert.equal((await s.call(owner, 'GET', null, { team: 'yesterday' })).body.people.length, 0);
 });
 
+test('only the owner can close a ticket without telling the customer', async () => {
+  const s = setup(1); const [a] = s.tickets;
+  const body = { action: 'close', id: a.id, resolution: 'Delivered on 10 Nov.', quiet: true };
+  assert.equal((await s.call(staff, 'POST', body)).status, 403);
+  assert.notEqual(a.status, 'closed');
+  assert.deepEqual((await s.call(owner, 'POST', body)).body, { ok: true, status: 'closed', messaged: false });
+  assert.equal(s.mails.length, 0);
+});
+
 test('a reopened ticket stops counting; closing it again counts it once, for whoever closed it last', async () => {
   const s = setup(1); const [a] = s.tickets;
   await s.call(staff, 'POST', { action: 'close', id: a.id, resolution: 'Should be fine now.' });

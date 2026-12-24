@@ -10,7 +10,7 @@
  *   POST { action:'reply',  id, message, status? }     emails the customer
  *   POST { action:'note',   id, body }                 internal, never shown to the customer
  *   POST { action:'status', id, status }               open | in_progress | waiting_customer
- *   POST { action:'close',  id, resolution }           emails the customer the resolution
+ *   POST { action:'close',  id, resolution, quiet? }   emails the customer the resolution; quiet (owner) sends nothing
  *   POST { action:'reopen', id }
  *   POST { action:'suggest', id }                      AI draft for the latest customer message
  *   POST { action:'ai_settings', auto? }               read / (owner) set automatic replies
@@ -247,6 +247,10 @@ async function handle(event, injected) {
     if (body.action === 'suggest') return await suggest(deps, body, now);
     const run = { reply: A.staffReply, note: A.staffNote, status: A.staffSetStatus, close: A.staffClose, reopen: A.staffReopen }[body.action];
     if (!run) return json(400, { error: 'Unknown action' });
+    if (body.action === 'close' && body.quiet) {
+      const p = getAdminPayload(event);
+      if (p && p.role && p.role !== 'owner') return json(403, { error: 'Only the owner can close a ticket without telling the customer.' });
+    }
     const res = await run({ ...deps, by: Team.personOf(getAdminPayload(event)) }, body);
     return json(res.status, res.body);
   } catch (e) {

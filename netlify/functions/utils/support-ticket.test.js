@@ -364,6 +364,27 @@ test('closing needs a resolution, closes the ticket and sends the customer that 
   assert.equal((await A.staffClose(s.deps, { id: t.id, resolution: 'again again again' })).status, 409);
 });
 
+test('a quiet close sends nothing, keeps the reason and can be reopened', async () => {
+  const s = setup({ whatsappOn: true });
+  await A.createTicket(s.deps, valid());
+  const t = s.db.tables.support_tickets[0];
+  const sent = s.mails.length;
+  const wa = s.waMsgs.length;
+  assert.equal((await A.staffClose(s.deps, { id: t.id, resolution: '', quiet: true })).status, 400);
+  const r = await A.staffClose(s.deps, { id: t.id, resolution: 'Your order was delivered on 10 Nov.', quiet: true });
+  assert.deepEqual([r.status, r.body.messaged, t.status], [200, false, 'closed']);
+  assert.equal(s.mails.length, sent);
+  assert.equal(s.waMsgs.length, wa);
+  assert.equal(t.resolution, 'Your order was delivered on 10 Nov.');
+  assert.ok(!t.first_response_at, 'nobody answered, so no first reply is recorded');
+  const ev = s.db.tables.support_ticket_events.filter((e) => e.ticket_id === t.id);
+  assert.ok(ev.some((e) => e.internal && /without a message/.test(e.body)));
+  assert.equal((await A.staffReopen(s.deps, { id: t.id })).status, 200);
+  // The same ticket closed the ordinary way does tell the customer.
+  await A.staffClose(s.deps, { id: t.id, resolution: 'Your order was delivered on 10 Nov.' });
+  assert.ok(s.mails.length > sent && s.waMsgs.length > wa);
+});
+
 test('a closed ticket reopens on a customer reply within 7 days, not after', async () => {
   const s = setup();
   const created = await A.createTicket(s.deps, valid());

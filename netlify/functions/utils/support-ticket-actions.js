@@ -458,18 +458,27 @@ async function staffSetStatus(deps, { id, status }) {
   return ok({ status });
 }
 
-/** Closing requires a resolution: it is the message the customer receives. */
-async function staffClose(deps, { id, resolution }) {
+/**
+ * Closing requires a resolution: it is the message the customer receives.
+ * `quiet` (owner, 25 Dec 2026: old tickets already settled) closes with no
+ * email or WhatsApp; the ticket page still shows the resolution.
+ */
+async function staffClose(deps, { id, resolution, quiet }) {
+  const silent = quiet === true;
   const { ticket, error } = await loadById(deps, id);
   if (error) return error;
   const text = String(resolution || '').trim();
   if (text.length < 5) return fail(400, 'Write what was done to resolve it — the customer receives this.');
   if (ticket.status === 'closed') return fail(409, 'Already closed.');
   const iso = new Date(nowOf(deps)).toISOString();
-  const patch = { status: 'closed', resolution: text.slice(0, 2000), closed_at: iso, updated_at: iso, last_staff_at: iso, ...(ticket.first_response_at ? {} : { first_response_at: iso }) };
+  const patch = { status: 'closed', resolution: text.slice(0, 2000), closed_at: iso, updated_at: iso, last_staff_at: iso, ...(ticket.first_response_at || silent ? {} : { first_response_at: iso }) };
   const { error: upErr } = await deps.db.from(TICKETS).update(patch).eq('id', ticket.id);
   if (upErr) return fail(500, upErr.message);
   await addEvent(deps, ticket.id, { actor: 'staff', kind: 'status', body: `Closed: ${patch.resolution}`, action: 'close' });
+  if (silent) {
+    await addEvent(deps, ticket.id, { actor: 'system', kind: 'status', body: 'Closed without a message: no email or WhatsApp was sent.', internal: true });
+    return ok({ status: 'closed', messaged: false });
+  }
   const t = { ...ticket, ...patch };
   await sendBoth(deps, { to: t.customer_email, mail: T.customerClosed(t), wa: { phone: t.customer_phone, ...T.customerWhatsApp('closed', t) } });
   return ok({ status: 'closed' });
