@@ -12,7 +12,8 @@
 const { shipByDate, isoDay } = require('./delivery-eta');
 
 function lines(cart) {
-  return (Array.isArray(cart) ? cart : []).filter((i) => i && typeof i === 'object' && !i._payment);
+  // A 10%-paid order's terms sit on its first book: that line still counts.
+  return (Array.isArray(cart) ? cart : []).filter((i) => i && typeof i === 'object' && !(i._payment && !i.title && !i.name));
 }
 
 /** { iso, label, days, titles } for the latest handover in the cart, or null. */

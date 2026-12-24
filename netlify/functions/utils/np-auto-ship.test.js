@@ -118,8 +118,9 @@ test('list: a courier-cancelled order\'s old New draft is fetched by number, out
   const asked = [];
   const r = await np.listShippable({ call: null, supabase }, {
     listOrders: async (_call, params) => { asked.push(params); return params.order_number ? [row('old', 'IC-20261114-XTYZS')] : [row('n', 'IC-NEW')]; },
-    listCandidates: async () => ({ ready: [{ order_id: 'IC-NEW' }, { order_id: 'IC-20261114-XTYZS', reship: true }] }),
+    listCandidates: async () => ({ ready: [{ order_id: 'IC-NEW' }, { order_id: 'IC-20261114-XTYZS', reship: true }, { order_id: 'IC-20261101-PREXX', late_preorder: true }] }),
   });
+  assert.ok(asked[1].order_number.split(',').includes('IC-20261101-PREXX'), 'an old pre-order is asked for by number too');
   assert.deepEqual(r.list.map((x) => x.order_id).sort(), ['IC-20261114-XTYZS', 'IC-NEW']);
   for (const x of ['', '-c', '-c3', '-C']) assert.ok(asked[1].order_number.split(',').includes('IC-20261114-XTYZS' + x), x);   // the search is case-sensitive
 });

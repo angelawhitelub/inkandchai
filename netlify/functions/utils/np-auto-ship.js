@@ -120,7 +120,8 @@ async function listShippable({ call, supabase }, deps = {}) {
   // Courier-cancelled orders (owner, 7 Dec: auto-ship them): NimbusPost puts
   // their order back to New under its old date, outside the window above, so
   // they are fetched by order number (plain and push suffixes).
-  const reshipIds = (ready || []).filter((o) => o.reship).map((o) => String(o.order_id).toUpperCase());
+  // Pre-orders placed before that window come in under their old date too.
+  const reshipIds = (ready || []).filter((o) => o.reship || o.late_preorder).map((o) => String(o.order_id).toUpperCase());
   for (let i = 0; i < reshipIds.length; i += 20) {
     const numbers = reshipIds.slice(i, i + 20).flatMap((id) => NUMBERS.map((x) => id + x));
     const more = await (deps.listOrders || v2.listOrders)(call, {

@@ -14389,17 +14389,19 @@ function orderPreorder(o) {
   const items = Array.isArray(o && o.cart_items) ? o.cart_items : [];
   const dates = items.map(i => String((i && i._release) || '')).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
   const release = dates[dates.length - 1] || '';
+  // Booked with a courier the day before release (utils/preorder-hold).
   const today = new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10);
+  const bookFrom = release ? addIsoDays(release, -1) : '';
   const titles = items.filter(i => i && i._release).map(i => i.title || i.slug || '').filter(Boolean);
-  return { release, waiting: !!release && release > today, titles };
+  return { release, bookFrom, waiting: !!release && bookFrom > today, upcoming: !!release && release > today, titles };
 }
 function preorderBadgeHtml(o) {
   const p = orderPreorder(o);
   if (!p.release) return '';
-  const [y, m, d] = p.release.split('-').map(Number);
-  const when = new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+  const day = (iso) => new Date(iso + 'T00:00:00Z').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+  const when = day(p.release);
   const col = p.waiting ? '#e8a030' : '#a09080';
-  const label = p.waiting ? `Pre-order · ship on/after ${when}` : `Pre-order · released ${when}`;
+  const label = p.waiting ? `Pre-order · book from ${day(p.bookFrom)} · out ${when}` : p.upcoming ? `Pre-order · book now · out ${when}` : `Pre-order · released ${when}`;
   return `<div title="${esc('Pre-order: ' + p.titles.join(', '))}" style="display:inline-flex;align-items:center;gap:0.32rem;margin-top:4px;padding:2px 8px;font-size:0.55rem;letter-spacing:0.14em;text-transform:uppercase;background:rgba(232,160,48,${p.waiting ? '0.12' : '0.04'});border:1px solid ${col};color:${col};font-weight:600;">📅 ${label}</div>`;
 }
 

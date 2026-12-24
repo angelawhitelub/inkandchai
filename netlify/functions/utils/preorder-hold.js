@@ -1,10 +1,12 @@
 'use strict';
 
 /**
- * Pre-orders stay out of every courier panel until their publish date arrives
- * (owner, 6 Nov 2026). Whichever button or job is about to send an order to a
- * courier asks here first; there is no override. If stock arrives early, the
- * owner changes the book's "Published" date to today and the order is free.
+ * Pre-orders stay out of every courier panel until the day BEFORE their publish
+ * date (owner, 24 Dec 2026: "ship orders one day before release date so that
+ * next day they can be picked up"; until then it was the date itself, 6 Nov).
+ * Whichever button or job is about to send an order to a courier asks here
+ * first; there is no override. If stock arrives earlier still, the owner moves
+ * the book's "Published" date. The page and the promised dates do not change.
  *
  * The book's date as it stands NOW decides, because the owner can move it after
  * the order was placed. The `_release` stamped on the order line by utils/pricing
@@ -31,7 +33,10 @@ const { shipByDate, isoDay } = require('./delivery-eta');
 function linesOf(order) {
   let items = order && order.cart_items;
   if (typeof items === 'string') { try { items = JSON.parse(items); } catch { items = []; } }
-  return Array.isArray(items) ? items.filter((i) => i && typeof i === 'object' && !i._payment) : [];
+  // Payment terms ride on the first BOOK of a 10%-paid order (utils/pricing), so
+  // only a line that is nothing but terms is dropped. Dropping every line with
+  // `_payment` let 4 such pre-orders be booked early (24 Dec 2026).
+  return Array.isArray(items) ? items.filter((i) => i && typeof i === 'object' && !(i._payment && !i.title && !i.name)) : [];
 }
 
 function slugOf(item) {
@@ -51,6 +56,13 @@ function when(iso) {
   return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 }
 
+const DAY_MS = 86400000;
+/** Booked the day before release, so the courier collects it on release day. */
+const BOOK_DAYS_BEFORE = 1;
+/** True while it is still too early to give a book with this release date to a courier. */
+const tooEarly = (iso, now) => isUpcoming(iso, now + BOOK_DAYS_BEFORE * DAY_MS);
+const dayBefore = (iso) => new Date(Date.parse(`${iso}T00:00:00Z`) - BOOK_DAYS_BEFORE * DAY_MS).toISOString().slice(0, 10);
+
 /**
  * Pure: why this order must wait, or null.
  * @param live { slug: 'YYYY-MM-DD' } books still ahead of their date, or null when
@@ -67,11 +79,11 @@ function holdFromReleases(order, live, now = Date.now()) {
     } else if (live) {
       const key = titleKey(item.title);
       const hit = key.length >= MIN_TITLE_KEY ? slugs.find((s) => s === key || s.startsWith(`${key}-`)) : null;
-      iso = hit ? live[hit] : (isUpcoming(item._release, now) ? item._release : null);
-    } else if (isUpcoming(item._release, now)) {
+      iso = hit ? live[hit] : item._release;
+    } else {
       iso = item._release;
     }
-    if (iso) waiting.push({ iso, title: String(item.title || slug || 'a book') });
+    if (tooEarly(iso, now)) waiting.push({ iso, title: String(item.title || slug || 'a book') });
   }
   if (!waiting.length) return null;
   const release = waiting.map((w) => w.iso).sort().pop();
@@ -80,7 +92,7 @@ function holdFromReleases(order, live, now = Date.now()) {
     kind: 'preorder',
     release,
     titles,
-    reason: `pre-order: not sent to any courier before ${when(release)} (${titles.join(', ')})`,
+    reason: `pre-order: not sent to any courier before ${when(dayBefore(release))}, the day before it releases (${titles.join(', ')})`,
   };
 }
 
@@ -182,4 +194,15 @@ function splitHeld(orders, holdFor) {
   return { free, held };
 }
 
-module.exports = { holdFromReleases, holdFromHandling, handoverISO, allHandling, preorderChecker, splitHeld, titleKey };
+/**
+ * True for an order whose pre-order book is still to come or came out in the last
+ * `days` days. The nightly run only looks at orders placed in the last week, so a
+ * pre-order placed before that is added by this (the hold above still decides
+ * when it is booked).
+ */
+function recentPreorder(order, now = Date.now(), days = 7) {
+  const iso = linesOf(order).map((i) => String(i._release || '')).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort().pop();
+  return !!iso && iso >= todayIST(now - days * DAY_MS);
+}
+
+module.exports = { recentPreorder, BOOK_DAYS_BEFORE, holdFromReleases, holdFromHandling, handoverISO, allHandling, preorderChecker, splitHeld, titleKey };

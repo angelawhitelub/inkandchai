@@ -194,7 +194,7 @@ function buildClone(order, body, now = new Date().toISOString(), by = 'admin') {
   for (const c of changed) {
     warnings.push(`Sending "${c.to}" instead of "${c.from}".`);
     if (c.soldOut) warnings.push(`"${c.to}" is marked sold out on the website. Make sure there is a copy to send.`);
-    if (c.release) warnings.push(`"${c.to}" is not out until ${c.release}. The parcel waits for that date.`);
+    if (c.release) warnings.push(`"${c.to}" is not out until ${c.release}. The parcel is booked the day before.`);
   }
   if (phone !== (order.customer_phone || '')) warnings.push(`Phone changed: ${order.customer_phone || '(none)'} → ${phone}.`);
   if (address !== (order.customer_address || '')) warnings.push('Address changed.');

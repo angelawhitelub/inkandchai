@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { holdFromReleases, preorderChecker, splitHeld } = require('./preorder-hold');
+const { holdFromReleases, preorderChecker, splitHeld, recentPreorder } = require('./preorder-hold');
 
 const NOW = Date.parse('2026-11-06T06:00:00Z');
 const order = (...cart_items) => ({ id: 'u1', razorpay_order_id: 'IC-1', cart_items });
@@ -12,7 +12,7 @@ test('a line for a book still ahead of its date holds the order', () => {
   const hold = holdFromReleases(order({ slug: 'the-law-of-the-sublime-by-robert-greene', title: 'The Law of the Sublime' }), LIVE, NOW);
   assert.equal(hold.kind, 'preorder');
   assert.equal(hold.release, '2026-11-10');
-  assert.match(hold.reason, /10 Nov 2026/);
+  assert.match(hold.reason, /before 9 Nov 2026/);
   assert.match(hold.reason, /The Law of the Sublime/);
 });
 
@@ -42,12 +42,27 @@ test('with the books unreadable the stamp on the line still holds it', () => {
   assert.equal(holdFromReleases(order({ slug: 'x', title: 'X', _release: '2026-11-01' }), null, NOW), null);
 });
 
-test('on release day the order is free, judged in IST', () => {
-  const live = {};
+test('the day before release the order is free, judged in IST', () => {
+  const live = { x: '2026-11-10' };
   const stamped = order({ slug: 'x', title: 'X', _release: '2026-11-10' });
-  assert.ok(holdFromReleases(stamped, null, Date.parse('2026-11-09T18:29:00Z')));
-  assert.equal(holdFromReleases(stamped, null, Date.parse('2026-11-09T18:31:00Z')), null);
-  assert.equal(holdFromReleases(stamped, live, NOW), null);
+  for (const books of [null, live]) {
+    assert.ok(holdFromReleases(stamped, books, Date.parse('2026-11-08T18:29:00Z')));      // 8 Nov, 23:59 IST
+    assert.equal(holdFromReleases(stamped, books, Date.parse('2026-11-08T18:31:00Z')), null); // 9 Nov, 00:01 IST
+  }
+  assert.equal(holdFromReleases(stamped, {}, NOW), null);
+});
+
+test('a 10%-paid pre-order waits too: its payment terms sit on the book itself', () => {
+  const o = order({ slug: 'thought-rules-by-rhonda-byrne', title: 'Thought Rules', _payment: { balance: 450 } });
+  assert.equal(holdFromReleases(o, LIVE, NOW).release, '2026-11-24');
+});
+
+test('the nightly run also takes older pre-orders, from any time before release to a week after', () => {
+  const o = order({ slug: 'x', title: 'X', _release: '2026-11-10', _payment: { balance: 1 } });
+  assert.equal(recentPreorder(o, Date.parse('2026-10-20T06:00:00Z')), true);
+  assert.equal(recentPreorder(o, Date.parse('2026-11-17T06:00:00Z')), true);
+  assert.equal(recentPreorder(o, Date.parse('2026-11-18T06:00:00Z')), false);
+  assert.equal(recentPreorder(order({ slug: 'verity', title: 'Verity' }), NOW), false);
 });
 
 test('a WhatsApp order line with only a title is matched to the book', () => {

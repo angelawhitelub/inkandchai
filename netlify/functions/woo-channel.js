@@ -85,7 +85,7 @@ const { cancelCourierShipment, recordCourierCancel } = require('./utils/courier-
 const crypto = require('crypto');
 const { createClient } = require('@supabase/supabase-js');
 const { sanitizeForCourier, sanitizeAddressText } = require('./utils/nimbuspost-import');
-const { preorderChecker, splitHeld } = require('./utils/preorder-hold');
+const { preorderChecker, splitHeld, BOOK_DAYS_BEFORE } = require('./utils/preorder-hold');
 const { normalizeIndianPhone, parseAddress, enrichAddress } = require('./utils/np-normalize');
 const { isReplacementOrder } = require('./utils/replacement-order');
 const { classifyShipmentMoney, parseCartItems } = require('./utils/shipment-money');
@@ -484,7 +484,7 @@ function prepaidPolicy(raw = process.env.WOO_FEED_PREPAID) {
  * Pre-orders (owner, 26 Nov 2026): one is held out of the feed until its book's
  * publish date, and by then it can be days old -- IC-CW-20261116-5F3MC, placed
  * 16 Nov, released 24 Nov, never reached the panel. So a released pre-order
- * enters the feed AS OF its release day (start of the day, IST): it is listed
+ * enters the feed AS OF the day before its release (start of the day, IST): it is listed
  * with the new orders and counts as new for the importer's `after`.
  * Latest `_release` stamped on the order's lines, if that day has come; else 0.
  */
@@ -493,7 +493,8 @@ function releasedAt(order, now = Date.now()) {
   for (const i of parseCartItems(order && order.cart_items)) {
     const iso = String((i && i._release) || '');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) continue;
-    const t = Date.parse(`${iso}T00:00:00+05:30`);
+    // Couriers get a pre-order the day before it releases (utils/preorder-hold).
+    const t = Date.parse(`${iso}T00:00:00+05:30`) - BOOK_DAYS_BEFORE * 86400e3;
     if (Number.isFinite(t) && t <= now && t > best) best = t;
   }
   return best;

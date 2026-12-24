@@ -30,7 +30,7 @@ const { sanitizeForCourier, sanitizeAddressText } = require('./utils/nimbuspost-
 const { buildTrackingUrl } = require('./utils/tracking-url');
 const { normalizeIndianPhone, parseAddress, enrichAddress } = require('./utils/np-normalize');
 const { requireAdmin } = require('./utils/admin-auth');
-const { preorderChecker } = require('./utils/preorder-hold');
+const { preorderChecker, recentPreorder } = require('./utils/preorder-hold');
 const { bookingGuard, releasedFrom } = require('./utils/booking-guard');
 const { isReplacementOrder } = require('./utils/replacement-order');
 const { classifyShipmentMoney, parseCartItems } = require('./utils/shipment-money');
@@ -282,6 +282,8 @@ async function pool(items, limit, fn) {
 // shipment there means it is already re-booked (held, never booked twice),
 // and a failed lookup holds them all.
 const RESHIP_DAYS = 60;
+/** How long before its release a pre-order may have been placed. */
+const PREORDER_DAYS = 120;
 async function listCandidates(supabase, days, opts = {}) {
   const cols = 'id, razorpay_order_id, status, created_at, tracking_id, cancellation_requested_at, source, customer_name, amount_paise, cart_items, previous_tracking_ids';
   const since = new Date(Date.now() - days * 86400000).toISOString();
@@ -308,6 +310,23 @@ async function listCandidates(supabase, days, opts = {}) {
     if (oldErr) throw oldErr;
     rows.unshift(...(old || []).filter(reship.awaitingReship));
   }
+  // Pre-orders are booked the day before release (owner, 24 Dec 2026), however
+  // long ago they were placed: without this, one placed more than `days` ago was
+  // never booked by itself.
+  const late = new Set();
+  if (opts.reship && days < PREORDER_DAYS) {
+    const { data: old, error: oldErr } = await supabase.from('orders')
+      .select(cols)
+      .in('status', BOOKABLE_STATUSES)
+      .is('tracking_id', null)
+      .gte('created_at', new Date(Date.now() - PREORDER_DAYS * 86400000).toISOString())
+      .lt('created_at', since)
+      .order('created_at', { ascending: false })
+      .limit(1000);
+    if (oldErr) throw oldErr;
+    const have = new Set(rows.map((o) => o.id));
+    for (const o of (old || []).reverse()) if (!have.has(o.id) && recentPreorder(o)) { late.add(o.id); rows.push(o); }
+  }
   let npLive = null, npError = '';
   const waiting = opts.reship ? rows.filter(reship.awaitingReship) : [];
   if (waiting.length) {
@@ -325,7 +344,7 @@ async function listCandidates(supabase, days, opts = {}) {
       if (!npLive) hold = { kind: 'reship_unchecked', reason: `courier-cancelled order not booked: NimbusPost could not be checked (${npError})` };
       else if (hits.length) hold = { kind: 'reship_live', reason: `already re-booked at NimbusPost: ${hits.map((h) => `${h.awb} ${h.status}`).join(', ')}` };
     }
-    const row = { order_id: id, created_at: o.created_at, status: o.status, customer: o.customer_name || '', ...(reship.awaitingReship(o) ? { reship: true } : {}) };
+    const row = { order_id: id, created_at: o.created_at, status: o.status, customer: o.customer_name || '', ...(reship.awaitingReship(o) ? { reship: true } : {}), ...(late.has(o.id) ? { late_preorder: true } : {}) };
     if (hold) held.push({ ...row, ...hold }); else ready.push(row);
   }
   return { ready, held };
