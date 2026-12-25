@@ -68,4 +68,4 @@ function thinAddress(address) {
   return { thin: meaningful.length === 0, left: meaningful.join(' '), typed: parts.join(', ') };
 }
 
-module.exports = { thinAddress };
+module.exports = { thinAddress, words, FILLER };

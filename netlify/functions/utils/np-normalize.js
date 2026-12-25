@@ -14,6 +14,7 @@
 // Memoise pincode → {city,state} for the life of the function invocation so a
 // bulk push of many same-city orders makes at most one lookup per pincode.
 const { pincodeInState, stateInAddress } = require('./pincode-state');
+const { words, FILLER } = require('./address-thin');
 const { isKnownPincode } = require('./india-pincodes');
 
 const PIN_CACHE = new Map();
@@ -178,8 +179,34 @@ async function cityStateFromPincode(pincode) {
   return out;
 }
 
+// XpressBees refuses a street line under 5 characters.
+const MIN_STREET = 5;
+
+/**
+ * Does the city field hold address text, not just the place's own name?
+ * "Howrah Bridge Howrah" (district Howrah): yes. "South Delhi", "Ajmer",
+ * "Navi Mumbai": no, those are only a city.
+ */
+function cityHoldsStreet(city, district) {
+  const place = new Set(words(district));
+  const all = words(city);
+  const extra = all.filter((w) => !place.has(w) && !FILLER.has(w) && (w.length >= 3 || /\d/.test(w)));
+  return extra.length > 0 && (all.length >= 3 || all.some((w) => place.has(w)));
+}
+
 /** Fill missing city/state from the pincode. Mutates and returns addr. */
 async function enrichAddress(addr) {
+  // "13, Howrah Bridge Howrah, West Bengal, 711109" splits into street "13" and
+  // city "Howrah Bridge Howrah"; XpressBees refused the 2-character street (IC-CW-20261215-AVJR4, 25 Dec
+  // 2026). The rest of the address the customer typed goes back into the street.
+  const street = String((addr && addr.address) || '').trim();
+  if (addr && addr.pincode && addr.city && street.length < MIN_STREET) {
+    const cs = await cityStateFromPincode(addr.pincode);
+    if (cs && cs.city && cityHoldsStreet(addr.city, cs.city)) {
+      addr.address = [street, addr.city].filter(Boolean).join(', ').slice(0, 200);
+      addr.city = cs.city;
+    }
+  }
   if (addr && addr.pincode && (!addr.city || !addr.state)) {
     const cs = await cityStateFromPincode(addr.pincode);
     if (cs) {
@@ -190,4 +217,4 @@ async function enrichAddress(addr) {
   return addr;
 }
 
-module.exports = { normalizeIndianPhone, parseAddress, cityStateFromPincode, enrichAddress, pickPincode };
+module.exports = { normalizeIndianPhone, parseAddress, cityStateFromPincode, enrichAddress, pickPincode, cityHoldsStreet, MIN_STREET };

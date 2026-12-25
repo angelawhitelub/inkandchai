@@ -69,7 +69,9 @@ function parseAddress(addr) {
   const state = n >= 1 ? parts[n - 1] : '';
   const city  = n >= 2 ? parts[n - 2] : state;
   const addr1 = n >= 3 ? parts.slice(0, n - 2).join(', ') : (parts[0] || '');
-  return { addr1: addr1 || city, city, state, pincode };
+  // "13, Howrah Bridge Howrah, ...": couriers refuse a street of "13", so the next part goes with it.
+  const street = addr1.length < 5 && city && city !== addr1 ? [addr1, city].filter(Boolean).join(', ') : addr1;
+  return { addr1: street || city, city, state, pincode };
 }
 
 // ── NimbusPost helpers ─────────────────────────────────────────────────────

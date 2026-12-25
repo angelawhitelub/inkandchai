@@ -142,3 +142,31 @@ test('a pincode typed with a gap at the end is read; other number groups are lef
   assert.equal(parseAddress('Flat 444 004, Pune, Maharashtra, 411001').pincode, '411001');
   assert.equal(parseAddress('5 Sample Nagar, Akola - 100 000').pincode, '');             // no such pincode
 });
+
+// IC-CW-20261215-AVJR4, 25 Dec 2026: XpressBees was sent the street "13" and
+// answered "must be at least 5 characters" to an address that is longer.
+test('a two-character street gets the rest of the typed address back', async (t) => {
+  const { enrichAddress } = require('./np-normalize');
+  const { buildOrder } = require('../xpressbees-ship');
+  const { classifyXbError } = require('./xpressbees-errors');
+  const districts = { 711109: ['Howrah', 'West Bengal'], 110025: ['South Delhi', 'Delhi'], 400703: ['Thane', 'Maharashtra'], 305415: ['Ajmer', 'Rajasthan'] };
+  t.mock.method(global, 'fetch', async (u) => {
+    const d = districts[String(u).slice(-6)];
+    return { json: async () => [d ? { Status: 'Success', PostOffice: [{ District: d[0], State: d[1] }] } : { Status: 'Error' }] };
+  });
+  const split = async (x) => { const a = await enrichAddress(parseAddress(x)); return [a.address, a.city, a.state]; };
+  assert.deepEqual(await split('13, Howrah Bridge Howrah, West Bengal, 711109'), ['13, Howrah Bridge Howrah', 'Howrah', 'West Bengal']);
+  // Only a city there: nothing to add, and a parcel to "5, South Delhi" would come back.
+  assert.deepEqual(await split('5, South Delhi, Delhi, 110025'), ['5', 'South Delhi', 'Delhi']);
+  assert.deepEqual(await split('12, Navi Mumbai, Maharashtra, 400703'), ['12', 'Navi Mumbai', 'Maharashtra']);
+  assert.deepEqual(await split('11/2 Mill Road, Ajmer, Rajasthan, 305415'), ['11/2 Mill Road', 'Ajmer', 'Rajasthan']);
+
+  const order = (customer_address) => ({ id: 'x', razorpay_order_id: 'IC-TEST-1', status: 'paid', razorpay_payment_id: 'pay_1', amount_paise: 52200,
+    customer_name: 'Test Name', customer_phone: '9000000001', customer_address, cart_items: [{ title: 'Book', qty: 1, price: 522 }] });
+  const { payload } = await buildOrder(order('13, Howrah Bridge Howrah, West Bengal, 711109'));
+  assert.equal(payload.consignee.address, '13, Howrah Bridge Howrah');
+  assert.equal(payload.consignee.city, 'Howrah');
+  const err = await buildOrder(order('5, South Delhi, Delhi, 110025')).then(() => null, (e) => e);
+  assert.match(err.message, /only "5" before the city \(South Delhi\), with no street or area/);
+  assert.equal(classifyXbError(err.message).kind, 'address');
+});

@@ -28,7 +28,7 @@
 const { createClient } = require('@supabase/supabase-js');
 const { sanitizeForCourier, sanitizeAddressText } = require('./utils/nimbuspost-import');
 const { buildTrackingUrl } = require('./utils/tracking-url');
-const { normalizeIndianPhone, parseAddress, enrichAddress } = require('./utils/np-normalize');
+const { normalizeIndianPhone, parseAddress, enrichAddress, MIN_STREET } = require('./utils/np-normalize');
 const { requireAdmin } = require('./utils/admin-auth');
 const { preorderChecker, recentPreorder } = require('./utils/preorder-hold');
 const { bookingGuard, releasedFrom } = require('./utils/booking-guard');
@@ -147,6 +147,13 @@ async function buildOrder(order, suffix = '') {
   if (tel.length !== 10) throw new Error(`Cannot determine a 10-digit phone for ${orderId} (got "${tel}")`);
 
   const tidy = (v) => String(v || '').replace(/[\s\-–,]+$/, '').trim();
+  const street = sanitizeAddressText(tidy(a.address) || tidy(a.city) || '', 200);
+  // XpressBees only says "must be at least 5 characters", which reads wrong
+  // next to a full-looking address: say what is missing.
+  if (street.length < MIN_STREET) {
+    throw new Error(`The address has only "${street}" before the city (${tidy(a.city) || a.pincode}), with no street or area. `
+      + 'Ask the customer for it, add it with "Edit details", then book again.');
+  }
   const money = classifyShipmentMoney(order, isReplacementOrder(order));
 
   // order_items prices are informational on the label; order_amount and
@@ -201,7 +208,7 @@ async function buildOrder(order, suffix = '') {
       consignee: {
         // A book-title sanitiser here shipped customers as 'Hindi Book'.
         name: sanitizeAddressText(order.customer_name || '', 60) || 'Customer',
-        address: sanitizeAddressText(tidy(a.address) || tidy(a.city) || '', 200),
+        address: street,
         address_2: '',
         city: tidy(a.city).slice(0, 40),
         state: tidy(a.state).slice(0, 40),
