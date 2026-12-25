@@ -26,7 +26,8 @@
  *   5. the XpressBees panel cannot be read            -> refuse (fail closed)
  *   6. a possible duplicate (same phone, same books, an earlier live order
  *      within 72 h; utils/duplicate-orders)         -> refuse until admin
- *      cancels it or marks it "Not a duplicate". Fails OPEN on a read error.
+ *      cancels it or marks it "Not a duplicate". Orders paid online are never
+ *      held; a COD copy of one is. Fails OPEN on a read error.
  *
  * Usage, like preorderChecker:
  *   const guard = await bookingGuard({ courier: 'ekart' });

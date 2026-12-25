@@ -1366,7 +1366,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
     <button class="filter-btn" data-status="preorder_waiting" onclick="setFilter(this,'preorder_waiting')" style="border-color:rgba(232,160,48,0.5);color:#e8a030;" title="Open orders holding a book whose release day is still ahead — do not ship before it">📅 Pre-orders</button>
     <button class="filter-btn" data-status="cancelled" onclick="setFilter(this,'cancelled')">Cancelled</button>
     <button class="filter-btn" data-status="cancel_requested" onclick="setFilter(this,'cancel_requested')" style="border-color:rgba(232,160,48,0.5);color:var(--orange);" title="Live orders where the customer requested cancellation (request only — not yet cancelled)">⏳ Cancel Requests</button>
-    <button class="filter-btn" data-status="__duplicates" onclick="setFilter(this,'__duplicates')" style="border-color:rgba(224,96,96,0.5);color:var(--red);" title="Orders held as possible duplicates: same phone and books within 72 h of another live order. No courier ships them until you cancel one or press Not a duplicate.">⛔ Duplicates <span id="dupHoldsCount"></span></button>
+    <button class="filter-btn" data-status="__duplicates" onclick="setFilter(this,'__duplicates')" style="border-color:rgba(224,96,96,0.5);color:var(--red);" title="Orders held as possible duplicates: same phone and books within 72 h of another live order. No courier ships them until you cancel one or press Not a duplicate. Orders paid online are never held.">⛔ Duplicates <span id="dupHoldsCount"></span></button>
     <select id="shipByFilter" aria-label="Ship by" onchange="onShipByFilter()" title="Unshipped orders by the day we told the customer it ships (order time, handling days, pre-order date, holidays)" style="background:var(--bg3);border:1px solid var(--border);color:var(--cream-dim);padding:0.45rem 0.6rem;font-family:'Manrope',sans-serif;font-size:0.78rem;">
       <option value="">🚚 Ship by: any</option>
       <option value="overdue">Overdue (ship-by passed)</option>
@@ -4963,7 +4963,7 @@ const NPU_PAY_FILTERS = [
 ];
 // Possible duplicate orders (admin-duplicate-orders, 1 Dec 2026): same phone,
 // same books within 72 h of an earlier live order. Every courier path refuses
-// them until cancelled or marked "Not a duplicate".
+// them until cancelled or marked "Not a duplicate". Paid orders are never held.
 let _dupHolds = new Map();
 let _dupHoldsAt = 0;
 async function loadDupHolds(force) {
@@ -4988,8 +4988,10 @@ function dupHoldBadge(o) {
   const id = String(o.razorpay_order_id || o.id || '').toUpperCase();
   const h = _dupHolds.get(id);
   if (!h) return '';
+  const next = h.prepaid_ships ? 'The customer paid online for that one, so it ships and this one does not. Cancel this order, or allow it to ship both.'
+    : h.address_differs ? 'Probably an address correction: neither order ships until you cancel the wrong one.' : 'Not shipped by any courier until you cancel it or allow it.';
   return `<div style="margin-top:0.4rem;padding:0.4rem 0.5rem;border-radius:6px;background:#fdecea;color:#8a1f11;font-size:0.74rem;line-height:1.4;">
-    ⛔ <b>${h.address_differs ? 'Same books, different address' : 'Possible duplicate'}</b> ${h.address_differs ? 'as' : 'of'} <a href="#" onclick="const b=document.getElementById('searchBox');if(b){b.value='${esc(h.of)}';applyFilters();}return false;" style="color:inherit;text-decoration:underline;">${esc(h.of)}</a> (${esc(String(h.of_status || '').replace(/_/g,' '))}, same books, ${esc(String(h.hours))} h apart). ${h.address_differs ? 'Probably an address correction: neither order ships until you cancel the wrong one.' : 'Not shipped by any courier until you cancel it or allow it.'}
+    ⛔ <b>${h.address_differs ? 'Same books, different address' : 'Possible duplicate'}</b> ${h.address_differs ? 'as' : 'of'} <a href="#" onclick="const b=document.getElementById('searchBox');if(b){b.value='${esc(h.of)}';applyFilters();}return false;" style="color:inherit;text-decoration:underline;">${esc(h.of)}</a> (${esc(String(h.of_status || '').replace(/_/g,' '))}, same books, ${esc(String(h.hours))} h apart). ${next}
     <button type="button" onclick="dupAllow('${esc(id)}', this)" style="display:block;margin-top:0.35rem;font-size:0.72rem;padding:0.3rem 0.55rem;border-radius:6px;border:1px solid #8a1f11;background:#fff;color:#8a1f11;cursor:pointer;">✅ Not a duplicate — allow shipping</button>
   </div>`;
 }

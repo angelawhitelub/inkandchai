@@ -17,6 +17,15 @@
  * feed, until someone cancels it or presses "Not a duplicate" in admin
  * (KV catalog `dup-allowed`).
  *
+ * PAID ORDERS ALWAYS SHIP (owner, 25 Dec 2026): "if customer places two orders
+ * one cod and second prepaid or first prepaid or second cod then only prepaid
+ * shall be booked not cod and if both are prepaid both should be booked."
+ *   both paid online      -> neither is held, whatever the addresses
+ *   one paid, one COD     -> the COD one is held, whichever came first
+ *   both COD / part COD   -> the rule above
+ * Part COD, an unpaid Pay Later and a payment not collected count as COD here:
+ * money is still to come, so the fully paid order goes first.
+ *
  * Not compared (they legitimately repeat an order's books): replacements
  * (IC-R-, replacement_pending, isReplacementOrder), clones (-N2), split
  * children (-S2). Dead siblings (cancelled, refunded, RTO, unpaid) do not
@@ -70,6 +79,17 @@ function isAcked(o) {
   return items.some((i) => i && typeof i === 'object' && i._dup_ack === true);
 }
 
+/** The whole amount is with us. Anything uncertain is not "paid". */
+function isPaidOnline(o) {
+  if (require('./pay-later-kind').isUnpaidPayLater(o)) return false;
+  const items = Array.isArray(o.cart_items) ? o.cart_items : [];
+  const kind = String(o.shipment_payment_type || '').toLowerCase();
+  const status = String(o.status || '').toLowerCase();
+  if (kind === 'cod' || kind === 'partial_cod' || /^(partial_cod|cod_)/.test(status)) return false;
+  if (items.some((i) => i && i._payment && i._payment.mode === 'partial_cod')) return false;
+  return kind === 'prepaid' || status === 'paid' || !!String(o.razorpay_payment_id || '').trim();
+}
+
 /** Same books = same set of normalised titles (qty ignored: x1 then x1 again is still a repeat). */
 function bookKey(o) {
   const items = Array.isArray(o && o.cart_items) ? o.cart_items : [];
@@ -82,7 +102,8 @@ function bookKey(o) {
 
 /**
  * Pure. orders: any mix (unshipped + their siblings). Returns Map of
- * ORDER_ID -> { of, of_status, hours } for every later duplicate.
+ * ORDER_ID -> { of, of_status, hours } for every order to hold. prepaid_ships:
+ * `of` is the paid copy, which goes out.
  */
 function findDuplicates(orders, { windowH = WINDOW_H } = {}) {
   const groups = new Map();
@@ -97,13 +118,20 @@ function findDuplicates(orders, { windowH = WINDOW_H } = {}) {
     if (p.length !== 10 || !k || !Number.isFinite(t)) continue;
     const g = `${p}#${k}`;
     if (!groups.has(g)) groups.set(g, []);
-    groups.get(g).push({ o, id, t });
+    groups.get(g).push({ o, id, t, paid: isPaidOnline(o) });
   }
   const out = new Map();
   for (const list of groups.values()) {
     if (list.length < 2) continue;
     list.sort((a, b) => a.t - b.t || (a.id < b.id ? -1 : 1));
+    // A paid copy within the window, before or after: that one ships, not this.
+    for (const x of list) {
+      if (x.paid || isAcked(x.o)) continue;
+      const near = list.filter((y) => y.paid && Math.abs(y.t - x.t) / 3600e3 <= windowH).sort((a, b) => Math.abs(a.t - x.t) - Math.abs(b.t - x.t))[0];
+      if (near) out.set(x.id, { of: near.id, of_status: near.o.status, hours: Math.round((Math.abs(near.t - x.t) / 3600e3) * 10) / 10, prepaid_ships: true });
+    }
     for (let i = 1; i < list.length; i += 1) {
+      if (list[i].paid || out.has(list[i].id)) continue;
       // The customer was warned at checkout and chose "Place it anyway"
       // (owner, 8 Dec 2026): it ships, and it holds nothing else either.
       if (isAcked(list[i].o)) continue;
@@ -160,7 +188,7 @@ function supabaseClient() {
   return require('@supabase/supabase-js').createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
 }
 
-const SELECT = 'id, razorpay_order_id, customer_phone, customer_address, status, created_at, cart_items, tracking_id';
+const SELECT = 'id, razorpay_order_id, customer_phone, customer_address, status, created_at, cart_items, tracking_id, razorpay_payment_id, shipment_payment_type';
 
 /** Every unshipped order plus its same-phone siblings around it, from the database. */
 async function loadCandidates(db) {
@@ -216,11 +244,12 @@ async function duplicateHolds({ db, store, now } = {}) {
 }
 
 function holdReason(d) {
+  if (d.prepaid_ships) return `cash on delivery, and the customer also paid online for the same books in ${d.of} (${d.hours} h apart); only the paid order ships. Cancel this one, or press "Not a duplicate" in admin to ship both`;
   if (d.address_differs) return `same books as ${d.of} (same phone, ${d.hours} h apart) but a DIFFERENT address; cancel the wrong one, or press "Not a duplicate" in admin to ship it`;
   return `possible duplicate of ${d.of} (same phone, same books, ${d.hours} h apart); cancel it, or press "Not a duplicate" in admin to ship it`;
 }
 
 module.exports = {
-  findDuplicates, bookKey, sameAddress, isLive, isBaseOrder, isAcked, duplicateHolds, holdReason,
+  findDuplicates, bookKey, sameAddress, isLive, isBaseOrder, isAcked, isPaidOnline, duplicateHolds, holdReason,
   readAllowed, setAllowed, resetCache, ALLOW_KEY, WINDOW_H, UNSHIPPED,
 };

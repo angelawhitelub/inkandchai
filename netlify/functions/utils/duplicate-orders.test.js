@@ -82,3 +82,34 @@ test('same books to a different address: both held (address correction), unless 
   assert.match(holdReason(d.get('IC-2')), /DIFFERENT address/);
   assert.ok(dup.sameAddress('Gali no A8 Nala Road Hindpiri Ranchi, Jharkhand, 834001', 'Gali no. A8, Nala road, Hindpiri, Ranchi Jharkhand 834001'));
 });
+
+// Owner, 25 Dec 2026: "only prepaid shall be booked not cod and if both are prepaid both should be booked".
+const PAID = { status: 'paid', extra: { razorpay_payment_id: 'cf_1' } };
+const held = (...rows) => [...dup.findDuplicates(rows)].map(([id, d]) => `${id}<${d.of}${d.prepaid_ships ? ' paid' : ''}`).sort();
+
+test('both paid online: both ship, same or different address, first one shipped or not', () => {
+  assert.deepEqual(held(ord('IC-1', 0, PAID), ord('IC-2', 0.1, PAID)), []);
+  assert.deepEqual(held(ord('IC-1', 0, PAID), ord('IC-2', 1, { ...PAID, address: 'A5, Laxmi Bagh, Mumbai, 400004' })), []);
+  assert.deepEqual(held(ord('IC-1', 0, { status: 'shipped', extra: { razorpay_payment_id: 'OM1', tracking_id: 'A' } }), ord('IC-2', 1, PAID)), []);
+});
+
+test('one paid, one COD: only the COD one is held, whichever came first and whatever the address', () => {
+  assert.deepEqual(held(ord('IC-1', 0), ord('IC-2', 5, PAID)), ['IC-1<IC-2 paid']);
+  assert.deepEqual(held(ord('IC-1', 0, PAID), ord('IC-2', 5)), ['IC-2<IC-1 paid']);
+  assert.deepEqual(held(ord('IC-1', 0), ord('IC-2', 5, { ...PAID, address: 'A5, Laxmi Bagh, Mumbai, 400004' })), ['IC-1<IC-2 paid']);
+  assert.deepEqual(held(ord('IC-1', 0, { status: 'shipped', extra: { tracking_id: 'A', shipment_payment_type: 'cod' } }), ord('IC-2', 5, PAID)).filter((x) => x.startsWith('IC-2')), [], 'the paid one still ships');
+  assert.deepEqual(held(ord('IC-1', 0), ord('IC-2', 80, PAID)), [], 'more than 72 h apart');
+  assert.deepEqual(held(ord('IC-1', 0), ord('IC-2', 5, { status: 'pending_phonepe' })), [], 'the payment was never finished');
+  assert.deepEqual(held(ord('IC-1', 0), ord('IC-2', 1), ord('IC-3', 2, PAID)), ['IC-1<IC-3 paid', 'IC-2<IC-3 paid']);
+  assert.match(dup.holdReason(dup.findDuplicates([ord('IC-1', 0), ord('IC-2', 5, PAID)]).get('IC-1')), /only the paid order ships/);
+});
+
+test('money still to come is not "paid": part COD, Pay Later, a payment not collected', () => {
+  const meta = (p) => [{ title: '21 Days of Fear', qty: 1, _payment: p }];
+  const part = { status: 'partial_cod_pending', extra: { razorpay_payment_id: 'pay_1', cart_items: meta({ mode: 'partial_cod' }) } };
+  assert.deepEqual(held(ord('IC-1', 0, part), ord('IC-2', 5, PAID)), ['IC-1<IC-2 paid']);
+  assert.deepEqual(held(ord('IC-1', 0), ord('IC-2', 5, part)), ['IC-2<IC-1']);
+  for (const o of [ord('X', 0), ord('X', 0, part), ord('X', 0, { status: 'confirmed' }), ord('X', 0, { status: 'shipped', extra: { razorpay_payment_id: 'pay_1', shipment_payment_type: 'partial_cod' } }),
+    ord('X', 0, { status: 'paid', extra: { cart_items: meta({ mode: 'pay_later' }) } })]) assert.equal(dup.isPaidOnline(o), false);
+  for (const o of [ord('X', 0, PAID), ord('X', 0, { status: 'paid' }), ord('X', 0, { status: 'delivered', extra: { shipment_payment_type: 'prepaid' } })]) assert.equal(dup.isPaidOnline(o), true);
+});
