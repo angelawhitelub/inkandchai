@@ -426,8 +426,8 @@
   root.classList.add('iac-noel');
   nav.after(greeting);
 
-  // Each canvas sits behind its own content. The upper one extends just
-  // over the illustration, so the snow can settle without moving the page.
+  // The viewport carries the flakes. Each book carries its own layer of
+  // snow, so swiping a shelf or replacing its contents needs no JS layout reads.
   function snowfall() {
     const sky = greeting.querySelector('.noel-snow');
     const button = greeting.querySelector('.noel-pause');
@@ -436,18 +436,50 @@
     ledge.setAttribute('aria-hidden', 'true');
     const front = sky.getContext('2d'), top = ledge.getContext('2d');
     if (!front || !top) return;
+    const cap = encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 14" preserveAspectRatio="none">
+      <defs><linearGradient id="ice" x2="0" y2="1">
+        <stop stop-color="#fff"/><stop offset=".45" stop-color="#f5fbff"/><stop offset="1" stop-color="#b4d3e5"/>
+      </linearGradient></defs>
+      <path fill="url(#ice)" d="M0 0H220V9Q215 11 211 9T197 7Q193 8 191 11T183 12Q176 8 166 9T153 8Q148 5 137 6T117 6Q111 5 104 9T88 10Q82 8 78 9T67 7Q62 4 51 6T29 8Q21 8 17 11T8 12Q3 11 0 8Z"/>
+      <path fill="#fff" d="M0 0H220V4Q198 2 192 6T174 5Q164 6 153 4T126 3Q114 2 105 5T85 6Q78 7 68 4T38 4Q21 3 16 7T0 5Z"/>
+    </svg>`);
+    const covers = ':is(.book-cover,.shelf-card-cover,.hero-cover-card,.kog-book-wrap,.bnr-sp-cover)';
+    style.append(document.createTextNode(`
+      body > .noel-snow {position:fixed; inset:0; z-index:12; pointer-events:none}
+      html.iac-noel .shelf-card-cover {position:relative}
+      html.iac-noel ${covers}::before {
+        content:""; position:absolute; top:0; left:0; right:0; z-index:2;
+        pointer-events:none; height:clamp(9px,1vw,13px); transform-origin:top;
+        background:url("data:image/svg+xml,${cap}") center/100% 100% no-repeat;
+        filter:drop-shadow(0 1px 1px #1c455866);
+        animation:noel-settle 16s ease-out both;
+      }
+      :is(.book-card,.shelf-card):nth-child(even) ${covers}::before,
+      .hero-cover-card:nth-child(even)::before {scale:-1 1; background-size:120% 100%}
+      :is(.book-card,.shelf-card):nth-child(3n) ${covers}::before {
+        background-position:right; background-size:145% 100%; animation-duration:13s;
+      }
+      @keyframes noel-settle {from {transform:scaleY(.08)} to {transform:scaleY(1)}}
+      html[data-noel-paused] ${covers}::before {animation-play-state:paused}
+      @media(prefers-reduced-motion:reduce){
+        html.iac-noel ${covers}::before {animation:none}
+        body > .noel-snow {display:none}
+      }
+    `));
+    document.body.append(sky);
     nav.append(ledge);
     const reduce = matchMedia('(prefers-reduced-motion: reduce)');
-    let paused = false, visible = true, frame = 0, last = 0, elapsed = 0;
+    let paused = false, headerVisible = true, frame = 0, last = 0, elapsed = 0;
     try { paused = localStorage.getItem('iacSnowPaused') === '1'; } catch {}
 
     function field(canvas, density) {
       const width = canvas.clientWidth, height = canvas.clientHeight;
-      const scale = Math.min(window.devicePixelRatio || 1, 2);
+      // Bound the full-screen backing store on large and high-DPI displays.
+      const scale = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(2400000 / (width * height)));
       canvas.width = Math.round(width * scale);
       canvas.height = Math.round(height * scale);
       canvas.getContext('2d').scale(scale, scale);
-      const count = Math.min(200, Math.ceil(width * height / density * (width < 701 ? 1.55 : 1)));
+      const count = Math.min(300, Math.ceil(width * height / density * (width < 701 ? 1.55 : 1)));
       const flakes = Array.from({ length: count }, () => {
         const depth = Math.random();
         return {
@@ -469,7 +501,8 @@
       const wind = 6 + 10 * Math.sin(t * .7);
       ctx.clearRect(0, 0, width, height);
       ctx.fillStyle = '#fff';
-      if (header) { ctx.shadowColor = '#496880aa'; ctx.shadowBlur = 2; }
+      ctx.shadowColor = '#42657c99';
+      ctx.shadowBlur = 2;
       for (const flake of flakes) {
         flake.x += (wind + 17 * Math.sin(t * 1.45 + flake.phase)) * dt;
         flake.y += flake.speed * dt;
@@ -480,7 +513,7 @@
           flake.x = Math.random() * width;
         }
         const r = flake.radius * (small ? .78 : 1);
-        ctx.globalAlpha = flake.opacity * (header ? .78 : 1);
+        ctx.globalAlpha = flake.opacity * (header ? .78 : .84);
         if (flake.crystal) {
           ctx.save();
           ctx.translate(flake.x, flake.y);
@@ -532,12 +565,12 @@
     }
 
     function paint(dt) {
-      draw(top, upper, dt, true);
-      draw(front, lower, dt, false);
+      if (headerVisible) draw(top, upper, dt, true);
+      if (!reduce.matches) draw(front, lower, dt, false);
     }
     function resize() {
       upper = field(ledge, 3500);
-      lower = field(sky, 2200);
+      lower = field(sky, 4200);
       paint(0);
     }
     function tick(now) {
@@ -557,7 +590,8 @@
       button.toggleAttribute('data-paused', paused);
       button.title = paused ? 'Resume snowfall' : 'Pause snowfall';
       button.setAttribute('aria-label', button.title);
-      if (!visible || document.hidden) return;
+      root.toggleAttribute('data-noel-paused', paused || document.hidden);
+      if (document.hidden) return;
       paint(0);
       if (!paused && !reduce.matches) frame = requestAnimationFrame(tick);
     }
@@ -569,9 +603,12 @@
     resize();
     const sizes = new ResizeObserver(resize);
     sizes.observe(nav);
-    sizes.observe(greeting);
-    const observer = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; sync(); });
-    observer.observe(greeting);
+    sizes.observe(sky);
+    const observer = new IntersectionObserver(([entry]) => {
+      headerVisible = entry.isIntersecting;
+      if (headerVisible) draw(top, upper, 0, true);
+    });
+    observer.observe(ledge);
     reduce.addEventListener('change', sync);
     document.addEventListener('visibilitychange', sync);
     sync();
@@ -581,6 +618,8 @@
       observer.disconnect();
       reduce.removeEventListener('change', sync);
       document.removeEventListener('visibilitychange', sync);
+      root.removeAttribute('data-noel-paused');
+      sky.remove();
       ledge.remove();
     };
   }
