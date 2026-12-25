@@ -13,7 +13,7 @@
 
 // Memoise pincode → {city,state} for the life of the function invocation so a
 // bulk push of many same-city orders makes at most one lookup per pincode.
-const { pincodeInState, stateInAddress } = require('./pincode-state');
+const { pincodeInState, stateInAddress, isStateName, stateFromShort } = require('./pincode-state');
 const { words, FILLER } = require('./address-thin');
 const { isKnownPincode } = require('./india-pincodes');
 
@@ -184,7 +184,7 @@ const MIN_STREET = 5;
 
 /**
  * Does the city field hold address text, not just the place's own name?
- * "Howrah Bridge Howrah" (district Howrah): yes. "South Delhi", "Ajmer",
+ * "Clock Tower Pune" (district Pune): yes. "South Delhi", "Ajmer",
  * "Navi Mumbai": no, those are only a city.
  */
 function cityHoldsStreet(city, district) {
@@ -196,15 +196,38 @@ function cityHoldsStreet(city, district) {
 
 /** Fill missing city/state from the pincode. Mutates and returns addr. */
 async function enrichAddress(addr) {
-  // "13, Howrah Bridge Howrah, West Bengal, 711109" splits into street "13" and
-  // city "Howrah Bridge Howrah"; XpressBees refused the 2-character street (IC-CW-20261215-AVJR4, 25 Dec
-  // 2026). The rest of the address the customer typed goes back into the street.
+  // "14, Clock Tower Pune, Maharashtra, 411001" splits into street "14" and city
+  // "Clock Tower Pune"; XpressBees refused the 2-character street (25 Dec 2026).
+  // The rest of the address the customer typed goes back into the street.
   const street = String((addr && addr.address) || '').trim();
   if (addr && addr.pincode && addr.city && street.length < MIN_STREET) {
     const cs = await cityStateFromPincode(addr.pincode);
     if (cs && cs.city && cityHoldsStreet(addr.city, cs.city)) {
       addr.address = [street, addr.city].filter(Boolean).join(', ').slice(0, 200);
       addr.city = cs.city;
+    }
+  }
+  // "7, Latur, Maharashtra, 413512, Block C, Sample Nagar, Udgir" (the street
+  // added after the pincode) was sent with state "Udgir"; others went out with
+  // state "India", a phone number or half the street (25 Dec 2026). The pincode
+  // knows the city and state; every word typed stays, in the street.
+  if (addr && addr.pincode && addr.city && addr.state && !isStateName(addr.state)) {
+    const said = addr.state.trim();
+    const india = /^(india|bharat)\W*$/i.test(said);
+    const before = String(addr.address || '').split(',').map((x) => x.trim()).filter(Boolean);
+    if (stateFromShort(said)) addr.state = stateFromShort(said);
+    else if (india && isStateName(addr.city) && before.length > 1) {
+      // "..., Chennai - 600041, Tamil Nadu, India": only the country was too many.
+      addr.state = addr.city;
+      addr.city = before.pop().replace(/[\s\-–]+$/, '');
+      addr.address = before.join(', ');
+    } else {
+      const cs = await cityStateFromPincode(addr.pincode);
+      if (cs && cs.city && cs.state) {
+        addr.address = [addr.address, addr.city, india ? '' : said].filter(Boolean).join(', ').slice(0, 200);
+        addr.city = cs.city;
+        addr.state = cs.state;
+      }
     }
   }
   if (addr && addr.pincode && (!addr.city || !addr.state)) {

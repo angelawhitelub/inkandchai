@@ -251,7 +251,7 @@ const STICKY_FAILURES = new Set(['no_service', 'pincode', 'address', 'phone']);
 
 // The code that turns an order into a booking is part of the key too: a check
 // saved before a fix held the old payload, and the booking would have sent it
-// (street "13" again after the fix, IC-CW-20261215-AVJR4, 25 Dec 2026).
+// (the cut-short street again after the fix, 25 Dec 2026).
 let rulesText = '';
 function buildRules() {
   const np = require('./utils/np-normalize');

@@ -117,4 +117,19 @@ function stateInAddress(address) {
   return best.code;
 }
 
-module.exports = { pincodeInState, stateInAddress, STATE_PREFIXES };
+/** Is this text a state's name and nothing else? "Assam", "Tamil Nadu": yes.
+ *  "MH", "Udgir", "India", "Near Station Road", a phone number: no. */
+function isStateName(text) {
+  const s = String(text || '').toLowerCase().replace(/\band\b/g, '&').replace(/[^a-z&]+/g, ' ').trim();
+  return !/\d/.test(String(text || '')) && STATE_NAMES.some(([name]) => name.replace(/\band\b/g, '&') === s);
+}
+
+/** "MH" / "T.N." / "Kashmir" -> the state's full name, else ''. */
+function stateFromShort(text) {
+  const s = String(text || '').toUpperCase().replace(/[^A-Z]/g, '');
+  const code = /^(JAMMU|KASHMIR)$/.test(s) ? 'JK' : s;
+  const hit = String(text || '').trim().length <= 7 && STATE_PREFIXES[code] && STATE_NAMES.find(([, c]) => c === code);
+  return hit ? hit[0].replace(/\b[a-z]/g, (c) => c.toUpperCase()).replace(' And ', ' & ') : '';
+}
+
+module.exports = { pincodeInState, stateInAddress, isStateName, stateFromShort, STATE_PREFIXES };

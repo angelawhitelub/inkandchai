@@ -60,7 +60,7 @@ function courierTrackUrl(name, awb) {
 }
 
 // ── Address parser (single string → fields) ────────────────────────────────
-const { pickPincode } = require('./utils/np-normalize');
+const { pickPincode, parseAddress: sharedParse, enrichAddress } = require('./utils/np-normalize');
 // Input:  "Flat 12, Gokhale Rd, Dadar, Mumbai, Maharashtra - 400028"
 // Output: { addr1, addr2, city, state, pincode }
 function parseAddress(addr) {
@@ -239,7 +239,9 @@ async function shipOrder(supabase, token, warehouseId, order, forceCourierId, gu
   await assertBookable(order, 'nimbuspost', guardOpts);
   const addressFix = await ensureOrderAddress(supabase, order);
   const orderId = order.razorpay_order_id || order.id;
-  const { addr1, addr2, city, state, pincode } = parseAddress(order.customer_address || '');
+  // The shared reader: it also puts back street text split off as city or state.
+  const read = await enrichAddress(sharedParse(order.customer_address || ''));
+  const { city, state, pincode } = read, addr1 = read.address || city, addr2 = '';
 
   if (!pincode) throw new Error(`Cannot determine pincode for order ${orderId}`);
 
