@@ -37,7 +37,7 @@ function normalizeAttachments(attachments) {
     }));
 }
 
-async function sendViaBrevo(key, { to, subject, html, attachments }) {
+async function sendViaBrevo(key, { to, subject, html, attachments, replyTo }) {
   const atts = normalizeAttachments(attachments);
   const res = await fetch('https://api.brevo.com/v3/smtp/email', {
     method: 'POST',
@@ -47,6 +47,7 @@ async function sendViaBrevo(key, { to, subject, html, attachments }) {
       to:          [{ email: to }],
       subject,
       htmlContent: html,
+      ...(replyTo ? { replyTo: { email: replyTo } } : {}),
       ...(atts.length ? { attachment: atts.map(a => ({ name: a.filename, content: a.base64 })) } : {}),
     }),
   });
@@ -55,7 +56,7 @@ async function sendViaBrevo(key, { to, subject, html, attachments }) {
   console.log('Email sent via Brevo:', data?.messageId, '→', to);
 }
 
-async function sendViaResend(key, { to, subject, html, attachments }) {
+async function sendViaResend(key, { to, subject, html, attachments, replyTo }) {
   const atts = normalizeAttachments(attachments);
   async function attempt(from) {
     const res = await fetch('https://api.resend.com/emails', {
@@ -63,6 +64,7 @@ async function sendViaResend(key, { to, subject, html, attachments }) {
       headers: { 'Authorization': `Bearer ${key}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         from, to, subject, html,
+        ...(replyTo ? { reply_to: replyTo } : {}),
         ...(atts.length ? { attachments: atts.map(a => ({ filename: a.filename, content: a.base64 })) } : {}),
       }),
     });
@@ -84,7 +86,7 @@ async function sendViaResend(key, { to, subject, html, attachments }) {
   throw new Error(`Resend error ${r.status}: ${JSON.stringify(r.data)}`);
 }
 
-async function sendViaMailjet(pub, priv, { to, subject, html, attachments }) {
+async function sendViaMailjet(pub, priv, { to, subject, html, attachments, replyTo }) {
   const atts = normalizeAttachments(attachments);
   const auth = Buffer.from(`${pub}:${priv}`).toString('base64');
   const res = await fetch('https://api.mailjet.com/v3.1/send', {
@@ -96,6 +98,7 @@ async function sendViaMailjet(pub, priv, { to, subject, html, attachments }) {
         To:       [{ Email: to }],
         Subject:  subject,
         HTMLPart: html,
+        ...(replyTo ? { ReplyTo: { Email: replyTo } } : {}),
         ...(atts.length ? { Attachments: atts.map(a => ({ ContentType: a.contentType, Filename: a.filename, Base64Content: a.base64 })) } : {}),
       }],
     }),
@@ -116,10 +119,13 @@ async function sendViaMailjet(pub, priv, { to, subject, html, attachments }) {
  */
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
-async function sendEmail({ to, subject, html, attachments }) {
+async function sendEmail({ to, subject, html, attachments, replyTo }) {
   if (!to)              { console.warn('sendEmail: empty "to" — skipped'); return { ok: false }; }
   if (!EMAIL_RE.test(to)) { console.warn(`sendEmail: invalid address "${to}" — skipped`); return { ok: false }; }
   if (!subject)         { console.warn('sendEmail: empty subject — skipped'); return { ok: false }; }
+
+  // Where a Reply goes when it should not be support@. A bad address is dropped.
+  replyTo = replyTo && EMAIL_RE.test(replyTo) ? replyTo : undefined;
 
   // Each provider is only attempted if its env keys are present.
   const providers = {
@@ -129,19 +135,19 @@ async function sendEmail({ to, subject, html, attachments }) {
         secretAccessKey: process.env.AWS_SES_SECRET_ACCESS_KEY,
         region:          process.env.AWS_SES_REGION || 'ap-south-1',
       }, {
-        to, subject, html,
+        to, subject, html, replyTo,
         from: `${FROM_NAME} <${FROM_EMAIL}>`,
         attachments: normalizeAttachments(attachments),
       })
       : null,
     resend:  process.env.RESEND_API_KEY
-      ? () => sendViaResend(process.env.RESEND_API_KEY, { to, subject, html, attachments })
+      ? () => sendViaResend(process.env.RESEND_API_KEY, { to, subject, html, attachments, replyTo })
       : null,
     brevo:   process.env.BREVO_API_KEY
-      ? () => sendViaBrevo(process.env.BREVO_API_KEY, { to, subject, html, attachments })
+      ? () => sendViaBrevo(process.env.BREVO_API_KEY, { to, subject, html, attachments, replyTo })
       : null,
     mailjet: (process.env.MAILJET_API_KEY && process.env.MAILJET_SECRET_KEY)
-      ? () => sendViaMailjet(process.env.MAILJET_API_KEY, process.env.MAILJET_SECRET_KEY, { to, subject, html, attachments })
+      ? () => sendViaMailjet(process.env.MAILJET_API_KEY, process.env.MAILJET_SECRET_KEY, { to, subject, html, attachments, replyTo })
       : null,
   };
 

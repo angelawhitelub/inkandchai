@@ -42,6 +42,7 @@ export const ENABLED_JOBS = new Set([
   'auto-recover-carts',
   'daily-unshipped-report',
   'shipment-daily-report-scheduled',
+  'xb-late-report-scheduled',       // 11:00 IST Mon-Sat: late / stuck / lost XpressBees parcels -> their account manager (off until XB_LATE_REPORT_TO is set)
   'not-picked-up-report-scheduled',
   'return-tracking-scheduled',
   'rto-restock-scheduled',          // hourly: RTO parcels delivered back -> books onto the /admin/pick/ shelf, once

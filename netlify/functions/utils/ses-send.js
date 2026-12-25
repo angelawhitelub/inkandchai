@@ -64,11 +64,12 @@ const fold = (b64) => String(b64).replace(/(.{76})/g, '$1\r\n');
  * Simple content shape has no portable attachment field, so those go out as
  * raw multipart/mixed.
  */
-function buildRawMime({ from, to, subject, html, attachments }) {
+function buildRawMime({ from, to, subject, html, attachments, replyTo }) {
   const boundary = `----=_Part_${crypto.randomBytes(12).toString('hex')}`;
   const lines = [
     `From: ${from}`,
     `To: ${to}`,
+    ...(replyTo ? [`Reply-To: ${replyTo}`] : []),
     // RFC 2047 — a subject with an emoji or a rupee sign must not go out raw.
     `Subject: =?UTF-8?B?${Buffer.from(String(subject), 'utf8').toString('base64')}?=`,
     'MIME-Version: 1.0',
@@ -100,7 +101,7 @@ function buildRawMime({ from, to, subject, html, attachments }) {
  *        to [{filename, contentType, base64}]
  * @throws on any non-2xx, so sendEmail falls through to the next provider.
  */
-async function sendViaSes(creds, { to, subject, html, from, attachments = [] }) {
+async function sendViaSes(creds, { to, subject, html, from, attachments = [], replyTo }) {
   const region = creds.region || 'ap-south-1';
   const host = `email.${region}.amazonaws.com`;
   const path = '/v2/email/outbound-emails';
@@ -109,11 +110,13 @@ async function sendViaSes(creds, { to, subject, html, from, attachments = [] }) 
     ? {
       FromEmailAddress: from,
       Destination: { ToAddresses: [to] },
-      Content: { Raw: { Data: buildRawMime({ from, to, subject, html, attachments }) } },
+      ...(replyTo ? { ReplyToAddresses: [replyTo] } : {}),
+      Content: { Raw: { Data: buildRawMime({ from, to, subject, html, attachments, replyTo }) } },
     }
     : {
       FromEmailAddress: from,
       Destination: { ToAddresses: [to] },
+      ...(replyTo ? { ReplyToAddresses: [replyTo] } : {}),
       Content: {
         Simple: {
           Subject: { Data: String(subject), Charset: 'UTF-8' },
