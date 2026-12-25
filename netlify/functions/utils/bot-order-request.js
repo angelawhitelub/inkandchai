@@ -20,6 +20,7 @@
  */
 
 const { siteSaleDiscount } = require('./site-sale');
+const { listedBooks, plainName } = require('./book-lookup');
 const { freeDeliveryFor, freeByAmount } = require('./free-delivery');
 
 const DRAFT = 'awaiting_confirmation';
@@ -295,6 +296,17 @@ async function priceSafely(priceBooksList, books) {
   }
 }
 
+/** A title listed in several editions, or found only as a near match. */
+const choice = (i) => !!i && Array.isArray(i.choices) && i.choices.length > 0;
+/** The customer wants none of those: such a title has no listing and no price. */
+function withoutChoices(pricing) {
+  const items = (pricing && pricing.items) || [];
+  if (!items.some(choice)) return pricing;
+  return { ...pricing,
+    unmatched: [...(pricing.unmatched || []), ...items.filter(choice).map((i) => i.title)],
+    items: items.map((i) => (choice(i) ? { title: i.title, qty: i.qty, unitPrice: i.unitPrice, price: i.price, matched: false } : i)) };
+}
+
 /**
  * The same price a chat order gets (catalogue, free delivery, prepaid shipping
  * rule, site sale), for callers outside the bot: admin "Order from screenshot".
@@ -325,8 +337,16 @@ async function draftOrderRequest(deps, phone, args) {
     return { ok: false, error: 'lookup-failed', message: 'Sorry, I could not check your existing orders just now. Please try again in a minute. [ESCALATE]' };
   }
 
+  // The shop's own listing names from here on (owner, 25 Dec 2026): the draft,
+  // the payment link and the order name the real product, not the typed words.
+  const typedBooks = f.books;
+  let priced = await priceSafely(deps.priceBooksList, typedBooks);
+  if (args.none_of_the_listed === true) priced = withoutChoices(priced);
+  f.books = listedBooks(typedBooks, priced);
+  const same = (r) => sameBooks(r.books, typedBooks) || sameBooks(r.books, f.books);
+
   const placed = rows.filter((r) => LIVE.includes(r.status));
-  const dup = placed.find((r) => sameBooks(r.books, f.books));
+  const dup = placed.find(same);
   if (dup) {
     return {
       ok: true,
@@ -343,9 +363,10 @@ async function draftOrderRequest(deps, phone, args) {
   // 4 Nov 2026: a failed-attempt notice made a customer who had already paid say
   // "Please reorder", the bot offered to, and they paid again. A draft for these
   // books means the customer has already been through this question.
-  const drafting = rows.some((r) => r.status === DRAFT && nowMs - new Date(r.created_at).getTime() < DRAFT_TTL_MS && sameBooks(r.books, f.books));
+  const drafting = rows.some((r) => r.status === DRAFT && nowMs - new Date(r.created_at).getTime() < DRAFT_TTL_MS && same(r));
   if (args.second_copy_confirmed !== true && !drafting) {
-    const clash = await sameBookActiveOrder(db, phone, f.books, nowMs);
+    const clash = await sameBookActiveOrder(db, phone, typedBooks, nowMs)
+      || (f.books !== typedBooks ? await sameBookActiveOrder(db, phone, f.books, nowMs) : null);
     if (clash) {
       return {
         ok: false,
@@ -358,7 +379,7 @@ async function draftOrderRequest(deps, phone, args) {
     }
   }
 
-  const pricing = withSiteSale(withPaymentShipping(await withFreeDelivery(db, await priceSafely(deps.priceBooksList, f.books)), f.paymentMode), nowMs);
+  const pricing = withSiteSale(withPaymentShipping(await withFreeDelivery(db, priced), f.paymentMode), nowMs);
   const author = args.name_confirmed === true ? '' : authorMatchingName(f.customerName, f.books, pricing);
   if (author) {
     return {
@@ -378,6 +399,34 @@ async function draftOrderRequest(deps, phone, args) {
       message: `NOT saved. ${gone.map((t) => `"${t}"`).join(', ')} ${gone.length > 1 ? 'are' : 'is'} not available: we no longer sell ${gone.length > 1 ? 'these books' : 'this book'}. `
         + 'Tell the customer plainly that it is not available. Do NOT quote a price, do NOT promise to arrange it, do NOT send its link, and do NOT say why. '
         + 'Ask whether they want to order the other books without it, or another book instead. Then call submit_order_request again with the updated list.',
+    };
+  }
+  // Sold out on the website: chat orders follow the same rule as checkout.
+  const none = (pricing && Array.isArray(pricing.soldOut) ? pricing.soldOut : []).filter(Boolean);
+  if (none.length) {
+    return {
+      ok: false,
+      error: 'book_sold_out',
+      sold_out: none,
+      message: `NOT saved. ${none.map((t) => `"${t}"`).join(', ')} ${none.length > 1 ? 'are' : 'is'} sold out right now, so it cannot be ordered. `
+        + 'Tell the customer plainly that it is out of stock and do not promise a date. Offer to note it as a book request, and ask whether they want to order the other books without it, or another book instead. '
+        + 'Then call submit_order_request again with the updated list.',
+    };
+  }
+  // Several editions, or only a near match: the customer chooses. "Aabe Hayat"
+  // was sold as the ₹299 Urdu edition to someone reading the Roman English one.
+  const unsure = ((pricing && pricing.items) || []).filter(choice);
+  if (unsure.length) {
+    return {
+      ok: false,
+      error: 'choose_edition',
+      choose: unsure.map((i) => ({ asked_for: i.title, listed: i.choices.map((c) => ({ title: plainName(c.title), price_rs: c.price })) })),
+      message: 'NOT saved yet. ' + unsure.map((i) => (i.choices.length > 1
+        ? `"${i.title}" is listed in ${i.choices.length} editions: ${i.choices.map((c) => `"${plainName(c.title)}" ₹${c.price}`).join(' OR ')}. Ask the customer which one they want, with both prices`
+        : `"${i.title}" is not listed under exactly that name. The closest listing is "${plainName(i.choices[0].title)}" ₹${i.choices[0].price}. Ask the customer whether that is the book (and language) they want`)).join('. ')
+        + '. Say plainly what differs: "Urdu" means Urdu script, "Roman Urdu / Roman English" means Urdu written in English letters. Do NOT choose for them. '
+        + 'If they already said which language, or their earlier order was one of these editions, suggest that one but still ask. '
+        + 'Then call submit_order_request again with the exact listed title they chose. Only if they said none of these is right, call it with their own words plus the language and none_of_the_listed: true.',
     };
   }
   const unlisted = unlistedTitles(pricing);
@@ -495,7 +544,10 @@ function placedMessage(row, pricing, paymentLink) {
 /** Why a confirmed COD order must wait for a person instead of going to Orders, or null. */
 function autoPushHold(pricing) {
   if (pricing.removed && pricing.removed.length) return `${pricing.removed.join('; ')}: page taken down, not for sale`;
+  if (pricing.soldOut && pricing.soldOut.length) return `${pricing.soldOut.join('; ')}: sold out`;
   if (pricing.unmatched && pricing.unmatched.length) return 'a title is not in the catalogue, so its price is a guess';
+  const vague = (pricing.items || []).find(choice);   // a draft from before the bot asked
+  if (vague) return `"${vague.title}" is not surely one listing (${vague.choices.map((c) => `${c.title} ₹${c.price}`).join(' / ')}) — ask which one`;
   const copies = Number(pricing.copies) || (pricing.items || []).reduce((n, i) => n + (Number(i && i.qty) || 1), 0);
   if (copies > AUTO_PUSH_MAX_COPIES) return `bulk order of ${copies} copies`;
   const over = (pricing.items || []).find((i) => i && Number(i.maxQty) >= 1 && (Number(i.qty) || 1) > Number(i.maxQty));
@@ -540,10 +592,10 @@ async function confirmDraftOrder(deps, phone, decision) {
   if (claimErr) { console.error('confirmDraftOrder claim:', claimErr.message); return null; }
   if (!claimed || !claimed.length) return { handled: true, order_id: row.order_id, reply: null };
 
-  const pricing = withSiteSale(withPaymentShipping(await withFreeDelivery(db, await priceSafely(deps.priceBooksList, row.books)), row.payment_mode), new Date(row.created_at).getTime());
-
   // No amount: an unlisted title, priced by the team, not by a guess.
   const priceNeeded = !Number(row.amount_paise);
+  const listed = await priceSafely(deps.priceBooksList, row.books);
+  const pricing = withSiteSale(withPaymentShipping(await withFreeDelivery(db, priceNeeded ? withoutChoices(listed) : listed), row.payment_mode), new Date(row.created_at).getTime());
   let paymentLink = '';
   let linkError = '';
   if (row.payment_mode === 'prepaid' && !priceNeeded) {

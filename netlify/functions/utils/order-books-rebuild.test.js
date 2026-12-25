@@ -172,3 +172,27 @@ test('renaming a replacement\'s book keeps its link to the original and its ₹0
   assert.equal(r.amountPaise, null, 'a free replacement is never repriced');
   assert.equal(r.repriced, null);
 });
+
+test('the edit form sends one entry per book: a picked listing is saved with its page and cover', async () => {
+  const seen = [];
+  const look = async (title, line) => { seen.push(line.slug); return line.slug ? { title: 'Aab-E-Hayat, Roman Urdu', author: 'A Writer', slug: line.slug, image: '/r.webp', price: 549, sure: true } : null; };
+  const out = await rebuildOrderBooks([{ title: 'Aab-E-Hayat, Roman Urdu', qty: 2, slug: 'roman-aab' }], codOrder(), look);
+  assert.deepEqual(seen, ['roman-aab']);
+  assert.deepEqual(out.cartItems, [{ id: '/product/roman-aab/', url: '/product/roman-aab/', slug: 'roman-aab', author: 'A Writer', img: '/r.webp', title: 'Aab-E-Hayat, Roman Urdu', qty: 2, price: 549 }]);
+  assert.equal(out.unpriced.length, 0);
+});
+
+test('the same list from the form changes nothing; linking the same name to a listing does', async () => {
+  const order = codOrder();
+  assert.equal((await rebuildOrderBooks([{ title: 'The Forty Rules of Love', qty: 1 }], order, lookup)).unchanged, true);
+  assert.equal((await rebuildOrderBooks([{ title: 'The Forty Rules of Love', qty: 1, slug: 'x' }], order, lookup)).unchanged, false);
+});
+
+test('a name that fits two editions is not guessed: the line keeps its price, a new one is flagged', async () => {
+  const unsure = async () => ({ title: 'Urdu Aab-E-Hayat', price: 299, slug: 'urdu-aab', sure: false });
+  const kept = await rebuildOrderBooks([{ title: 'The Forty Rules of Love', qty: 2 }], codOrder(), unsure);
+  assert.deepEqual([kept.cartItems[0].title, kept.cartItems[0].price, kept.cartItems[0].slug], ['The Forty Rules of Love', 201, undefined]);
+  const added = await rebuildOrderBooks([{ title: 'Aabe Hayat', qty: 1 }], codOrder(), unsure);
+  assert.equal(added.cartItems[0].title, 'Aabe Hayat');
+  assert.match(added.warning, /choose it from the suggestions/);
+});

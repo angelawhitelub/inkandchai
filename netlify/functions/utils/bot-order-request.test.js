@@ -519,3 +519,52 @@ test('a book whose page was taken down: nothing is saved and the bot is told it 
   const { autoPushHold } = require('./bot-order-request');
   assert.match(autoPushHold({ removed: ['The Secret'], unmatched: ['The Secret'], items: [] }), /taken down/);
 });
+
+// 25 Dec 2026: "Aabe Hayat" was charged as the Urdu-script edition unasked.
+const TWO = [{ title: 'Urdu Aab-E-Hayat', price: 299, slug: 'urdu-aab' }, { title: 'Aab-E-Hayat Novel in Roman Urdu', price: 549, slug: 'roman-aab' }];
+const editionPricing = async (raw) => (/roman/i.test(raw)
+  ? { items: [{ title: raw, qty: 1, unitPrice: 549, price: 549, matchedTitle: TWO[1].title, slug: 'roman-aab', matched: true, sure: true }], subtotalRs: 549, shippingRs: 0, totalRs: 549, totalPaise: 54900, unmatched: [] }
+  : { items: [{ title: raw, qty: 1, unitPrice: 299, price: 299, matchedTitle: TWO[0].title, slug: 'urdu-aab', matched: true, sure: false, choices: TWO }], subtotalRs: 299, shippingRs: 40, totalRs: 339, totalPaise: 33900, unmatched: [] });
+
+test('a book in two editions: nothing is saved, the customer is asked, and the chosen listing is what is saved', async () => {
+  const db = fakeDb();
+  const { d } = deps(db, { priceBooksList: editionPricing });
+  const ask = await draftOrderRequest(d, PHONE, { ...ARGS, books: 'Aabe Hayat' });
+  assert.equal(ask.error, 'choose_edition');
+  assert.deepEqual(ask.choose[0].listed.map((c) => c.price_rs), [299, 549]);
+  assert.match(ask.message, /NOT saved/);
+  assert.equal(db.table.length, 0);
+  const out = await draftOrderRequest(d, PHONE, { ...ARGS, books: 'aabe hayat roman' });
+  assert.equal(out.needs_confirmation, true);
+  assert.equal(db.table[0].books, TWO[1].title);
+  assert.equal(out.summary.books, TWO[1].title);
+});
+
+test('none of the listed editions: saved without a price, and still without one after YES', async () => {
+  const db = fakeDb();
+  let pushes = 0;
+  const { d } = deps(db, { priceBooksList: editionPricing, pushOrder: async () => { pushes++; return { ok: true }; } });
+  const out = await draftOrderRequest(d, PHONE, { ...ARGS, books: 'Aabe Hayat Hindi', none_of_the_listed: true });
+  assert.equal(out.price_unknown, true);
+  assert.equal(db.table[0].amount_paise, null);
+  assert.equal(db.table[0].books, 'Aabe Hayat Hindi');
+  const { confirmDraftOrder } = require('./bot-order-request');
+  const yes = await confirmDraftOrder(d, PHONE, 'yes');
+  assert.equal(yes.placed, true);
+  assert.match(yes.reply, /Aabe Hayat Hindi is not listed/);
+  assert.equal(pushes, 0);
+});
+
+test('a sold-out book cannot be ordered in chat, as on the website', async () => {
+  const db = fakeDb();
+  const { d } = deps(db, { priceBooksList: async () => ({ items: [{ title: 'Ikigai', matchedTitle: 'Ikigai', matched: true, sure: true, slug: 'ikigai', soldOut: true, qty: 1, price: 99 }], subtotalRs: 99, shippingRs: 40, totalRs: 139, totalPaise: 13900, unmatched: [], soldOut: ['Ikigai'] }) });
+  const out = await draftOrderRequest(d, PHONE, { ...ARGS, books: 'Ikigai' });
+  assert.equal(out.error, 'book_sold_out');
+  assert.equal(db.table.length, 0);
+});
+
+test('a draft from before the question is held for a person, not pushed', () => {
+  const { autoPushHold } = require('./bot-order-request');
+  assert.match(autoPushHold({ items: [{ title: 'Aabe Hayat', choices: TWO }], unmatched: [] }), /ask which one/);
+  assert.match(autoPushHold({ items: [], unmatched: [], soldOut: ['Ikigai'] }), /sold out/);
+});

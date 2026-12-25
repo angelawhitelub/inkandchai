@@ -134,7 +134,7 @@ async function priceAgainstPayment(booksText, order) {
   for (const raw of titles) {
     const { qty, title } = splitQty(raw);
     const hit = await lookupBook(title);
-    if (!hit) { unmatched.push(title); continue; }
+    if (!hit || hit.removed || hit.sure === false) { unmatched.push(title); continue; }
     items.push(toCartItem(hit, qty));
   }
 

@@ -326,6 +326,7 @@ PLACING A NEW ORDER — ONLY when the customer clearly wants to BUY a NEW book r
 - When the tool returns needs_confirmation, send the customer ONE short summary from its "summary" and ask them to reply YES to place it, e.g.:
     "Please check your order 👇\n📚 <books>\n👤 <name>\n📍 <address>\n💵 <COD or Prepaid> · Total ₹<total_rs> (books ₹<subtotal_rs> + shipping ₹<shipping_rs>)\n\nReply *YES* to place it, or tell me what to change."
   Do NOT say the order is placed, and do NOT give an order ID or payment link at this step. When they reply YES, the order is placed automatically and they get the order ID (and payment link if prepaid) straight away — you do not need to do anything.
+- If the tool returns choose_edition, ask which listed edition they want (name each with its price) before anything else. NEVER pick the edition yourself, and never tell a customer a book is "Urdu" or "Roman English" unless the listing says so. Then call the tool again with the exact listed title.
 - If they change something (a book, the address, the payment mode), call submit_order_request again with the corrected values — it updates the same pending order — and ask for YES again.
 - ACTIVE ORDER FOR THE SAME BOOK: when ORDER CONTEXT has ACTIVE ORDERS ON THIS NUMBER and the customer says "reorder", "order again" or asks to buy a book on that list, do NOT start collecting details and do NOT offer a new order. First tell them that order (give the order ID) is active and on its way, that any cancelled failed-payment attempt does not affect it, and ask whether they really want a second copy. Only after a clear yes, carry on as a new purchase and pass second_copy_confirmed: true to submit_order_request. If the tool returns same_book_active, do exactly the same.
 - If the tool returns already_placed, that order EXISTS. Tell them their order <order_id> is already placed (and share the payment_link if one is returned). NEVER try to place it again.
@@ -1159,6 +1160,7 @@ const OPENAI_TOOLS = [{
         customer_name: { type: 'string', description: 'Customer\'s REAL full name, as they typed it. Not a placeholder, and never the book\'s author.' },
         name_confirmed: { type: 'boolean', description: 'Only after the tool reported name_matches_author: true if the customer then said this really is their own name. Otherwise leave it out.' },
         second_copy_confirmed: { type: 'boolean', description: 'Only true after the customer was told they already have an active order for this book and clearly said they want a second copy. Otherwise leave it out.' },
+        none_of_the_listed: { type: 'boolean', description: 'Only true after the tool returned choose_edition, the customer was told the listed editions and said none of them is the one they want. Otherwise leave it out.' },
         address:       { type: 'string', description: 'REAL complete delivery address including pincode, as the customer typed it. Not "N/A".' },
         books:         { type: 'string', description: 'The actual book TITLE(s) the customer wants to buy, comma-separated. Not the generic word "book". For more than one copy of a title put the count after it with ×, e.g. "Ikigai ×2, Atomic Habits" — never put quantity only in notes, or it is charged as one copy.' },
         payment_mode:  { type: 'string', enum: ['cod', 'prepaid'], description: 'Customer\'s chosen payment mode. "cod" = Cash on Delivery. "prepaid" = pay online now. Must be a real explicit choice from the customer — do NOT guess or default.' },
@@ -1398,6 +1400,12 @@ async function findBookForBot(args = {}) {
     const hit = await require('./utils/book-lookup').lookupBook(String(args.title || '').slice(0, 200));
     if (!hit) return { found: false, note: 'Not found in our catalogue. Offer to note it as a book request; our team checks requests daily.' };
     if (hit.removed) return { found: false, note: `"${hit.title}" is not available on inkandchai.in.` };
+    if (hit.soldOut) return { found: true, title: hit.title, sold_out: true, note: 'Out of stock right now, so it cannot be ordered. Do not promise a date; offer to note it as a book request.' };
+    if (hit.choices && hit.choices.length) {
+      return { found: true, exact: false, editions: hit.choices.map((c) => ({ title: c.title, price_rs: c.price, link: `https://inkandchai.in/product/${c.slug}/` })),
+        note: hit.choices.length > 1 ? 'Listed in more than one edition: name each with its price and ask which one they want. "Urdu" is Urdu script; "Roman Urdu / Roman English" is Urdu in English letters.'
+          : 'Not listed under exactly that name; this is the closest. Ask whether it is the book and language they mean.' };
+    }
     return { found: true, title: hit.title, author: hit.author || '', price_rs: hit.price, link: `https://inkandchai.in/product/${hit.slug}/`,
       note: 'Stock and delivery date are on the page; ordering happens on the website.' };
   } catch (e) { return { found: false, error: e.message }; }

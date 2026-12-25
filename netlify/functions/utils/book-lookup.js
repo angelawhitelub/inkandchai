@@ -58,12 +58,20 @@ function getStaticCatalogue() {
   try {
     const filePath = path.join(__dirname, '../../../data/ALL_BOOKS.json');
     const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    _static = raw.map(b => ({
+    // One entry per product, with the page address checkout uses. 2,700 books had
+    // no address here, so an order for one could not be linked to its product.
+    const { makeSlug } = require('./pricing');
+    const seen = new Set();
+    _static = raw.filter((b) => {
+      const id = String(b.shopify_id || '');
+      if (!id) return true;
+      return seen.has(id) ? false : seen.add(id);
+    }).map(b => ({
       title:  b.title || '',
       author: b.author || '',
       price:  parseFloat(b.price_inr || 0) || 0,
       image:  b.image_url || '',
-      slug:   (String(b.url || '').match(/\/product\/([^/?#]+)/) || [])[1] || '',
+      slug:   b.shopify_id ? makeSlug(b.title, b.shopify_id) : (String(b.url || '').match(/\/product\/([^/?#]+)/) || [])[1] || '',
       source: 'static',
       _titleTokens: tokens(`${b.title} ${b.author}`),
     })).filter(b => b.title && b.price > 0);
@@ -84,7 +92,13 @@ function getStaticCatalogue() {
 async function findCustomProducts(rawTitle) {
   try {
     const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
-    return await findCandidates(supabase, rawTitle);
+    // The name alone as well: "Peer-e-Kamil by Umera Ahmed" missed the listing
+    // that spells the author "Ahmad", and the other edition was priced.
+    const core = mainWords(rawTitle).join(' ');
+    const [rows, more] = await Promise.all([findCandidates(supabase, rawTitle),
+      core && core !== normalize(rawTitle) ? findCandidates(supabase, core).catch(() => []) : []]);
+    const have = new Set(rows.map((b) => b.slug));
+    return [...rows, ...more.filter((b) => !have.has(b.slug))];
   } catch (e) {
     console.error('[book-lookup] custom search failed:', e.message);
     return [];
@@ -101,6 +115,77 @@ function customRowToBook(b) {
     source: 'custom',
     _titleTokens: tokens(`${b.title} ${b.author}`),
   };
+}
+
+// ── Which listing is this? ─────────────────────────────────────────────────
+// "Aabe Hayat" was priced as the ₹299 Urdu-script edition for a customer who
+// had just bought the first book in Roman English (₹549), and the order kept
+// the typed words with no product behind them (25 Dec 2026). A name now has to
+// fit a listing in full; when it fits editions in different languages the
+// customer is asked, and the order carries the listing itself.
+const EDITION_WORDS = new Set(['roman', 'hinglish', 'english', 'hindi', 'urdu', 'marathi', 'bengali', 'bangla', 'tamil', 'telugu',
+  'gujarati', 'kannada', 'malayalam', 'punjabi', 'odia', 'assamese', 'sanskrit', 'translation', 'translated', 'version',
+  'paperback', 'hardcover', 'hardback', 'novel', 'edition', 'language', 'original']);
+const LANGUAGES = ['hindi', 'urdu', 'marathi', 'bengali', 'bangla', 'tamil', 'telugu', 'gujarati', 'kannada', 'malayalam', 'punjabi', 'odia', 'assamese', 'sanskrit'];
+
+/** 'roman', 'hindi', 'urdu', ... or '' (English, or not said). */
+function editionOf(text) {
+  const raw = String(text || '');
+  const s = ` ${normalize(raw)} `;
+  if (/ (roman|hinglish) /.test(s)) return 'roman';
+  const lang = LANGUAGES.find((l) => s.includes(` ${l} `));
+  if (lang) return lang === 'bangla' ? 'bengali' : lang;
+  if (/[\u0600-\u06ff]/.test(raw)) return 'urdu';
+  if (/[\u0900-\u097f]/.test(raw)) return 'hindi';
+  return '';
+}
+
+/** A whole name with case, spacing and punctuation taken out, in any script. */
+const nameKey = (s) => String(s || '').normalize('NFC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
+const { near } = require('../../../public/js/book-search');
+
+const coreTokens = (text) => tokens(text).filter((t) => !EDITION_WORDS.has(t) && !SET_WORDS.has(t));
+/** A name without its brackets, tags, subtitle and author. */
+const mainPart = (text) => String(text || '').replace(/[([][^)\]]*[)\]]/g, ' ').replace(/#\S+/g, ' ')
+  .split(/\s*[:|—–]\s*|\s+-\s+|\s+by\s+/i).map((x) => x.trim()).find(Boolean) || '';
+/** Its words with the language / edition / set words out; "Aab-E-Hayat Novel in Roman Urdu" -> aab e hayat. */
+const mainWords = (text) => normalize(mainPart(text)).split(' ').filter((t) => t && !EDITION_WORDS.has(t) && !SET_WORDS.has(t) && !['in', 'the', 'a', 'an'].includes(t));
+const letters = (list) => list.join('');
+
+/** The same letters, give or take one typo (two in a long name). Numbers must agree. */
+function sameLetters(a, b) {
+  if (a === b) return true;
+  const min = Math.min(a.length, b.length), max = min >= 12 ? 2 : min >= 7 ? 1 : 0;
+  if (Math.abs(a.length - b.length) > max || !max || a.replace(/\D/g, '') !== b.replace(/\D/g, '')) return false;
+  let row = Array.from({ length: b.length + 1 }, (_, k) => k);
+  for (let x = 1; x <= a.length; x++) {
+    const next = [x];
+    for (let y = 1; y <= b.length; y++) next[y] = Math.min(next[y - 1] + 1, row[y] + 1, row[y - 1] + (a[x - 1] === b[y - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length] <= max;
+}
+
+const wordIn = (q, list) => list.includes(q) || (q.length >= 5 && list.some((t) => near(q, t)));
+
+/**
+ * How the typed name fits a listing, leaving out language and edition:
+ * 2 = it is this book's whole name, 1 = every word is in it but the listing
+ * says more ("The Secret" / "The Secret Path"), 0 = another book.
+ */
+function nameFit(raw, book) {
+  const typedMain = mainWords(raw), titleMain = mainWords(book.title);
+  if (!typedMain.length) return 0;
+  // "Aabe Hayat", "Amar bail", "Cant hurt me": spaced or spelt differently.
+  if (titleMain.length && letters(typedMain).length >= 4 && sameLetters(letters(typedMain), letters(titleMain))) return 2;
+  const has = book._titleTokens || tokens(`${book.title} ${book.author}`);
+  const typed = coreTokens(raw), main = coreTokens(mainPart(raw));
+  const inTitle = coreTokens(mainPart(book.title));
+  const whole = inTitle.length > 0 && inTitle.every((q) => wordIn(q, typed));
+  const every = (list, test) => list.length > 0 && list.every(test);
+  if (every(typed, (q) => has.includes(q)) || (main.length >= 2 && every(main, (q) => has.includes(q)))) return whole ? 2 : 1;
+  // Misspelt words count only towards a whole name: "Namal" is not "Naval ...".
+  return whole && main.length >= 2 && every(main, (q) => wordIn(q, has)) ? 2 : 0;
 }
 
 const CUSTOM_MIN_COVERAGE = 0.75;
@@ -127,9 +212,44 @@ function scoreMatch(queryTokens, book) {
 
 /**
  * Find the best matching book for a free-text title.
- * @returns {Promise<{title,author,image,price,slug,source}|null>}
+ * `sure`: the whole name fits this listing. `choices`: listings to ask the
+ * customer about first (another language, or only a near match).
+ * The price is the one checkout charges now; `soldOut` = nothing left to sell.
+ * @returns {Promise<{title,author,image,price,slug,source,sure,choices?,soldOut?}|null>}
  */
 async function lookupBook(rawTitle, deps = {}) {
+  const hit = await matchBook(rawTitle, deps);
+  if (!hit || hit.removed) return hit;
+  const live = await livePrices([hit, ...(hit.choices || [])], deps);
+  const now = (b) => { const l = live[String(b.slug).toLowerCase()]; return l ? { ...b, price: l.price, ...(l.soldOut ? { soldOut: true } : {}) } : b; };
+  const out = now(hit);
+  if (hit.choices) {
+    const all = hit.choices.map(now);
+    const left = all.filter((c) => !c.soldOut);
+    if (left.length) return { ...out, ...left[0], soldOut: undefined, choices: left };
+    out.soldOut = true;
+    delete out.choices;
+  }
+  return out;
+}
+
+/** What checkout charges for these pages now (admin price edits, sold out). {} when it cannot be read. */
+async function livePrices(books, deps) {
+  try {
+    const lines = [...new Set(books.map((b) => b.slug).filter(Boolean))].map((slug) => ({ slug, qty: 1 }));
+    if (!lines.length) return {};
+    if (deps.livePrices) return await deps.livePrices(lines);
+    if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_KEY) return {};
+    const { resolveCartPrices } = require('./pricing');
+    const { cart } = await resolveCartPrices(lines, createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY));
+    return Object.fromEntries(cart.filter((i) => Number(i.price) > 0).map((i) => [String(i.slug).toLowerCase(), { price: Number(i.price), soldOut: !!i._sold_out }]));
+  } catch (e) {
+    console.error('[book-lookup] live prices:', e.message);
+    return {};
+  }
+}
+
+async function matchBook(rawTitle, deps = {}) {
   const qTokens = tokens(rawTitle);
   if (!qTokens.length) return null;
 
@@ -139,7 +259,7 @@ async function lookupBook(rawTitle, deps = {}) {
   // is common ("Mind Without Fear" for "Without Fear or Favour"). Quoting that
   // book's price would be wrong, so these rows must match most of the title.
   const customBooks = (customRows || []).map(customRowToBook)
-    .filter((b) => b.title && b.price > 0 && titleCoverage(qTokens, b) >= CUSTOM_MIN_COVERAGE);
+    .filter((b) => b.title && b.price > 0 && (titleCoverage(qTokens, b) >= CUSTOM_MIN_COVERAGE || nameFit(rawTitle, b) > 0));
   const all = [...staticBooks, ...customBooks];
   const removed = await removedSlugs(deps);
   const isRemoved = (b) => !!b.slug && removed.has(String(b.slug).toLowerCase());
@@ -164,10 +284,63 @@ async function lookupBook(rawTitle, deps = {}) {
   if (bestAny && isRemoved(bestAny) && bestAnyScore >= minAcceptable && bestAnyScore > bestScore) {
     return { removed: true, title: bestAny.title, author: bestAny.author, slug: bestAny.slug, source: bestAny.source };
   }
+  // A listing as the customer and the order read it, at this week's price
+  // (utils/weekly-price): the bot quotes and drafts what the website shows.
+  const show = (b, extra) => ({ title: b.title, author: b.author, image: b.image, price: weeklyPrice(b.slug, b.price), slug: b.slug, source: b.source, ...extra });
+  const top = (list) => list.reduce((a, b) => (a && scoreMatch(qTokens, a) >= scoreMatch(qTokens, b) ? a : b), null);
+  const live = all.filter((b) => !isRemoved(b));
+  const exact = live.find((b) => nameKey(b.title) === nameKey(rawTitle));
+  if (exact) return show(exact, { sure: true });
+
+  // Every live listing the name fits: a single book unless a set was asked for,
+  // and the book of exactly that name before longer ones that contain it.
+  const isSet = (b) => b._titleTokens.some((t) => SET_WORDS.has(t)) || / \+ /.test(b.title);
+  const fits = live.filter((b) => !wantsSet || isSet(b)).map((b) => ({ b, fit: nameFit(rawTitle, b) })).filter((x) => x.fit);
+  const singles = fits.filter((x) => !isSet(x.b));
+  let pool = !wantsSet && singles.length ? singles : fits;
+  const want = editionOf(rawTitle);
+  const whole = pool.filter((x) => x.fit === 2);
+  const asked = (x) => !!want && editionOf(x.b.title) === want;
+  // "Sapiens in Hindi": the Hindi listing has a longer name than plain "Sapiens".
+  if (!whole.some(asked) && pool.some(asked)) { pool = pool.filter(asked); whole.length = 0; }
+  else if (whole.length) pool = whole;
+  pool = pool.map((x) => x.b);
+  if (pool.length) {
+    const same = pool.filter((b) => editionOf(b.title) === want);
+    const editions = [...new Set(pool.map((b) => editionOf(b.title)))];
+    const ours = same.length ? same : !want && editions.length === 1 ? pool : [];
+    if (ours.length && (whole.length || new Set(ours.map((b) => letters(mainWords(b.title)))).size === 1)) return show(top(ours), { sure: true });
+    // Asked for no language and there is no plain edition, or for one we do not
+    // list; or the name is only part of several longer ones.
+    const choices = ours.length
+      ? [...ours].sort((a, b) => a.title.length - b.title.length).slice(0, 4)
+      : editions.map((e) => top(pool.filter((b) => editionOf(b.title) === e))).slice(0, 4);
+    return show(top(ours.length ? ours : pool), { sure: false, choices: choices.map((b) => show(b)) });
+  }
   if (!best || bestScore < minAcceptable) return null;
-  // The weekly price swing (utils/weekly-price): the bot quotes and drafts
-  // orders at the same price the website shows this week.
-  return { title: best.title, author: best.author, image: best.image, price: weeklyPrice(best.slug, best.price), slug: best.slug, source: best.source };
+  // Only a near match. Half of the name itself has to be there, not just
+  // "Roman", "Hindi" or "set" ("Namal (Roman English) set" got a finance set).
+  const core = coreTokens(rawTitle);
+  if (!core.length || core.filter((q) => best._titleTokens.includes(q)).length / core.length < 0.5) return null;
+  return show(best, { sure: false, choices: [show(best)] });
+}
+
+/** Live listings close to a typed name, best first: suggestions for a person to pick from. */
+async function similarBooks(rawTitle, limit = 8, deps = {}) {
+  const qTokens = tokens(rawTitle);
+  if (!qTokens.length) return [];
+  const rows = await (deps.findCustomProducts || findCustomProducts)(rawTitle);
+  const removed = await removedSlugs(deps);
+  const want = editionOf(rawTitle);
+  const seen = new Set();
+  return [...(rows || []).map(customRowToBook), ...(deps.staticBooks || getStaticCatalogue())]
+    .filter((b) => b.title && b.slug && b.price > 0 && !removed.has(String(b.slug).toLowerCase()) && !seen.has(b.slug) && seen.add(b.slug))
+    .map((b) => ({ b, fit: nameFit(rawTitle, b), cover: titleCoverage(qTokens, b) }))
+    .filter((x) => x.fit || x.cover >= 0.6)
+    .map((x) => ({ b: x.b, score: x.fit * 2 + x.cover + (want && editionOf(x.b.title) === want ? 1.5 : 0) }))
+    .sort((a, b) => b.score - a.score || a.b.title.length - b.b.title.length)
+    .slice(0, limit)
+    .map(({ b }) => ({ slug: b.slug, title: b.title, author: b.author || '', price: weeklyPrice(b.slug, b.price), img: b.image || '', source: b.source }));
 }
 
 // Split a books string into titles on STRUCTURAL separators only — commas,
@@ -223,9 +396,10 @@ async function priceBooksList(rawBooksList, fallbackRs = 349, deps = {}) {
   const items = [];
   const unmatched = [];
   const removed = [];
-  for (const q of splitBookTitles(rawBooksList)) {
-    const { title, qty } = parseQuantity(q);
-    let hit = await lookup(title);
+  const asked = splitBookTitles(rawBooksList).map((q) => ({ q, ...parseQuantity(q) }));
+  const hits = await Promise.all(asked.map((a) => lookup(a.title)));
+  for (const [n, { q, title, qty }] of asked.entries()) {
+    let hit = hits[n];
     // A taken-down page: never priced. Also counted as unmatched, so every
     // existing "no price" safeguard (no amount, held for a person) applies.
     if (hit && hit.removed) {
@@ -234,7 +408,8 @@ async function priceBooksList(rawBooksList, fallbackRs = 349, deps = {}) {
     }
     const unitPrice = hit ? hit.price : fallbackRs;
     items.push(hit
-      ? { query: q, title, qty, unitPrice, price: unitPrice * qty, matchedTitle: hit.title, matchedAuthor: hit.author || '', slug: hit.slug, matched: true }
+      ? { query: q, title, qty, unitPrice, price: unitPrice * qty, matchedTitle: hit.title, matchedAuthor: hit.author || '', slug: hit.slug, matched: true,
+        image: hit.image || '', sure: hit.sure !== false, ...(hit.soldOut ? { soldOut: true } : {}), ...(hit.choices && hit.choices.length ? { choices: hit.choices } : {}) }
       : { query: q, title, qty, unitPrice, price: unitPrice * qty, matchedTitle: title, matched: false });
     if (!hit) unmatched.push(title);
   }
@@ -262,7 +437,39 @@ async function priceBooksList(rawBooksList, fallbackRs = 349, deps = {}) {
     copies: items.reduce((s, i) => s + i.qty, 0),
     unmatched,
     removed,
+    soldOut: items.filter((i) => i.soldOut).map((i) => i.matchedTitle),
   };
+}
+
+/** A listing's name without commas or line breaks, which separate books in a list. */
+const plainName = (title) => String(title || '').replace(/\s*[,;\n•·]+\s*/g, ' ').replace(/\s+/g, ' ').trim();
+
+/** The product fields of an order line, for a title that surely is this listing; else null. */
+function listingFields(item) {
+  if (!item || !item.matched || !item.slug || item.sure !== true || item.choices) return null;
+  const page = `/product/${item.slug}/`;
+  return { id: page, url: page, slug: item.slug, title: item.matchedTitle, author: item.matchedAuthor || '',
+    ...(isRealCover(item.image) ? { img: item.image } : {}) };
+}
+
+/**
+ * The customer's list with every surely matched title replaced by the
+ * listing's own name ("Aabe Hayat Roman" -> "Aab-E-Hayat Novel in Roman Urdu
+ * ..."), so the request, the payment link and the order all name the real
+ * product. A name that would not read back as one title stays as typed.
+ */
+function listedBooks(raw, pricing) {
+  const items = (pricing && pricing.items) || [];
+  const typed = splitBookTitles(raw);
+  if (!typed.length || items.length !== typed.length) return raw;
+  return typed.map((q, i) => {
+    const it = items[i];
+    if (!listingFields(it)) return q;
+    const name = plainName(it.matchedTitle);
+    const back = parseQuantity(name);
+    if (!name || back.qty !== 1 || back.title !== name || splitBookTitles(name).join() !== name) return q;
+    return it.qty > 1 ? `${name} ×${it.qty}` : name;
+  }).join(', ');
 }
 
 // ── Order covers ──────────────────────────────────────────────────────────
@@ -306,12 +513,13 @@ async function findBookCover(rawTitle, deps = {}) {
 
 // Adds the book's cover to each cart line. Best-effort, and bounded: a slow or
 // failed lookup leaves the line without a cover and never holds up an order.
-// Deliberately not the slug, which would start counting these lines in stock
-// and bestseller figures.
+// Only the cover: the product itself is linked by listingFields, for a title
+// that surely is that listing.
 async function withCovers(cart, deps = {}) {
   const find = deps.findBookCover || findBookCover;
   const timeoutMs = deps.timeoutMs || COVER_LOOKUP_TIMEOUT_MS;
   return Promise.all((cart || []).map(async (line) => {
+    if (line.img) return line;
     let timer;
     try {
       const expired = new Promise((resolve) => { timer = setTimeout(() => resolve(''), timeoutMs); });
@@ -321,4 +529,4 @@ async function withCovers(cart, deps = {}) {
   }));
 }
 
-module.exports = { lookupBook, priceBooksList, splitBookTitles, parseQuantity, findBookCover, withCovers };
+module.exports = { _staticForTest: () => getStaticCatalogue(), lookupBook, similarBooks, priceBooksList, listedBooks, listingFields, plainName, isRealCover, splitBookTitles, parseQuantity, findBookCover, withCovers };

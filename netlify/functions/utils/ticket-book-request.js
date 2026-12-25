@@ -68,6 +68,7 @@ const words = (s) => titleKey(s).split(' ').filter((w) => w && !SMALL.has(w));
 async function onSale(title, { lookupBook, sold }) {
   const b = await lookupBook(title);
   if (!b || b.removed || !b.slug || sold.has(String(b.slug).toLowerCase())) return null;
+  if (b.sure) return b;   // "Aabe Hayat" is our Aab-E-Hayat
   const want = words(title); const have = new Set(words(b.title));
   const hit = want.filter((w) => have.has(w)).length;
   return want.length && hit / want.length >= 0.75 ? b : null;

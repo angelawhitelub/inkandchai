@@ -39,6 +39,13 @@ function deliveryRs(order, existing, subtotalRs, totalRs) {
   return subtotalRs >= FREE_SHIPPING_OVER_RS ? 0 : SHIPPING_RS;
 }
 
+/** The product behind a line, as a website order carries it. */
+function listing(hit) {
+  if (!hit || !hit.slug) return {};
+  const page = `/product/${hit.slug}/`;
+  return { id: page, url: page, slug: hit.slug, ...(hit.author ? { author: hit.author } : {}), ...(hit.image ? { img: hit.image } : {}) };
+}
+
 /** Statuses and markers that mean money has already changed hands. */
 function isSettled(order) {
   return Boolean(order.razorpay_payment_id)
@@ -58,8 +65,19 @@ function booksListOf(items) {
 const sameList = (a, b) => String(a || '').replace(/\s+/g, ' ').trim().toLowerCase()
   === String(b || '').replace(/\s+/g, ' ').trim().toLowerCase();
 
-/** `"Ikigai ×2, Sapiens"` → `[{title, qty, explicitQty}]` */
+/**
+ * `"Ikigai ×2, Sapiens"` → `[{title, qty, explicitQty}]`. The edit form sends
+ * one entry per book, with the slug of a listing picked from its suggestions.
+ */
 function parseBooksList(raw) {
+  if (Array.isArray(raw)) {
+    return raw.slice(0, 60).map((l) => ({
+      title: String((l && l.title) || '').replace(/\s+/g, ' ').trim().slice(0, 300),
+      qty: Math.min(999, Math.max(1, Math.floor(Number(l && l.qty) || 1))),
+      explicitQty: true,
+      ...(l && l.slug ? { slug: String(l.slug).slice(0, 200) } : {}),
+    })).filter((l) => l.title);
+  }
   return String(raw || '')
     .split(',')
     .map((t) => t.trim())
@@ -82,7 +100,9 @@ function parseBooksList(raw) {
  */
 async function rebuildOrderBooks(raw, order, lookupBook) {
   const existing = Array.isArray(order.cart_items) ? order.cart_items : [];
-  if (existing.length && sameList(raw, booksListOf(existing))) {
+  const listOf = (lines) => lines.map((l) => (l.qty > 1 ? `${l.title} ×${l.qty}` : l.title)).join(', ');
+  const picked = Array.isArray(raw) && raw.some((l) => l && l.slug);
+  if (existing.length && !picked && sameList(Array.isArray(raw) ? listOf(parseBooksList(raw)) : raw, booksListOf(existing))) {
     return { cartItems: existing, amountPaise: null, repriced: null, warning: '', unpriced: [], unchanged: true };
   }
   const parsed = parseBooksList(raw);
@@ -90,23 +110,28 @@ async function rebuildOrderBooks(raw, order, lookupBook) {
   const totalUnits = parsed.reduce((s, l) => s + l.qty, 0) || 1;
   const perUnit = Math.round(totalRs / totalUnits);
 
-  const unpriced = [];
+  const unpriced = [], unclear = [];
   const cartItems = [];
   for (const line of parsed) {
     const match = existing.find(
       (i) => String(i.title || '').trim().toLowerCase() === line.title.toLowerCase(),
     );
-    const hit = await Promise.resolve(lookupBook(line.title)).catch(() => null);
+    let hit = await Promise.resolve(lookupBook(line.title, { ...line, slug: line.slug || match?.slug })).catch(() => null);
+    if (hit && (hit.sure === false || hit.removed)) {   // another edition, or only a near match: not guessed
+      if (!match) unclear.push(line.title);
+      hit = null;
+    }
 
     // Catalogue first, then the price already on a matching line (a typo fix
     // keeps what the customer was actually charged), then the split.
     let price = Number(hit?.price) > 0 ? Number(hit.price) : 0;
-    if (!price && !line.explicitQty && Number(match?.price) > 0) price = Number(match.price);
+    if (!price && (!line.explicitQty || Array.isArray(raw)) && Number(match?.price) > 0) price = Number(match.price);
     if (!price) { price = perUnit; unpriced.push(line.title); }
 
     // Keep the replaced line's own fields (slug, img, _offer_id, …).
     cartItems.push({
       ...(match || {}),
+      ...listing(hit),
       title: hit?.title || line.title,
       qty: line.explicitQty ? line.qty : (Number(match?.qty) || 1),
       price,
@@ -144,7 +169,8 @@ async function rebuildOrderBooks(raw, order, lookupBook) {
   }
   if (unpriced.length) {
     warning = `${warning ? `${warning} ` : ''}Not found in the catalogue, priced at ₹${perUnit} each: `
-            + `${unpriced.join(', ')}.`;
+            + `${unpriced.join(', ')}.`
+            + (unclear.length ? ' If it is in the shop, open Edit details again and choose it from the suggestions.' : '');
   }
 
   return { cartItems, amountPaise, repriced, warning, unpriced, unchanged: false };

@@ -21,7 +21,7 @@ const { nimbusAutoPushOn, pushUnlessPreorder } = require('./nimbus-push-once');
 const { fetchLinkStatus, parseState, isPhonePeState } = require('./phonepe-link');
 const { sendText } = require('./whatsapp');
 const { sendOrderConfirmed } = require('./order-cover');
-const { priceBooksList, splitBookTitles, parseQuantity, withCovers } = require('./book-lookup');
+const { priceBooksList, splitBookTitles, parseQuantity, withCovers, listingFields } = require('./book-lookup');
 
 // The bot stores multiple books as a single comma-separated string in
 // `req.books` (see whatsapp-bot.js — the `books` tool field is documented as
@@ -34,13 +34,10 @@ async function buildCartFromBooks(booksStr, amountRupees, deps = {}) {
   if (!raw) return [{ title: 'Book', qty: 1, price: amountRupees }];
   const lines = splitBookTitles(raw).map(parseQuantity);
   if (!lines.length) return [{ title: raw, qty: 1, price: amountRupees }];
-  // One title: the order amount (shipping included) spread over its copies,
-  // so the cart adds up to what the customer pays.
-  if (lines.length === 1) {
-    const { title, qty } = lines[0];
-    return [{ title, qty, price: Math.max(1, Math.round(amountRupees / qty)) }];
-  }
 
+  // Each title is matched to its listing, so the order holds the real product
+  // (name, page, cover) and not the customer's words: "Aabe Hayat" reached the
+  // packing list with no product behind it (owner, 25 Dec 2026).
   // Per-book catalogue prices, index-aligned with `lines`. Best-effort — fall
   // back to an even split per copy, also for a title the catalogue did not
   // match (its unitPrice is only the ₹349 guess).
@@ -49,10 +46,16 @@ async function buildCartFromBooks(booksStr, amountRupees, deps = {}) {
   const copies = lines.reduce((n, l) => n + l.qty, 0);
   const evenPrice = Math.max(1, Math.round(amountRupees / copies));
   const items = Array.isArray(priced?.items) && priced.items.length === lines.length ? priced.items : null;
+  // One title: the order amount (shipping included) spread over its copies,
+  // so the cart adds up to what the customer pays.
+  if (lines.length === 1) {
+    const { title, qty } = lines[0];
+    return [{ title, qty, price: Math.max(1, Math.round(amountRupees / qty)), ...(listingFields(items && items[0]) || {}) }];
+  }
   return lines.map(({ title, qty }, i) => {
     const it = items && items[i];
     const unit = it && it.matched !== false && Number(it.unitPrice) > 0 ? Math.round(Number(it.unitPrice)) : evenPrice;
-    return { title, qty, price: unit };
+    return { title, qty, price: unit, ...(listingFields(it) || {}) };
   });
 }
 

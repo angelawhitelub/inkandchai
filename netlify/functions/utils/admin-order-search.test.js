@@ -126,3 +126,11 @@ test('a refresh or an action keeps the open page; a new view starts at page 1', 
   assert.doesNotMatch(cut('async function fetchOrders(', '// Never blank a populated table'), /tablePage\s*=/);
   assert.match(cut('function invApplyFilters()', 'function invSetSort('), /if \(view !== invView\) \{ invView = view; invPage = 0; \}/);
 });
+
+test('Edit order details: one row per book with shop suggestions; a click into a name never changes the order', () => {
+  const page = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../../public/admin/index.html'), 'utf8');
+  assert.doesNotMatch(page, /iacEditBooks'/);
+  assert.match(page, /admin-product-search\?close=1&limit=8&q=/);
+  assert.match(page, /if \(books\.lines\) payload\.book_lines = books\.lines;/);
+  assert.match(page, /same\.length === 1 && !look/);
+});

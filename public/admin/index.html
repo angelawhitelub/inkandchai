@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-<script src="/admin/refresh.js?v=1" data-revision="2"></script>
+<script src="/admin/refresh.js?v=1" data-revision="3"></script>
 <script>
   // Phones get the mobile admin (/admin/m/). "Desktop view" there links back
   // with ?desktop=1, which keeps this tab on the desktop admin until it closes.
@@ -6734,7 +6734,7 @@ function _ssoExistingHtml(ex) {
 }
 function _ssoPricingHtml(p, quoted) {
   if (!p || p.error) return `<span style="color:#e87070;">Could not price: ${esc(p?.error || 'no books')}</span>`;
-  const rows = (p.items || []).map(i => `<div>• ${esc(i.asked)}${i.qty > 1 ? ' ×' + i.qty : ''} → ${i.matched ? `<strong style="color:#6dbf6d;">${esc(i.matched)}</strong> ₹${money(i.line_rs)}` : '<strong style="color:#e8a030;">not in the catalogue</strong>'}</div>`).join('');
+  const rows = (p.items || []).map(i => `<div>• ${esc(i.asked)}${i.qty > 1 ? ' ×' + i.qty : ''} → ${i.choices ? `<strong style="color:#e8a030;">which one? ${i.choices.map(c => `${esc(c.title)} ₹${money(c.price_rs)}`).join(' / ')}</strong> <span style="color:#a09080;">(type its full name above)</span>` : i.matched ? `<strong style="color:#6dbf6d;">${esc(i.matched)}</strong> ₹${money(i.line_rs)}` : '<strong style="color:#e8a030;">not in the catalogue</strong>'}</div>`).join('');
   const total = p.total_rs != null
     ? `Catalogue: items ₹${money(p.subtotal_rs)}${p.sale_rs ? ` − ${esc(p.sale_label || 'sale')} ₹${money(p.sale_rs)}` : ''} + delivery ₹${money(p.shipping_rs)} = <strong style="color:#c9a84c;">₹${money(p.total_rs)}</strong>`
     : '<span style="color:#e8a030;">A title is not listed, so there is no catalogue price: type the total you agreed with the customer.</span>';
@@ -19515,13 +19515,117 @@ async function iacFixAddress(id,btn,action='fix',auditId='') {
   finally {btn.disabled=false;btn.textContent=label;}
 }
 
+// Books in "Edit order details": one row per book, and typing a name suggests
+// the shop's own listings, as Clone order does (owner, 25 Dec 2026).
+let editBooks = null;   // {rows: [{title, qty, slug, img, linked, hits, timer, seq, gone}], saved}
+const editBookRow = (title, qty, more) => ({ title, typed: title, qty, slug: '', img: '', linked: false, hits: [], timer: 0, seq: 0, gone: false, ...more });
+const editBooksLive = () => editBooks.rows.filter(r => !r.gone && r.typed.trim());
+const editBooksKey = () => JSON.stringify(editBooksLive().map(r => [r.typed.trim(), r.qty, r.slug]));
+
+/** {} = nothing changed, {lines} = the new list, {error} = cannot be saved as it is. */
+function editBooksRead() {
+  document.querySelectorAll('.iac-edit-q').forEach(el => { editBooks.rows[Number(el.dataset.i)].qty = Math.min(999, Math.max(1, Math.floor(Number(el.value) || 1))); });
+  if (editBooksKey() === editBooks.saved) return {};
+  const rows = editBooksLive();
+  if (!rows.length) return { error: 'Add at least one book. To stop an order, cancel it instead.' };
+  return { lines: rows.map(r => ({ title: r.typed.replace(/\s+/g, ' ').trim(), qty: r.qty, ...(r.slug ? { slug: r.slug } : {}) })) };
+}
+function editBooksDraw() {
+  const box = 'background:#0d0b08;border:1px solid rgba(201,168,76,0.3);color:#f0e8d8;padding:0.6rem;font-family:inherit;font-size:0.85rem;box-sizing:border-box;';
+  document.getElementById('iacEditBookRows').innerHTML = editBooks.rows.map((r, i) => r.gone ? '' : `
+    <div style="margin-bottom:.6rem;">
+      <div style="display:flex;gap:.4rem;align-items:center;">
+        <img id="iacEditI${i}" src="${esc(r.img)}" alt="" style="width:28px;height:40px;object-fit:cover;flex:none;${r.img ? '' : 'display:none;'}"/>
+        <input id="iacEditT${i}" type="text" value="${esc(r.typed)}" placeholder="Type the book name" autocomplete="off" aria-label="Book ${i + 1}" oninput="editBookTyped(${i})" onfocus="editBookFocus(${i})" style="${box}flex:1;min-width:0;"/>
+        <input class="iac-edit-q" data-i="${i}" type="number" min="1" max="999" value="${r.qty}" aria-label="Copies of book ${i + 1}" title="Copies" style="${box}width:3.6rem;flex:none;"/>
+        <button type="button" onclick="editBookRemove(${i})" title="Remove this book" aria-label="Remove book ${i + 1}" style="background:none;border:none;color:#a09080;font-size:1rem;cursor:pointer;flex:none;">✕</button>
+      </div>
+      <div id="iacEditS${i}" style="font-size:.66rem;line-height:1.5;margin-top:.2rem;"></div>
+      <div id="iacEditH${i}"></div>
+    </div>`).join('');
+  editBooks.rows.forEach((r, i) => { if (!r.gone) editBookSay(i); });
+}
+function editBookSay(i, text, colour) {
+  const el = document.getElementById('iacEditS' + i), r = editBooks?.rows[i]; if (!el || !r) return;
+  if (text === undefined) {
+    const same = r.typed.trim() === r.title;
+    text = r.slug ? `✓ Listed product · ₹${r.price}` : !same || !r.title ? '' : r.linked ? '' : 'Not linked to a shop product. Click the name to see suggestions.';
+    colour = r.slug ? '#6dbf6d' : '#e8a030';
+  }
+  el.textContent = text; el.style.color = colour || '#a09080';
+}
+function editBookAdd() {
+  editBooksRead();
+  editBooks.rows.push(editBookRow('', 1));
+  editBooksDraw();
+  document.getElementById('iacEditT' + (editBooks.rows.length - 1)).focus();
+}
+function editBookRemove(i) {
+  editBooksRead();
+  const r = editBooks.rows[i]; clearTimeout(r.timer); r.seq++; r.gone = true;
+  editBooksDraw();
+}
+function editBookFocus(i) {   // a typed name with no shop product behind it: suggest at once
+  const r = editBooks?.rows[i];
+  if (r && !r.linked && !r.slug && !r.hits.length && r.typed.trim().length > 1) editBookTyped(i, true);
+}
+function editBookTyped(i, now) {
+  const r = editBooks?.rows[i]; if (!r) return;
+  r.typed = document.getElementById('iacEditT' + i).value;
+  const v = r.typed.replace(/\s+/g, ' ').trim();
+  clearTimeout(r.timer); r.seq++; r.slug = '';
+  const hits = document.getElementById('iacEditH' + i);
+  if (v.length < 2 || (r.linked && v === r.title)) { r.hits = []; hits.innerHTML = ''; editBookSay(i, v ? undefined : 'Type the book name.', '#e8a030'); return; }
+  editBookSay(i, 'Looking in the shop…');
+  r.timer = setTimeout(() => editBookSearch(i, v, now), now ? 0 : 250);
+}
+async function editBookSearch(i, v, look) {
+  const st = editBooks, r = st?.rows[i]; if (!r) return;
+  const seq = ++r.seq;
+  try {
+    const res = await adminFetch('/.netlify/functions/admin-product-search?close=1&limit=8&q=' + encodeURIComponent(v));
+    const d = await res.json().catch(() => ({}));
+    if (seq !== r.seq || editBooks !== st || r.gone) return;
+    if (!res.ok) throw new Error(d.error || ('HTTP ' + res.status));
+    r.hits = d.books || [];
+    const same = r.hits.filter(b => cloneKey(b.title) === cloneKey(v));
+    // Only looking (a click into the name) never changes the order by itself.
+    if (same.length === 1 && !look) { editBookUse(i, same[0]); return; }
+    editBookSay(i, r.hits.length ? 'Choose the book from the list:' : 'No shop product has this name. It will be saved as typed.', '#e8a030');
+    document.getElementById('iacEditH' + i).innerHTML = r.hits.map((b, k) => `
+      <button type="button" onclick="editBookPick(${i},${k})" style="display:flex;gap:.6rem;align-items:center;width:100%;text-align:left;background:#0d0b08;border:1px solid rgba(96,170,220,.2);color:#f0e8d8;font:inherit;padding:.35rem .5rem;margin-top:.25rem;cursor:pointer;">
+        <img src="${esc(b.img || '')}" alt="" loading="lazy" style="width:28px;height:40px;object-fit:cover;flex:none;"/>
+        <span style="min-width:0;font-size:.76rem;line-height:1.4;">${esc(b.title)}<br/><span style="color:#a09080;font-size:.66rem;">${b.author ? esc(b.author) + ' · ' : ''}₹${esc(b.price)}</span></span>
+      </button>`).join('');
+  } catch (e) {
+    if (seq === r.seq && editBooks === st) editBookSay(i, 'Could not look in the shop: ' + e.message, '#e87070');
+  }
+}
+function editBookUse(i, b) {
+  const r = editBooks.rows[i];
+  r.slug = b.slug; r.price = b.price; r.img = b.img || ''; r.hits = [];
+  const img = document.getElementById('iacEditI' + i);
+  img.src = r.img; img.style.display = r.img ? '' : 'none';
+  document.getElementById('iacEditH' + i).innerHTML = '';
+  editBookSay(i);
+}
+function editBookPick(i, k) {
+  const r = editBooks?.rows[i], b = r && r.hits[k]; if (!b) return;
+  clearTimeout(r.timer); r.seq++;
+  r.typed = b.title;
+  document.getElementById('iacEditT' + i).value = b.title;
+  editBookUse(i, b);
+}
+
 function openEditOrderModal(orderUuid) {
   const o = allOrders.find(x => String(x.id) === String(orderUuid));
   if (!o) { alert('Order not found in the current list — refresh and try again.'); return; }
   const displayId = o.razorpay_order_id || o.id;
-  const books = (Array.isArray(o.cart_items) ? o.cart_items : [])
-    .map(i => { const t = i.title || ''; return t && Number(i.qty) > 1 ? `${t} ×${i.qty}` : t; })
-    .filter(Boolean).join(', ');
+  editBooks = {
+    rows: (Array.isArray(o.cart_items) ? o.cart_items : []).filter(i => i && i.title)
+      .map(i => editBookRow(i.title, Math.max(1, Number(i.qty) || 1), { img: i.img || i.image || '', linked: !!i.slug })),
+  };
+  editBooks.saved = editBooksKey();
 
   document.getElementById('iacEditModal')?.remove();
   const modal = document.createElement('div');
@@ -19541,8 +19645,10 @@ function openEditOrderModal(orderUuid) {
       ${field('Email', 'iacEditEmail', 'email (optional)')}
       <label style="display:block;font-size:0.56rem;letter-spacing:0.16em;text-transform:uppercase;color:#c9a84c;margin:0.7rem 0 0.3rem;">Delivery address</label>
       <textarea id="iacEditAddress" rows="3" placeholder="Full address with pincode" style="width:100%;background:#0d0b08;border:1px solid rgba(201,168,76,0.3);color:#f0e8d8;padding:0.6rem;font-family:inherit;font-size:0.85rem;box-sizing:border-box;resize:vertical;"></textarea>
-      ${field('Books (comma-separated)', 'iacEditBooks', 'Ikigai ×2, Sapiens')}
-      <p style="color:#7a6f5f;font-size:0.62rem;line-height:1.5;margin:0.4rem 0 0;">Editing books rebuilds the item list. Add <strong style="color:#c9a84c;">×N</strong> after a title for quantity (e.g. <em>Ikigai ×4</em>). Prices come from the catalogue, and on an unpaid COD order the total is recalculated to match.</p>
+      <label style="display:block;font-size:0.56rem;letter-spacing:0.16em;text-transform:uppercase;color:#c9a84c;margin:0.7rem 0 0.3rem;">Books</label>
+      <div id="iacEditBookRows"></div>
+      <button type="button" onclick="editBookAdd()" style="font-family:inherit;font-size:0.68rem;padding:0.4rem 0.7rem;background:transparent;border:1px solid rgba(201,168,76,0.35);color:#c9a84c;cursor:pointer;">+ Add another book</button>
+      <p style="color:#7a6f5f;font-size:0.62rem;line-height:1.5;margin:0.4rem 0 0;">Type a name and choose the book from the shop. Prices come from the shop, and on an unpaid COD order the total is recalculated to match.</p>
       ${field('Order total ₹ (what the customer pays)', 'iacEditTotal', 'e.g. 549')}
       <p id="iacEditTotalNote" style="color:#7a6f5f;font-size:0.62rem;line-height:1.5;margin:0.4rem 0 0;">Type the agreed price for a book the catalogue doesn't have. Wins over the catalogue total above. Only on an unpaid order not yet given an AWB.</p>
       <div id="iacEditMsg" style="display:none;font-size:0.72rem;line-height:1.5;margin:0.7rem 0 0;"></div>
@@ -19559,7 +19665,7 @@ function openEditOrderModal(orderUuid) {
   document.getElementById('iacEditPhone').value   = o.customer_phone   || '';
   document.getElementById('iacEditEmail').value   = o.customer_email   || '';
   document.getElementById('iacEditAddress').value = o.customer_address || '';
-  document.getElementById('iacEditBooks').value   = books;
+  editBooksDraw();
   // The total is editable only where update-order-details allows it
   // (utils/order-books-rebuild setOrderTotal): unpaid, and no AWB yet.
   const total = document.getElementById('iacEditTotal');
@@ -19588,8 +19694,10 @@ async function submitEditOrder(orderUuid) {
     customer_phone:   document.getElementById('iacEditPhone').value,
     customer_email:   document.getElementById('iacEditEmail').value,
     customer_address: document.getElementById('iacEditAddress').value,
-    books:            document.getElementById('iacEditBooks').value,
   };
+  const books = editBooksRead();
+  if (books.error) { show(books.error, '#e06060'); return; }
+  if (books.lines) payload.book_lines = books.lines;
   const totalEl = document.getElementById('iacEditTotal');
   if (totalEl && !totalEl.disabled && totalEl.value.trim() !== totalEl.dataset.orig) {
     const rs = Number(totalEl.value.replace(/[₹,\s]/g, ''));
@@ -19618,7 +19726,7 @@ async function submitEditOrder(orderUuid) {
     // Book lines are priced from the catalogue on the server now, and the
     // order total can move with them, so there is nothing sensible to mirror
     // locally — refetch and show what was actually saved.
-    if ((payload.books.trim() || payload.amount_rupees) && typeof fetchOrders === 'function') await fetchOrders(true);
+    if ((payload.book_lines || payload.amount_rupees) && typeof fetchOrders === 'function') await fetchOrders(true);
     else if (typeof renderTable === 'function') renderTable();
     if (data.repriced) {
       alert(`${data.repriced.manual ? 'Order total set' : 'Books repriced from the catalogue. Order total'} ₹${data.repriced.from} → ₹${data.repriced.to}.`

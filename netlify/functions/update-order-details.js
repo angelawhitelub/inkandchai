@@ -13,6 +13,7 @@
  *   customer_name?, customer_phone?,
  *   customer_email?, customer_address?,  // any subset — only provided keys change
  *   books?                               // comma-separated titles → rebuilds cart_items
+ *   book_lines?                          // [{title, qty, slug?}], used before `books`; slug = picked from the suggestions
  *   amount_rupees?                       // the order total, typed by the admin
  * }
  *
@@ -24,6 +25,7 @@
 const { createClient } = require('@supabase/supabase-js');
 const { requireAdmin } = require('./utils/admin-auth');
 const { lookupBook } = require('./utils/book-lookup');
+const { weeklyPrice } = require('./utils/weekly-price');
 const { rebuildOrderBooks, setOrderTotal } = require('./utils/order-books-rebuild');
 
 const CORS = {
@@ -31,6 +33,15 @@ const CORS = {
   'Access-Control-Allow-Headers': 'Content-Type, X-Admin-Key, X-Admin-Token',
   'Content-Type': 'application/json',
 };
+
+/** The listing picked in the form, else the best match for the typed name. */
+async function listedOrLookup(supabase, title, line) {
+  if (!line || !line.slug) return lookupBook(title);
+  const { findListed } = require('./admin-product-search');
+  const { book } = await findListed(supabase, { slug: line.slug, title });
+  if (!book) return lookupBook(title);
+  return { title: book.title, author: book.author, slug: book.slug, image: book.img, price: weeklyPrice(book.slug, parseFloat(book.price) || 0), sure: true };
+}
 
 exports.handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: CORS, body: '' };
@@ -72,8 +83,9 @@ exports.handler = async (event) => {
     // "×N" suffix is optional (defaults to 1) and lets the admin set
     // quantities — e.g. "Ikigai ×2, Sapiens". Pricing and the decision about
     // whether the order total may move live in the util, which is tested.
-    if (typeof body.books === 'string' && body.books.trim()) {
-      const rebuilt = await rebuildOrderBooks(body.books, order, lookupBook);
+    const lines = Array.isArray(body.book_lines) && body.book_lines.length ? body.book_lines : null;
+    if (lines || (typeof body.books === 'string' && body.books.trim())) {
+      const rebuilt = await rebuildOrderBooks(lines || body.books, order, (title, line) => listedOrLookup(supabase, title, line));
       if (!rebuilt.unchanged) {
         patch.cart_items = rebuilt.cartItems;
         if (rebuilt.amountPaise !== null) patch.amount_paise = rebuilt.amountPaise;

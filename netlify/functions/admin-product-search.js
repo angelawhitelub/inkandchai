@@ -48,6 +48,7 @@ const { requireAdmin } = require('./utils/admin-auth');
 const { productId, parseProductId, findCustomSlugsById } = require('./utils/product-id');
 const { proxifySupabaseImage } = require('./utils/supabase-img');
 const { makeSlug } = require('./utils/pricing');
+const { weeklyPrice } = require('./utils/weekly-price');
 const CATALOGUE = require('../../data/ALL_BOOKS.json');
 
 // Words that carry no signal in a title search ("… by Ali Hazelwood").
@@ -153,6 +154,15 @@ exports.handler = async (event) => {
 
   try {
     const { books, truncated } = await searchListed(supabase, q, limit);
+    // close=1 (Edit order details): "Aabe Hayat Roman Urdu Edition" is on no
+    // listing word for word, so near names are added below the ones that match.
+    if (qp.close === '1') {
+      const near = books.length >= limit ? [] : await require('./utils/book-lookup').similarBooks(q, limit).catch(() => []);
+      const have = new Set(books.map((b) => b.slug));
+      const list = [...books.map((b) => ({ ...b, price: weeklyPrice(b.slug, Number(b.price)) })),
+        ...near.filter((b) => !have.has(b.slug)).map((b) => ({ ...b, img: proxifySupabaseImage(b.img) }))].slice(0, limit);
+      return json(200, { books: list, total: list.length, truncated });
+    }
     return json(200, { books, total: books.length, truncated });
   } catch (e) {
     console.error('[admin-product-search]', e.message);

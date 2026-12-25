@@ -89,6 +89,7 @@ async function price(supabase, fields) {
     books,
     items: (p.items || []).map((i) => ({
       asked: i.query || i.title, matched: i.matched ? i.matchedTitle : null, slug: i.slug || null,
+      ...(i.choices ? { choices: i.choices.map((c) => ({ title: c.title, price_rs: c.price })) } : {}),
       qty: i.qty || 1, unit_rs: i.unitPrice ?? i.price, line_rs: i.price,
     })),
     subtotal_rs: p.subtotalRs,
