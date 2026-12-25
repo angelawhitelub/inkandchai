@@ -371,15 +371,24 @@
     }
     .noel-signature::before,.noel-signature::after {content:"";width:42px;height:1px;background:#dfbc70}
     .noel-flourish {display:block; margin:0 auto .5vw; color:#ffda8c; width:clamp(64px,6.5vw,118px);height:auto}
-    .noel-snow {
-      position:absolute; inset:-140px -45px 0; pointer-events:none; z-index:-1;
-      background:radial-gradient(circle at 18px 22px,#fff9 1.2px,transparent 2px) 0 0/136px 105px,
-        radial-gradient(circle at 82px 64px,#ffecc7aa 1px,transparent 1.8px) 0 0/213px 86px,
-        radial-gradient(circle at 50px 83px,#fff9 1.6px,transparent 2.5px) 0 0/279px 135px;
+    .noel-snow,.noel-drift {
+      display:block; position:absolute; width:100%; height:100%; left:0; top:0;
+      z-index:-1; pointer-events:none; user-select:none;
     }
-    @media (prefers-reduced-motion:no-preference) {
-      .noel-snow {animation:noel-drift 4.8s ease-out forwards}
-      @keyframes noel-drift {to {transform:translate(28px,124px)}}
+    html.iac-noel body nav .noel-drift {height:calc(100% + 20px)}
+    .noel-scene .noel-pause {
+      position:absolute; bottom:8px; right:10px; display:grid; place-items:center;
+      width:34px; height:34px; padding:0; cursor:pointer; border-radius:50%;
+      border:1px solid #fff9; background:#072c24ce; color:#fff9e9;
+    }
+    .noel-scene .noel-pause:hover {background:#06291f}
+    .noel-scene .noel-pause:focus-visible {outline:2px solid #ffdc86; outline-offset:2px}
+    .noel-scene .noel-pause[hidden] {display:none}
+    @media(prefers-reduced-motion:reduce){.noel-scene .noel-pause {display:none}}
+    .noel-pause::before {content:""; width:10px; height:12px; box-sizing:border-box; border-inline:3px solid currentColor}
+    .noel-pause[data-paused]::before {border:6px solid transparent; border-left:10px solid currentColor; margin-left:7px}
+    @media(max-width:700px){
+      .noel-scene .noel-pause {bottom:4px;right:5px;width:28px;height:28px}
     }
     @media(max-width:950px){
       .noel-scene {--art:url("/images/christmas-bookshop-small.webp");height:24vw}
@@ -403,7 +412,8 @@
   greeting.className = 'noel-greeting ' + (home ? 'noel-scene' : 'noel-ribbon');
   const star = '<span class="noel-star" aria-hidden="true">✦</span>';
   greeting.innerHTML = home ? `
-    <div class="noel-snow" aria-hidden="true"></div>
+    <canvas class="noel-snow" aria-hidden="true"></canvas>
+    <button hidden type="button" class="noel-pause"></button>
     <div class="noel-letter">
       <svg class="noel-flourish" viewBox="0 0 100 30" fill="currentColor" aria-hidden="true">
         <path d="M50 0Q51 14 63 15Q51 16 50 30Q49 16 37 15Q49 14 50 0M26 8Q27 14 32 15Q27 16 26 22Q25 16 20 15Q25 14 26 8M74 8Q75 14 80 15Q75 16 74 22Q73 16 68 15Q73 14 74 8"/>
@@ -416,8 +426,169 @@
   root.classList.add('iac-noel');
   nav.after(greeting);
 
+  // Each canvas sits behind its own content. The upper one extends just
+  // over the illustration, so the snow can settle without moving the page.
+  function snowfall() {
+    const sky = greeting.querySelector('.noel-snow');
+    const button = greeting.querySelector('.noel-pause');
+    const ledge = document.createElement('canvas');
+    ledge.className = 'noel-drift';
+    ledge.setAttribute('aria-hidden', 'true');
+    const front = sky.getContext('2d'), top = ledge.getContext('2d');
+    if (!front || !top) return;
+    nav.append(ledge);
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+    let paused = false, visible = true, frame = 0, last = 0, elapsed = 0;
+    try { paused = localStorage.getItem('iacSnowPaused') === '1'; } catch {}
+
+    function field(canvas, density) {
+      const width = canvas.clientWidth, height = canvas.clientHeight;
+      const scale = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.round(width * scale);
+      canvas.height = Math.round(height * scale);
+      canvas.getContext('2d').scale(scale, scale);
+      const count = Math.min(200, Math.ceil(width * height / density * (width < 701 ? 1.55 : 1)));
+      const flakes = Array.from({ length: count }, () => {
+        const depth = Math.random();
+        return {
+          x: Math.random() * width, y: Math.random() * height,
+          radius: .75 + depth * depth * 2.35, speed: 23 + 45 * depth, crystal: depth > .92,
+          phase: Math.random() * Math.PI * 2, opacity: .42 + depth * .54
+        };
+      });
+      return { width, height, flakes };
+    }
+
+    let upper, lower;
+    function draw(ctx, layer, dt, header) {
+      const { width, height, flakes } = layer;
+      const edge = height - 19;
+      const small = width < 701;
+      const t = reduce.matches ? 18 : elapsed;
+      const depth = Math.min(1, t / 16);
+      const wind = 6 + 10 * Math.sin(t * .7);
+      ctx.clearRect(0, 0, width, height);
+      ctx.fillStyle = '#fff';
+      if (header) { ctx.shadowColor = '#496880aa'; ctx.shadowBlur = 2; }
+      for (const flake of flakes) {
+        flake.x += (wind + 17 * Math.sin(t * 1.45 + flake.phase)) * dt;
+        flake.y += flake.speed * dt;
+        if (flake.x > width + 4) flake.x = -4;
+        if (flake.x < -4) flake.x = width + 4;
+        if (flake.y > (header ? edge - depth * 4 : height + 7)) {
+          flake.y = -4;
+          flake.x = Math.random() * width;
+        }
+        const r = flake.radius * (small ? .78 : 1);
+        ctx.globalAlpha = flake.opacity * (header ? .78 : 1);
+        if (flake.crystal) {
+          ctx.save();
+          ctx.translate(flake.x, flake.y);
+          ctx.rotate(t * .45 + flake.phase);
+          ctx.strokeStyle = header ? '#94afbc' : '#fff';
+          ctx.lineWidth = small ? .85 : 1;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          for (let j = 0; j < 6; j++) {
+            ctx.moveTo(0, 0); ctx.lineTo(0, 1.95 * r);
+            ctx.moveTo(-.48 * r, 1.5 * r); ctx.lineTo(0, r); ctx.lineTo(.48 * r, 1.5 * r);
+            ctx.rotate(Math.PI / 3);
+          }
+          ctx.stroke();
+          ctx.restore();
+        } else {
+          ctx.beginPath();
+          ctx.arc(flake.x, flake.y, r, 0, 2 * Math.PI);
+          ctx.fill();
+        }
+      }
+      ctx.globalAlpha = 1;
+      if (!header) return;
+      ctx.shadowBlur = 0;
+      // Vary the growth across the ledge. Even the deepest pockets stay
+      // below the navigation links and above the Christmas lettering.
+      const step = small ? 2 : 3;
+      const rim = x => Math.sin(x / 34) + .54 * Math.sin(x / 13) + .18 * Math.cos(x / 4);
+      const amount = x => Math.min(1, depth * (1.2 + .21 * Math.cos(x / 57)));
+      const high = x => edge - 1 - amount(x) * (4.7 + 1.7 * rim(x) + .4 * Math.sin(x * .53));
+      const low = x => edge + 1 + (small ? .64 : 1) * amount(x) * (8.5 + 3.6 * rim(x + 64) + .5 * Math.cos(x * .47));
+      const frost = ctx.createLinearGradient(0, edge - 3, 0, edge + (small ? 7 : 11));
+      frost.addColorStop(0, '#fff');
+      frost.addColorStop(.55, '#f2faff');
+      frost.addColorStop(1, '#bcd5e2');
+      ctx.beginPath();
+      ctx.moveTo(0, high(0));
+      for (let x = step; x < width; x += step) ctx.lineTo(x, high(x));
+      ctx.lineTo(width, high(width));
+      ctx.lineTo(width, low(width));
+      for (let x = width - step; x > 0; x -= step) ctx.lineTo(x, low(x));
+      ctx.lineTo(0, low(0));
+      ctx.closePath();
+      ctx.fillStyle = frost;
+      ctx.shadowColor = '#17374755';
+      ctx.shadowBlur = 3;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+    }
+
+    function paint(dt) {
+      draw(top, upper, dt, true);
+      draw(front, lower, dt, false);
+    }
+    function resize() {
+      upper = field(ledge, 3500);
+      lower = field(sky, 2200);
+      paint(0);
+    }
+    function tick(now) {
+      if (reduce.matches) return sync();
+      if (now - last >= 32) {
+        const dt = last ? Math.min(.08, (now - last) / 1000) : 0;
+        elapsed += dt;
+        last = now;
+        paint(dt);
+      }
+      frame = requestAnimationFrame(tick);
+    }
+    function sync() {
+      cancelAnimationFrame(frame);
+      last = 0;
+      button.hidden = reduce.matches;
+      button.toggleAttribute('data-paused', paused);
+      button.title = paused ? 'Resume snowfall' : 'Pause snowfall';
+      button.setAttribute('aria-label', button.title);
+      if (!visible || document.hidden) return;
+      paint(0);
+      if (!paused && !reduce.matches) frame = requestAnimationFrame(tick);
+    }
+    button.onclick = () => {
+      paused = !paused;
+      try { localStorage.setItem('iacSnowPaused', paused ? '1' : '0'); } catch {}
+      sync();
+    };
+    resize();
+    const sizes = new ResizeObserver(resize);
+    sizes.observe(nav);
+    sizes.observe(greeting);
+    const observer = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; sync(); });
+    observer.observe(greeting);
+    reduce.addEventListener('change', sync);
+    document.addEventListener('visibilitychange', sync);
+    sync();
+    return () => {
+      cancelAnimationFrame(frame);
+      sizes.disconnect();
+      observer.disconnect();
+      reduce.removeEventListener('change', sync);
+      document.removeEventListener('visibilitychange', sync);
+      ledge.remove();
+    };
+  }
+
+  const stopSnow = home && window.ResizeObserver && window.IntersectionObserver ? snowfall() : null;
   function expire() {
     if (active()) return;
+    if (stopSnow) stopSnow();
     root.classList.remove('iac-noel');
     style.remove();
     greeting.remove();
