@@ -130,3 +130,15 @@ test('the ticket assistant is told it is prepaid', () => {
   assert.match(factsText(cod()), /Payment: cash on delivery/);
   assert.ok(ORDER_COLUMNS.split(',').includes('source'), 'the row must carry source, or a clone reads as COD');
 });
+
+// An open admin tab keeps the code it was loaded with, so on 25 Dec 2026 a tab
+// from before the fix still called a free copy "Cash on delivery". Raising the
+// number in public/admin/refresh.json AND data-revision in both pages makes
+// every open tab reload itself within a minute (public/admin/refresh.js).
+test('open admin tabs are told about the newest admin version', () => {
+  const want = JSON.parse(read(path.join(PUB, 'admin/refresh.json'))).revision;
+  assert.ok(want >= 2);
+  for (const f of ['admin/index.html', 'admin/m/index.html']) {
+    assert.equal(Number((read(path.join(PUB, f)).match(/refresh\.js[^>]*data-revision="(\d+)"/) || [])[1]), want, f);
+  }
+});
