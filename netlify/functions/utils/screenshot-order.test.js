@@ -118,3 +118,70 @@ test('seen: an empty or broken store means nothing was used', async () => {
   const res = await handle({ httpMethod: 'POST', body: JSON.stringify({ action: 'seen', prints: [{ id: 'p1', sha: SHA_A }] }) }, { skipAuth: true, db: {}, kv });
   assert.deepEqual(JSON.parse(res.body).used, {});
 });
+
+// ── copied chat text (26 Dec 2026) ──
+const TEXT = `[4:31 am, 26/12/2026] +91 98000 00001: Name: Asha Verma
+12 Sample Street, Near Clock Tower, Jaipur 302 001
+alt 9800000002
+[4:32 am, 26/12/2026] Ink & Chai: Total is Rs 319, call us on 92171 75546
+[4:33 am, 26/12/2026] +91 98000 00001: Ikigai 2 copies COD
+[5:00 am, 26/12/2026] Ravi: रवि, 7 Example Road, Pune ४११००१ mob ९८०००००००३ Sapiens`;
+const TEXT_RAW = { orders: [
+  { chat_phone: '919800000001', customer_name: 'Asha Verma', phones: ['9800000002', '9217175546'], address: '12 Sample Street, Near Clock Tower, Jaipur', pincode: '302 001', books: [{ title: 'Ikigai', qty: 2 }], payment_mode: 'cod', quoted_total_rs: 319 },
+  { chat_title: 'Ravi', customer_name: 'रवि', phones: ['९८०००००००३'], address: '7 Example Road, Pune', pincode: '४११००१', books: [{ title: 'Sapiens' }] },
+  { customer_name: 'Made Up', phones: ['9811111111'], pincode: '560001', address: '', books: [] },
+] };
+
+test('copied text: one order per customer; our own number is never the customer\'s; Hindi digits work', () => {
+  const [a, b, ...rest] = so.normaliseTextOrders(TEXT_RAW, TEXT);
+  assert.equal(a.phone, '9800000001');
+  assert.deepEqual(a.alt_phones, ['9800000002']);
+  assert.equal(a.pincode, '302001');
+  assert.deepEqual(a.books, [{ title: 'Ikigai', qty: 2 }]);
+  assert.equal(b.phone, '9800000003');
+  assert.equal(b.pincode, '411001');
+  assert.equal(rest.length, 0, 'an entry with nothing from the text is dropped');
+});
+
+test('copied text: a number or pincode that is not in the text is left empty, not trusted', () => {
+  const [f] = so.normaliseTextOrders({ orders: [{ customer_name: 'Asha', phones: ['9899999999'], pincode: '110001', address: '12 Sample Street', books: [{ title: 'Ikigai' }] }] }, 'Asha 12 Sample Street Ikigai 9800000001');
+  assert.equal(f.phone, ''); assert.equal(f.pincode, ''); assert.equal(f.address, '12 Sample Street');
+  assert.deepEqual(so.normaliseTextOrders(null, 'x'), []);
+  assert.deepEqual(so.normaliseTextOrders({ orders: 'no' }, 'x'), []);
+});
+
+const emptyDb = (writes) => {
+  const q = (data) => { const c = { select: () => c, in: () => c, or: () => c, gte: () => c, order: () => c, eq: () => c, ilike: () => c, limit: () => Promise.resolve({ data, error: null }), then: (ok) => ok({ data, error: null }) }; return c; };
+  return { from: () => ({ ...q([]), insert: (r) => { writes.push(r); return q([]); }, update: (r) => { writes.push(r); return q([]); } }) };
+};
+
+test('read_text: returns a card per order and writes nothing; too short or too long is refused', async () => {
+  const { _test: { handle } } = require('../admin-screenshot-order');
+  const writes = [];
+  const call = (text) => handle({ httpMethod: 'POST', body: JSON.stringify({ action: 'read_text', text }) }, { skipAuth: true, db: emptyDb(writes), readText: async () => TEXT_RAW });
+  const res = await call(TEXT);
+  const out = JSON.parse(res.body);
+  assert.equal(res.statusCode, 200, res.body);
+  assert.equal(out.orders.length, 2);
+  assert.equal(out.orders[0].fields.customer_name, 'Asha Verma');
+  assert.ok(out.orders[0].existing && 'pricing' in out.orders[0]);
+  assert.equal(writes.length, 0);
+  assert.equal((await call('hi')).statusCode, 400);
+  assert.equal((await call('a'.repeat(so.MAX_TEXT_CHARS + 1))).statusCode, 400);
+});
+
+test('read_text sends the text to the model as content, and screenshots still go as pictures', async () => {
+  const { _test: { readText, readScreenshots } } = require('../admin-screenshot-order');
+  const had = process.env.OPENAI_API_KEY; process.env.OPENAI_API_KEY = 'test';
+  const sent = [];
+  const fetchImpl = async (u, o) => { sent.push(JSON.parse(o.body)); return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: '{"orders":[]}' } }] }) }; };
+  try {
+    assert.deepEqual(await readText('Asha, Ikigai', { fetchImpl }), { orders: [] });
+    await readScreenshots(['data:image/png;base64,AAAA'], { fetchImpl });
+    await assert.rejects(readText('x', { fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ choices: [{ message: { content: '{"orders":[' } }] }) }) }), /Paste fewer chats/);
+  } finally { if (had === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = had; }
+  assert.equal(sent[0].messages[0].content, so.TEXT_PROMPT);
+  assert.match(sent[0].messages[1].content, /Asha, Ikigai/);
+  assert.equal(sent[1].messages[0].content, so.PROMPT);
+  assert.equal(sent[1].messages[1].content[1].type, 'image_url');
+});

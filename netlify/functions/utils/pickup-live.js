@@ -179,6 +179,18 @@ async function trackNimbus(awbs, deps = {}) {
 }
 
 /** Read-only: what NimbusPost's v1 tracker and v2 order list say about these AWBs. */
+// Numbers, dates and statuses only: nothing that names or locates a customer.
+const plainFields = (r) => Object.fromEntries(Object.entries(r && typeof r === 'object' ? r : {})
+  .filter(([k, v]) => (v === null || ['string', 'number', 'boolean'].includes(typeof v))
+    && !/name|phone|mobile|email|address|city|state|pin|zip|customer|consignee|receiver/i.test(k)));
+
+/** NimbusPost's own tracking rows for these AWBs, for the courier's promised date. Read-only. */
+async function nimbusDates(awbs) {
+  const np = require('./nimbuspost-cancel');
+  const rows = await np.trackNimbusShipments(awbs);
+  return rows.map((r) => ({ awb: String(r?.awb_number || np.awbFromRow?.(r) || ''), fields: plainFields(r), order: plainFields(r?.order), shipment: plainFields(r?.shipment) }));
+}
+
 async function debugNimbus(awbs) {
   const np = require('./nimbuspost-cancel');
   const v2 = require('./nimbuspost-v2');
@@ -372,4 +384,4 @@ async function cancelAtCourier(order, live, deps = {}) {
   }
 }
 
-module.exports = { debugNimbus, checkPickups, cancelAtCourier, pickupState, channelsFor, amazonState, trackDelhivery, trackIthink, scanTime, ITHINK_TRACK_URL };
+module.exports = { debugNimbus, nimbusDates, plainFields, checkPickups, cancelAtCourier, pickupState, channelsFor, amazonState, trackDelhivery, trackIthink, scanTime, ITHINK_TRACK_URL };

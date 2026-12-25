@@ -1,16 +1,20 @@
 /**
  * Netlify Function: admin-screenshot-order   (owner only)
  *
- * Admin "📸 Order from screenshot": turn screenshots of a WhatsApp chat into a
- * real order, through the same path as a WhatsApp bot order.
+ * Admin "📸 Order from screenshot or text": turn screenshots of a WhatsApp chat,
+ * or text copied from it, into a real order, through the same path as a
+ * WhatsApp bot order.
  *
  * POST { action: 'read', images: [dataURL, …] }
  *   → { fields, pricing, existing }   reads the chat (OpenAI vision), prices the
  *     books from the catalogue, lists this number's recent requests/orders.
  *     Writes nothing.
+ * POST { action: 'read_text', text }
+ *   → { orders: [{ fields, pricing, existing }] }   the same from copied chat
+ *     text, one entry per customer in it. Writes nothing.
  * POST { action: 'price', fields }
  *   → { pricing }   re-price after the admin edits books or COD/prepaid.
- * POST { action: 'create', fields, confirm_existing?, notify? }
+ * POST { action: 'create', fields, confirm_existing?, notify?, source? }
  *   → { ok, order_id, request_id }   saves a bot_order_requests row (status new)
  *     and pushes it to Orders with pushBotOrder, exactly like "Push to Orders"
  *     on a WhatsApp request: COD → cod_pending, prepaid only when the payment
@@ -48,7 +52,7 @@ async function readUsed(s) {
   return v && v.hashes && typeof v.hashes === 'object' ? v.hashes : {};
 }
 
-async function readScreenshots(images, { fetchImpl = fetch, model = process.env.SCREENSHOT_ORDER_MODEL || 'gpt-4o' } = {}) {
+async function askModel(messages, { fetchImpl = fetch, model = process.env.SCREENSHOT_ORDER_MODEL || 'gpt-4o', maxTokens = 900, what = 'screenshot', retry = 'Try a clearer screenshot.' } = {}) {
   if (!process.env.OPENAI_API_KEY) throw new Error('OPENAI_API_KEY is not set');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 60000);
@@ -59,26 +63,33 @@ async function readScreenshots(images, { fetchImpl = fetch, model = process.env.
       body: JSON.stringify({
         model,
         temperature: 0,
-        max_tokens: 900,
+        max_tokens: maxTokens,
         response_format: { type: 'json_object' },
-        messages: [
-          { role: 'system', content: so.PROMPT },
-          { role: 'user', content: [
-            { type: 'text', text: `${images.length} screenshot(s) of one chat, in order. Return the JSON.` },
-            ...images.map((url) => ({ type: 'image_url', image_url: { url, detail: 'high' } })),
-          ] },
-        ],
+        messages,
       }),
       signal: controller.signal,
     });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(`OpenAI ${res.status}: ${body.error?.message || 'request failed'}`);
     try { return JSON.parse(body.choices?.[0]?.message?.content || '{}'); }
-    catch { throw new Error('Could not read the screenshot (the model returned no JSON). Try a clearer screenshot.'); }
+    catch { throw new Error(`Could not read the ${what} (the model returned no JSON). ${retry}`); }
   } finally {
     clearTimeout(timer);
   }
 }
+
+const readScreenshots = (images, opts = {}) => askModel([
+  { role: 'system', content: so.PROMPT },
+  { role: 'user', content: [
+    { type: 'text', text: `${images.length} screenshot(s) of one chat, in order. Return the JSON.` },
+    ...images.map((url) => ({ type: 'image_url', image_url: { url, detail: 'high' } })),
+  ] },
+], opts);
+
+const readText = (text, opts = {}) => askModel([
+  { role: 'system', content: so.TEXT_PROMPT },
+  { role: 'user', content: `The copied text is between the lines. Return the JSON.\n-----\n${text}\n-----` },
+], { maxTokens: 6000, what: 'text', retry: 'Paste fewer chats at once.', ...opts });
 
 async function price(supabase, fields) {
   const books = so.booksString(fields.books);
@@ -127,6 +138,15 @@ async function existingFor(supabase, phones) {
   };
 }
 
+/** What the page needs for one card: the fields, their catalogue price, this number's recent orders. */
+async function cardFor(supabase, fields) {
+  const [pricing, existing] = await Promise.all([
+    price(supabase, fields).catch((e) => ({ error: e.message })),
+    existingFor(supabase, [fields.phone, ...fields.alt_phones]).catch(() => ({ requests: [], orders: [] })),
+  ]);
+  return { fields, pricing, existing };
+}
+
 const ACTIVE_ORDER = (s) => !['cancelled', 'refunded', 'rto', 'lost'].includes(String(s || '').toLowerCase());
 
 async function create(supabase, body, deps = {}) {
@@ -158,7 +178,7 @@ async function create(supabase, body, deps = {}) {
     customer_name: String(f.customer_name).trim().slice(0, 160),
     address: address.slice(0, 600),
     books: books.slice(0, 600),
-    notes: ['Created by admin from a WhatsApp screenshot', String(f.notes || '').trim()].filter(Boolean).join(' · ').slice(0, 400),
+    notes: [body.source === 'text' ? 'Created by admin from copied WhatsApp text' : 'Created by admin from a WhatsApp screenshot', String(f.notes || '').trim()].filter(Boolean).join(' · ').slice(0, 400),
     payment_mode: mode,
     amount_paise: amountRupees * 100,
     status: 'new',
@@ -198,11 +218,18 @@ async function handle(event, deps = {}) {
       if (images.length > so.MAX_IMAGES) return json(400, { error: `At most ${so.MAX_IMAGES} screenshots at once.` });
       if (images.some((u) => u.length > so.MAX_IMAGE_CHARS)) return json(400, { error: 'A screenshot is too large. Use a normal phone/desktop screenshot.' });
       const fields = so.normaliseExtraction(await (deps.read || readScreenshots)(images));
-      const [pricing, existing] = await Promise.all([
-        price(supabase, fields).catch((e) => ({ error: e.message })),
-        existingFor(supabase, [fields.phone, ...fields.alt_phones]).catch(() => ({ requests: [], orders: [] })),
-      ]);
-      return json(200, { fields, pricing, existing });
+      return json(200, await cardFor(supabase, fields));
+    }
+    if (body.action === 'read_text') {
+      const text = String(body.text || '').trim();
+      if (text.length < 10) return json(400, { error: 'Paste the copied chat text first.' });
+      if (text.length > so.MAX_TEXT_CHARS) return json(400, { error: `The text is too long (${text.length.toLocaleString('en-IN')} letters, at most ${so.MAX_TEXT_CHARS.toLocaleString('en-IN')}). Paste fewer chats at once.` });
+      const raw = await (deps.readText || readText)(text);
+      const found = so.normaliseTextOrders(raw, text);
+      const orders = [];
+      for (let i = 0; i < found.length; i += 3) orders.push(...await Promise.all(found.slice(i, i + 3).map((f) => cardFor(supabase, f))));
+      const more = Math.max(0, (Array.isArray(raw && raw.orders) ? raw.orders.length : 0) - so.MAX_TEXT_ORDERS);
+      return json(200, { orders, more });
     }
     if (body.action === 'price') return json(200, { pricing: await price(supabase, body.fields || {}) });
     if (body.action === 'create') return await create(supabase, body, deps);
@@ -218,4 +245,4 @@ async function handle(event, deps = {}) {
 }
 
 exports.handler = (event) => handle(event);
-exports._test = { handle, readScreenshots };
+exports._test = { handle, readScreenshots, readText };

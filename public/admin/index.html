@@ -1141,7 +1141,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
         </div>
       </details>
       <button class="app-btn" aria-expanded="false" aria-controls="actionTools"><i data-icon="tools"></i>Actions<i data-icon="down"></i></button>
-      <button class="app-btn primary" onclick="openScreenshotOrder()" title="Upload or paste screenshots of a WhatsApp chat: the name, number, address and books are read for you, priced from the catalogue, and you check everything before the order is created."><i data-icon="plus"></i>Order from screenshot</button>
+      <button class="app-btn primary" onclick="openScreenshotOrder()" title="Paste copied chat text, or upload or paste screenshots of a WhatsApp chat: the name, number, address and books are read for you, priced from the catalogue, and you check everything before the order is created."><i data-icon="plus"></i>Order from screenshot or text</button>
     </div>
   </div>
   <!-- Stats (click to filter) -->
@@ -3923,7 +3923,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
         <h2 style="margin:0;font-size:1.1rem;">📥 WhatsApp Book Requests</h2>
         <div style="font-size:0.72rem;color:var(--cream-dim,#8a7a62);margin-top:0.3rem;">Orders customers placed by chatting with the WhatsApp bot. Contact them to confirm &amp; convert into a real order.</div>
       </div>
-      <div style="display:flex;gap:0.4rem;flex-wrap:wrap;"><button class="btn-gold" onclick="openScreenshotOrder()" title="Upload or paste screenshots of a WhatsApp chat: the name, number, address and books are read for you, priced from the catalogue, and you check everything before the order is created.">📸 Order from screenshot</button><button class="btn-outline" onclick="fetchBookRequests()">↻ Refresh</button></div>
+      <div style="display:flex;gap:0.4rem;flex-wrap:wrap;"><button class="btn-gold" onclick="openScreenshotOrder()" title="Paste copied chat text, or upload or paste screenshots of a WhatsApp chat: the name, number, address and books are read for you, priced from the catalogue, and you check everything before the order is created.">📸 Order from screenshot or text</button><button class="btn-outline" onclick="fetchBookRequests()">↻ Refresh</button></div>
     </div>
     <div id="bookReqList" style="display:flex;flex-direction:column;gap:0.7rem;">
       <div style="color:var(--cream-dim,#8a7a62);font-size:0.8rem;">Loading…</div>
@@ -6526,8 +6526,10 @@ async function setBookReqStatus(id, status) {
 // same screenshot twice in this batch (exact file or a near-identical copy),
 // and a screenshot already turned into an order before (server 'seen').
 const SSO_MAX = 30, SSO_NEAR = 14;
+const SSO_TEXT_MAX = 20000;
 let _ssoShots = [];    // {id, url, sha, dhash, dupOf, used, force}
-let _ssoOrders = [];   // {shots:[id], fields, pricing, existing, state, msg}
+let _ssoText = null;   // copied chat text being read: {id:'text', text, sha, used, force}
+let _ssoOrders = [];   // {shots:[id], fields, pricing, existing, state, msg}; shots is ['text'] for copied text
 let _ssoSeq = 0;
 function _ssoShrink(file) {
   return new Promise((resolve, reject) => {
@@ -6557,7 +6559,7 @@ function _ssoShrink(file) {
   });
 }
 async function _ssoSha(file) {
-  const buf = await file.arrayBuffer();
+  const buf = typeof file === 'string' ? new TextEncoder().encode(file) : await file.arrayBuffer();
   const d = await crypto.subtle.digest('SHA-256', buf);
   return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, '0')).join('');
 }
@@ -6586,6 +6588,29 @@ async function _ssoAdd(files) {
 function _ssoMsg(t, color) { const m = document.getElementById('ssoReadMsg'); if (m) { m.textContent = t; m.style.color = color || '#a09080'; } }
 function _ssoActive() { return _ssoShots.filter(s => s.force || (!s.dupOf && !s.used)); }
 function _ssoNum(id) { return _ssoShots.findIndex(s => s.id === id) + 1; }
+function _ssoGet(id) { return id === 'text' ? _ssoText : _ssoShots.find(s => s.id === id); }
+function _ssoTyped() { return (document.getElementById('ssoText')?.value || '').trim(); }
+/** Read button and the line under the text box follow what is waiting to be read. */
+function _ssoReady() {
+  const btn = document.getElementById('ssoReadBtn');
+  const n = _ssoActive().length, t = _ssoTyped();
+  const long = t.length > SSO_TEXT_MAX;
+  // Edited text is new text: forget what was known about the old one.
+  if (_ssoText && _ssoText.text !== t && !_ssoOrders.some(o => o.shots[0] === 'text')) _ssoText = null;
+  if (btn && !btn.dataset.busy) {
+    btn.disabled = (!n && !t) || long;
+    const pics = n > 1 ? `${n} screenshots` : 'screenshot';
+    btn.textContent = `🔍 Read ${n && t ? pics + ' + text' : t ? 'text' : pics}`;
+  }
+  const info = document.getElementById('ssoTextInfo');
+  if (!info) return;
+  const u = t && _ssoText && _ssoText.text === t ? _ssoText.used : null;
+  info.style.color = long || u ? '#e87070' : '#a09080';
+  info.innerHTML = long ? `Too long: ${t.length.toLocaleString('en-IN')} letters, at most ${SSO_TEXT_MAX.toLocaleString('en-IN')}. Paste fewer chats at once.`
+    : u ? `This text was already used for ${esc(u.order_id)}${u.at ? ' on ' + new Date(u.at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : ''}${_ssoText.force ? ' · using it' : ' · <a href="#" onclick="_ssoForceText();return false;" style="color:#c9a84c;">use anyway</a>'}`
+    : '';
+}
+function _ssoForceText() { if (_ssoText) _ssoText.force = true; _ssoReady(); _ssoMsg(''); }
 function _ssoThumbs() {
   const box = document.getElementById('ssoThumbs');
   if (!box) return;
@@ -6599,9 +6624,7 @@ function _ssoThumbs() {
       ${why ? `<div style="font-size:10px;line-height:1.3;color:${s.force ? '#a09080' : '#e87070'};margin-top:2px;">${why}${s.force ? ' · using it' : ` · <a href="#" onclick="_ssoForce('${s.id}');return false;" style="color:#c9a84c;">use anyway</a>`}</div>` : ''}
     </div>`;
   }).join('');
-  const btn = document.getElementById('ssoReadBtn');
-  const n = _ssoActive().length;
-  if (btn) { btn.disabled = !n; btn.textContent = n > 1 ? `🔍 Read ${n} screenshots` : '🔍 Read screenshot'; }
+  _ssoReady();
 }
 function _ssoRemove(id) {
   _ssoShots = _ssoShots.filter(s => s.id !== id);
@@ -6610,8 +6633,20 @@ function _ssoRemove(id) {
 }
 function _ssoForce(id) { const s = _ssoShots.find(x => x.id === id); if (s) s.force = true; _ssoThumbs(); }
 function _ssoPaste(e) {
-  const files = [...(e.clipboardData?.files || [])];
-  if (files.length) { e.preventDefault(); _ssoAdd(files); }
+  const cb = e.clipboardData;
+  if (!cb) return;
+  const files = [...(cb.files || [])].filter(f => /^image\//.test(f.type));
+  const text = cb.getData('text/plain') || '';
+  // Copied cells or a document come as text AND a picture of it: take the text.
+  const rich = text.trim() && [...(cb.types || [])].some(t => t === 'text/html' || t === 'text/rtf');
+  if (files.length && !rich) { e.preventDefault(); _ssoAdd(files); return; }
+  // Text pasted anywhere in the window goes to the text box; a field keeps its own paste.
+  const box = document.getElementById('ssoText');
+  if (!text.trim() || !box || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName || '') || e.target?.isContentEditable) return;
+  e.preventDefault();
+  box.value = (box.value.trim() ? box.value.replace(/\s+$/, '') + '\n\n' : '') + text;
+  box.focus();
+  _ssoReady();
 }
 async function _ssoApi(body) {
   const res = await adminFetch('/.netlify/functions/admin-screenshot-order', {
@@ -6622,20 +6657,23 @@ async function _ssoApi(body) {
 }
 function openScreenshotOrder() {
   document.getElementById('iacSsoModal')?.remove();
-  _ssoShots = []; _ssoOrders = [];
+  _ssoShots = []; _ssoOrders = []; _ssoText = null;
   const modal = document.createElement('div');
   modal.id = 'iacSsoModal';
   modal.style.cssText = 'position:fixed;inset:0;background:rgba(13,11,8,0.9);backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;z-index:10100;padding:1rem;';
   modal.innerHTML = `
     <div style="background:#1c1916;border:1px solid rgba(201,168,76,0.35);width:min(980px,96vw);max-height:94vh;overflow:auto;padding:1.5rem;position:relative;">
       <button type="button" data-close style="position:absolute;top:0.9rem;right:1rem;background:none;border:none;color:#a09080;font-size:1.2rem;cursor:pointer;">✕</button>
-      <h3 style="font-family:'DM Serif Display',serif;color:#c9a84c;font-weight:500;margin:0 0 0.3rem;font-size:1.3rem;">📸 Orders from WhatsApp screenshots</h3>
-      <p style="color:#a09080;font-size:0.72rem;margin:0 0 0.8rem;">Paste (Ctrl/⌘+V), drop or choose up to ${SSO_MAX} screenshots — one chat or many customers. Screenshots of the same chat become one order. Duplicates and screenshots already used for an order are skipped. Nothing is created until you press <strong>Create</strong>.</p>
+      <h3 style="font-family:'DM Serif Display',serif;color:#c9a84c;font-weight:500;margin:0 0 0.3rem;font-size:1.3rem;">📸 Orders from WhatsApp screenshots or text</h3>
+      <p style="color:#a09080;font-size:0.72rem;margin:0 0 0.8rem;">Paste (Ctrl/⌘+V) copied chat text or screenshots, or drop or choose up to ${SSO_MAX} screenshots — one chat or many customers. Each customer becomes one order. Anything already used for an order is skipped. Nothing is created until you press <strong>Create</strong>.</p>
       <div id="ssoDrop" style="border:1px dashed rgba(201,168,76,0.5);padding:1rem;text-align:center;color:#a09080;font-size:0.8rem;cursor:pointer;">
         Drop screenshots here, paste them, or <u>choose files</u>
         <input id="ssoFile" type="file" accept="image/*" multiple style="display:none;"/>
       </div>
       <div id="ssoThumbs" style="display:flex;gap:0.5rem;flex-wrap:wrap;margin:0.6rem 0;align-items:flex-start;"></div>
+      <label for="ssoText" style="${_ssoL}">Or paste copied text here</label>
+      <textarea id="ssoText" rows="5" placeholder="Copy the messages in WhatsApp and paste them here: name, address, number, books. One customer or several." style="${_ssoI}resize:vertical;"></textarea>
+      <div id="ssoTextInfo" style="font-size:0.72rem;min-height:1.1em;margin:0.2rem 0 0.5rem;"></div>
       <button type="button" id="ssoReadBtn" class="btn-gold" disabled>🔍 Read screenshot</button>
       <span id="ssoReadMsg" style="font-size:0.75rem;color:#a09080;margin-left:0.6rem;"></span>
       <div id="ssoCards" style="margin-top:0.8rem;"></div>
@@ -6658,6 +6696,7 @@ function openScreenshotOrder() {
   drop.ondragover = (e) => { e.preventDefault(); drop.style.background = 'rgba(201,168,76,0.08)'; };
   drop.ondragleave = () => { drop.style.background = ''; };
   drop.ondrop = (e) => { e.preventDefault(); drop.style.background = ''; _ssoAdd([...e.dataTransfer.files]); };
+  modal.querySelector('#ssoText').oninput = _ssoReady;
   modal.querySelector('#ssoReadBtn').onclick = (e) => _ssoRead(e.currentTarget);
   modal.querySelector('#ssoCreateAll').onclick = (e) => _ssoCreateAll(e.currentTarget);
 }
@@ -6667,20 +6706,23 @@ function _ssoGroupKey(f, shotId) {
   return t ? 't:' + t : 's:' + shotId;
 }
 async function _ssoRead(btn) {
-  const active = _ssoActive();
-  if (!active.length) return;
-  btn.disabled = true;
+  const typed = _ssoTyped();
+  if ((!_ssoActive().length && !typed) || typed.length > SSO_TEXT_MAX) return;
+  btn.disabled = true; btn.dataset.busy = '1';
   document.getElementById('ssoCards').innerHTML = '';
   document.getElementById('ssoFoot').style.display = 'none';
   _ssoOrders = [];
   try {
     // 1. Already turned into an order before? Skip those (unless "use anyway").
-    _ssoMsg('Checking for screenshots already used…');
-    const { res: sr, d: sd } = await _ssoApi({ action: 'seen', prints: _ssoShots.map(s => ({ id: s.id, sha: s.sha, dhash: s.dhash })) });
-    if (sr.ok) for (const s of _ssoShots) s.used = (sd.used || {})[s.id] || null;
+    _ssoMsg('Checking what was already used…');
+    // Spacing and line breaks do not make it a different text.
+    _ssoText = typed ? { id: 'text', text: typed, sha: await _ssoSha('text:' + typed.toLowerCase().replace(/\s+/g, ' ')), dhash: '', used: null, force: !!(_ssoText && _ssoText.text === typed && _ssoText.force) } : null;
+    const { res: sr, d: sd } = await _ssoApi({ action: 'seen', prints: [..._ssoShots, ...(_ssoText ? [_ssoText] : [])].map(s => ({ id: s.id, sha: s.sha, dhash: s.dhash })) });
+    if (sr.ok) for (const s of [..._ssoShots, ...(_ssoText ? [_ssoText] : [])]) s.used = (sd.used || {})[s.id] || null;
     _ssoThumbs();
     const todo = _ssoActive();
-    if (!todo.length) { _ssoMsg('Every screenshot here was already used for an order. Tick "use anyway" to read one again.', '#e8a030'); return; }
+    const readText = !!_ssoText && (_ssoText.force || !_ssoText.used);
+    if (!todo.length && !readText) { _ssoMsg('Everything here was already used for an order. Click "use anyway" to read it again.', '#e8a030'); return; }
     // 2. Read each screenshot, three at a time.
     const reads = {};
     let done = 0;
@@ -6693,8 +6735,8 @@ async function _ssoRead(btn) {
         _ssoMsg(`Reading… ${++done} of ${todo.length}`);
       }
     };
-    _ssoMsg(`Reading… 0 of ${todo.length} (about 15 s each, 3 at a time)`);
-    await Promise.all([worker(), worker(), worker()]);
+    _ssoMsg(todo.length ? `Reading… 0 of ${todo.length} (about 15 s each, 3 at a time)` : 'Reading the text…');
+    const [textRead] = await Promise.all([readText ? _ssoApi({ action: 'read_text', text: _ssoText.text }) : null, worker(), worker(), worker()]);
     // 3. Same chat → one order.
     const groups = new Map();
     const failed = [];
@@ -6717,13 +6759,21 @@ async function _ssoRead(btn) {
       }
       _ssoOrders.push({ shots: ids, fields: r.fields || {}, pricing: r.pricing || {}, existing: r.existing || {}, quoted: (r.fields || {}).quoted_total_rs, state: 'ready', msg: '' });
     }
+    // 5. Copied text: one card per customer in it.
+    if (textRead) {
+      if (!textRead.res.ok) failed.push(`text: ${textRead.d.error || 'HTTP ' + textRead.res.status}`);
+      for (const r of (textRead.d.orders || [])) _ssoOrders.push({ shots: ['text'], fields: r.fields || {}, pricing: r.pricing || {}, existing: r.existing || {}, quoted: (r.fields || {}).quoted_total_rs, state: 'ready', msg: '' });
+      if (textRead.res.ok && !(textRead.d.orders || []).length) failed.push('text: no name, number, address or book found in it');
+      if (textRead.d.more) failed.push(`${textRead.d.more} more order${textRead.d.more > 1 ? 's' : ''} in the text (at most 15 at once: paste the rest separately)`);
+    }
     _ssoRenderCards();
     const n = _ssoOrders.length;
-    _ssoMsg(`${n} order${n === 1 ? '' : 's'} found in ${todo.length} screenshot${todo.length === 1 ? '' : 's'}.${failed.length ? ' Could not read ' + failed.join('; ') : ''} Check every card before creating.`, failed.length ? '#e8a030' : '#6dbf6d');
+    const from = [todo.length ? `${todo.length} screenshot${todo.length === 1 ? '' : 's'}` : '', readText ? 'the text' : ''].filter(Boolean).join(' and ');
+    _ssoMsg(`${n} order${n === 1 ? '' : 's'} found in ${from}.${failed.length ? ' Could not read ' + failed.join('; ') : ''} Check every card before creating.`, failed.length ? '#e8a030' : '#6dbf6d');
   } catch (e) {
     _ssoMsg('');
-    alert('Could not read the screenshots: ' + e.message);
-  } finally { btn.disabled = false; }
+    alert('Could not read it: ' + e.message);
+  } finally { delete btn.dataset.busy; _ssoReady(); }
 }
 const _ssoL = 'display:block;font-size:0.54rem;letter-spacing:0.14em;text-transform:uppercase;color:#c9a84c;margin:0.55rem 0 0.25rem;';
 const _ssoI = 'width:100%;background:#0d0b08;border:1px solid rgba(201,168,76,0.3);color:#f0e8d8;padding:0.5rem;font-family:inherit;font-size:0.82rem;box-sizing:border-box;';
@@ -6762,11 +6812,11 @@ function _ssoRenderCards() {
       <div style="display:flex;gap:0.6rem;align-items:center;justify-content:space-between;flex-wrap:wrap;">
         <label style="display:flex;gap:0.5rem;align-items:center;color:#f0e8d8;font-size:0.85rem;">
           ${tick ? `<input type="checkbox" data-f="include" ${o.include ? 'checked' : ''}/>` : ''}
-          <strong>Order ${i + 1}</strong> <span style="color:#a09080;font-size:0.72rem;">from screenshot ${o.shots.map(id => '#' + _ssoNum(id)).join(', ')}</span>
+          <strong>Order ${i + 1}</strong> <span style="color:#a09080;font-size:0.72rem;">from ${o.shots[0] === 'text' ? 'the copied text' : 'screenshot ' + o.shots.map(id => '#' + _ssoNum(id)).join(', ')}</span>
         </label>
         <span data-f="state" style="font-size:0.75rem;color:${done ? '#6dbf6d' : o.state === 'error' || o.state === 'exists' ? '#e8a030' : '#a09080'};">${o.msg ? o.msg : missing.length ? 'Not found: ' + missing.join(', ') : ''}</span>
       </div>
-      <div style="display:flex;gap:0.4rem;margin:0.4rem 0;">${o.shots.map(id => `<img src="${_ssoShots.find(s => s.id === id).url}" style="height:64px;border:1px solid rgba(201,168,76,0.25);cursor:zoom-in;" onclick="const all=[...this.parentNode.querySelectorAll('img')];openMedia(all.map(i=>({url:i.src})),all.indexOf(this))"/>`).join('')}</div>
+      <div style="display:flex;gap:0.4rem;margin:0.4rem 0;">${o.shots.filter(id => id !== 'text').map(id => `<img src="${_ssoShots.find(s => s.id === id).url}" style="height:64px;border:1px solid rgba(201,168,76,0.25);cursor:zoom-in;" onclick="const all=[...this.parentNode.querySelectorAll('img')];openMedia(all.map(i=>({url:i.src})),all.indexOf(this))"/>`).join('')}</div>
       ${_ssoExistingHtml(o.existing)}${twin}
       ${done ? '' : `
       <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0 0.6rem;">
@@ -6843,16 +6893,16 @@ async function _ssoCreateOne(i, confirmExisting, btn, ask) {
   const books = fields.books.map(b => b.qty > 1 ? `${b.title} ×${b.qty}` : b.title).join(', ');
   if (ask && !confirm(`Create this order?\n\n${fields.customer_name} · ${fields.phone}\n${books}\n${fields.payment_mode === 'cod' ? 'Cash on Delivery' : 'Prepaid (already received)'} · ₹${fields.amount_rupees}${confirmExisting ? '\n\nThis number already has an order for these books — this makes a SECOND one.' : ''}`)) return false;
   if (btn) btn.disabled = true;
-  const prints = o.shots.map(id => _ssoShots.find(s => s.id === id)).filter(Boolean).map(s => ({ sha: s.sha, dhash: s.dhash }));
+  const prints = o.shots.map(_ssoGet).filter(Boolean).map(s => ({ sha: s.sha, dhash: s.dhash }));
   try {
-    const { res, d } = await _ssoApi({ action: 'create', fields, prints, confirm_existing: confirmExisting, notify: document.getElementById('ssoNotify').checked });
+    const { res, d } = await _ssoApi({ action: 'create', fields, prints, source: o.shots[0] === 'text' ? 'text' : 'screenshot', confirm_existing: confirmExisting, notify: document.getElementById('ssoNotify').checked });
     if (res.status === 409 && d.error === 'already_exists') {
       o.state = 'exists'; o.msg = `Not created: ${d.message}`; o.include = false;
     } else if (!res.ok) {
       o.state = 'error'; o.msg = 'Not created: ' + (d.error || 'HTTP ' + res.status);
     } else {
       o.state = 'created'; o.msg = `✅ Created ${d.order_id} (${d.payment_kind === 'cod' ? 'COD' : 'prepaid'}, ₹${d.amount})`; o.include = false;
-      for (const id of o.shots) { const s = _ssoShots.find(x => x.id === id); if (s) s.used = { order_id: d.order_id, at: new Date().toISOString(), exact: true }; }
+      for (const id of o.shots) { const s = _ssoGet(id); if (s) s.used = { order_id: d.order_id, at: new Date().toISOString(), exact: true }; }
     }
   } catch (e) {
     o.state = 'error'; o.msg = 'Not created: ' + e.message;

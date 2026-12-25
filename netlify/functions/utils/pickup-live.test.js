@@ -86,3 +86,10 @@ test('Amazon Shipping: label-only is waiting, any scan after it is moved', () =>
 test('an Amazon AWB is asked of Amazon before iThink', () => {
   assert.deepEqual(channelsFor({ courier_name: 'Amazon Shipping', ithink_pushed_at: 'x', nimbus_pushed_at: 'x' }), ['amazon', 'ithink', 'nimbuspost']);
 });
+
+test('nimbus_dates passes on dates and statuses, never who or where the customer is', () => {
+  const { plainFields } = require('./pickup-live');
+  const out = plainFields({ awb_number: '1', edd: '2026-12-27', status: 'in transit', customer_name: 'A', phone: '98', city: 'B', shipping_address: 'C', pincode: '1', history: [1], warehouse: { a: 1 } });
+  assert.deepEqual(out, { awb_number: '1', edd: '2026-12-27', status: 'in transit' });
+  assert.deepEqual(plainFields(null), {});
+});
