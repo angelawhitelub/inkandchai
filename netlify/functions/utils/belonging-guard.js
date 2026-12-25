@@ -16,8 +16,9 @@ const D = '[\\s-]*';
 const NUMBER_RE = new RegExp(`(?:\\+?${D}9${D}1${D})?${'9217175546'.split('').join(D)}`);
 const LINK_RE = /(?:https?:\/\/)?(?:api\.)?wa\.me\/\S*/i;
 
-// Owner, 25 Nov 2026: the number is never given to ANY customer; a person
-// replies in this chat instead (utils/agent-queue).
+// Owner, 25 Nov 2026: no hand-over carries the number; a person replies in this
+// chat instead (utils/agent-queue). Since 26 Dec 2026 a customer who ASKS for a
+// person does get it (utils/human-agent), except for this book.
 const IN_CHAT = require('./agent-queue').WAIT_TEXT;
 
 const PROMPT = `

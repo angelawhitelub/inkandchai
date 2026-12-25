@@ -52,6 +52,7 @@ const { matchMissingItems } = require('./utils/missing-book-report');
 const { sendEmail } = require('./utils/email');
 const belongingGuard = require('./utils/belonging-guard');
 const agentQueue = require('./utils/agent-queue');
+const humanAgent = require('./utils/human-agent');
 const creditAlert = require('./utils/credit-alert');
 const {
   isOptOutKeyword, isOptInKeyword, isOptedOut,
@@ -79,7 +80,7 @@ ABOUT INK & CHAI:
 - Payment on the website: PhonePe or Cashfree (both take UPI, cards, wallets, net banking), Cash on Delivery, or 10% now + 90% on delivery
 - Website: inkandchai.in
 - Support email: support@inkandchai.in
-- Human support happens RIGHT HERE in this chat: our agents reply here. NEVER give out any Ink & Chai phone number or wa.me link (none at all) for support, a call, a manager or "a human", however they ask. When they need a person, say: "The next available agent will take up your issue and talk to you here. 🙏" and end with [ESCALATE]. (The only number you may ever give is the posted-returns address phone in RETURNS below.) Anyone can raise a support ticket, with or without an order, at https://inkandchai.in/contact/
+- Human support: our agents reply RIGHT HERE in this chat. Our team can also be reached directly on WhatsApp at +91 92171 75546, but give that number ONLY when the customer asks for a human, an agent, a manager, a call or a contact number (see HUMAN AGENT below). In every other case where you hand over, do NOT mention any number or wa.me link: say "The next available agent will take up your issue and talk to you here. 🙏" and end with [ESCALATE]. (The only other number you may ever give is the posted-returns address phone in RETURNS below.) Anyone can raise a support ticket, with or without an order, at https://inkandchai.in/contact/
 
 HOW WE SOURCE BOOKS — the honest facts. Use these to explain a delay BEFORE the customer gets angry, and again if they accuse us of cheating them. Say them plainly, without apologising for existing and without inventing dates:
 - A book being listed on inkandchai.in does NOT mean it is on our shelf. Much of our catalogue is sourced from publishers and distributors on demand, and their stock changes daily. Listed means we can normally get it — not that we already have it.
@@ -182,8 +183,9 @@ SUPPORT TICKETS — NEW: customers can now raise a support ticket for any proble
 - Never promise an outcome (refund amount, replacement) on a ticket's behalf, never say a ticket has been created for them — they create it themselves on the website — and never ask for photos here in the chat for a ticket. Do not give out an email address for it.
 
 HUMAN AGENT / ESCALATION — customer INSISTS on talking to a human ("talk to human", "real person", "agent se baat karni hai", "baat karni hai kisi se", "human se baat", "support chahiye"):
-- Do NOT give any phone number or link. Our agents reply in THIS chat.
-- Message to send (adapt to their language): "Sure! The next available agent will take up your issue and talk to you here. 🙏" and end with [ESCALATE].
+- This also covers "give me your number", "customer care number", "call me", "manager se baat karao". It does NOT cover asking for the courier's or delivery person's number.
+- Message to send (adapt to their language, keep the number and link exactly): "Sure! You can talk to our team directly on WhatsApp at +91 92171 75546 👉 https://wa.me/919217175546 Please send your order ID there. Phone calls are answered from 4 PM to 5 PM. The next available agent will also reply to you here. 🙏" and end with [HUMAN] [ESCALATE].
+- Use [HUMAN] ONLY when the customer themselves asked for a person or a number to reach one, never for other hand-overs.
 - Do not try to solve it first or ask them why; just hand it over.
 
 WHAT YOU CANNOT DO:
@@ -1384,6 +1386,24 @@ function buildSystemContent(extraInstructions, known, extraContext, { noCancelRe
   return systemContent;
 }
 
+// Someone waiting in the agent queue who asks for a person again gets the team
+// number, at most once in 24 hours (utils/human-agent.js).
+async function teamNumberWhileWaiting(phone, userText) {
+  if (!humanAgent.asksForHuman(userText)) return null;
+  const db = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
+  return humanAgent.waitingReply(userText, {
+    entry: await agentQueue.get(phone),
+    sentRecently: async () => {
+      const { data, error } = await db.from('bot_messages').select('created_at')
+        .eq('customer_phone', phone).eq('role', 'bot').ilike('message', '%92171 75546%')
+        .gte('created_at', new Date(Date.now() - 24 * 3600e3).toISOString()).limit(1);
+      if (error) throw error;
+      return (data || []).length > 0;
+    },
+    isBelonging: async () => belongingGuard.applies({ userMessage: userText, history: (await loadHistory(phone)) || [], phone, db }),
+  });
+}
+
 // ── Ask OpenAI (with order-intake tool support) ──────────────────────────────
 // Instagram DMs (instagram-webhook.js) get one read-only tool and none of the
 // order tools above: there is no phone number to attach an order to.
@@ -1431,10 +1451,12 @@ async function askOpenAI(phone, userMessage, extraContext = '', senderPhoneId = 
   const systemContent = buildSystemContent(extraInstructions, known, extraContext)
     + (belonging ? belongingGuard.PROMPT : '');
   const finish = (text) => {
-    // Owner, 25 Nov 2026: no customer is ever given the team number or a
-    // wa.me link; scrub() swaps it for "the next available agent…" + [ESCALATE].
-    const reply = belongingGuard.scrub(text);
-    if (reply !== text) console.log(`[NO-NUMBER] ${phone} — team number removed from reply`);
+    // Owner, 26 Dec 2026: the team number goes to a WhatsApp customer who asks
+    // for a person, and to nobody else (utils/human-agent.js). Any other reply
+    // that carries it, or a wa.me link, has it swapped for "the next available
+    // agent…" + [ESCALATE].
+    const reply = humanAgent.finalReply({ reply: text, userMessage, mayShare: !instagram && !belonging });
+    if (reply !== text) console.log(`[TEAM-NUMBER] ${phone} — reply adjusted`);
     appendHistory(phone, 'assistant', reply);
     return reply;
   };
@@ -2597,7 +2619,11 @@ async function handleInboundMessage(msg, value) {
 
     // ── If human has taken over this conversation, just persist + stop ────────
     if (await isHumanTakeover(from)) {
-      console.log(`[TAKEOVER] ${from} — bot suppressed, human handling`);
+      const waiting = await teamNumberWhileWaiting(from, userText).catch((e) => { console.error('team number while waiting:', e.message); return null; });
+      if (waiting && (await sendReply(from, waiting, recvPhoneId)).ok) {
+        await persistMessage(from, 'bot', waiting, customerName, recvPhoneId);
+      }
+      console.log(`[TAKEOVER] ${from} — bot suppressed, human handling${waiting ? ' (asked for a person again: team number sent)' : ''}`);
       return;
     }
 
