@@ -232,8 +232,19 @@ async function run(deps, opts = {}) {
     .select(ASK_COLS)
     .in('status', COD_OPEN).gte('created_at', since).order('created_at', { ascending: true }).limit(3000);
   if (error) throw new Error(`orders: ${error.message}`);
+  const rows = [...(data || [])];
+  // Orders asked by name (askNow) can be weeks old: without this they stayed
+  // on hold for ever, never seen as answered or past the deadline (25 Dec 2026).
+  const seen = new Set(rows.map((o) => upper(idOf(o))));
+  const older = [...(await heldOrders(deps))].filter((id) => !seen.has(id)).slice(0, 300);
+  if (older.length) {
+    const { data: old, error: oldErr } = await db.from('orders').select(ASK_COLS)
+      .in('razorpay_order_id', older).in('status', COD_OPEN).limit(300);
+    if (oldErr) throw new Error(`older orders: ${oldErr.message}`);
+    rows.push(...(old || []));
+  }
 
-  for (const o of data || []) {
+  for (const o of rows) {
     const id = idOf(o);
     const entry = await getEntry(id, deps);
 

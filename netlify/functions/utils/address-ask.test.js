@@ -326,6 +326,34 @@ test('askNow: named orders, older ones and a paid one too; preview by default; o
   assert.equal(saved, 'Flat 4-7, Sai Residency, Kondapur, Hyderabad, Telangana, 500089');
 });
 
+// 25 Dec 2026: 11 orders 3 to 6 weeks old were asked by name; the run read only
+// the last 14 days, so none would ever have been fixed or cancelled.
+test('an old order asked by name is still followed up: cancelled when silent, kept when fixed', async () => {
+  const old = new Date(NOW - 40 * 86400e3).toISOString();
+  const silent = thinOrder({ razorpay_order_id: 'IC-SILENT', created_at: old });
+  const answered = thinOrder({ id: 2, razorpay_order_id: 'IC-ANSWERED', customer_phone: '919876500002', created_at: old });
+  const { d, sent } = deps([silent, answered]);
+  await A.askNow(d, ['IC-SILENT', 'IC-ANSWERED'], { template: 'address_incomplete', dryRun: false });
+  const all = d.db.from;
+  d.db.from = (table) => {                       // honour the date filter and the id list
+    const q = all(table), limit = q.limit; let recent = false, ids = null;
+    q.gte = () => { recent = true; return q; };
+    q.in = (k, v) => { if (k === 'razorpay_order_id') ids = v; return q; };
+    q.limit = async () => { const r = await limit(); return table === 'orders' && !q._eq ? { ...r, data: recent ? [] : r.data.filter((o) => !ids || ids.includes(o.razorpay_order_id)) } : r; };
+    return q;
+  };
+  answered.customer_address = 'Flat 4, Kharadi Road, Kharadi, Pune, Maharashtra, 411014';
+  d.now = () => NOW + 2 * 3600e3;
+  let out = await A.run(d, { enabled: true, template: 't' });
+  assert.deepEqual([out.fixed.map((x) => x.order), out.waiting.map((x) => x.order), out.cancelled.length], [['IC-ANSWERED'], ['IC-SILENT'], 0]);
+  delete d.openCache;
+  d.now = () => NOW + 25 * 3600e3;
+  out = await A.run(d, { enabled: true, template: 't' });
+  assert.deepEqual(out.cancelled.map((x) => x.order), ['IC-SILENT']);
+  assert.equal(sent.cancel.length, 1);
+  assert.equal((await A.heldOrders(d)).size, 0);
+});
+
 test('several asked in one run are all held, even when the store serves a stale copy', async () => {
   const { d } = deps([thinOrder(), thinOrder({ id: 2, razorpay_order_id: 'IC-2', customer_phone: '919876500002' }), thinOrder({ id: 3, razorpay_order_id: 'IC-3', customer_phone: '919876500003' })]);
   const get = d.store.get.bind(d.store);
