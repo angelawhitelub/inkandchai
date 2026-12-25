@@ -297,6 +297,7 @@
     if (owner && o.tracking_id) {
       ship += '<button type="button" class="op-btn" onclick="downloadOrderLabel(this)" data-awb="' + esc(o.tracking_id) + '" data-order="' + num + '" data-courier="' + esc(o.courier_name || '') + '">🏷 Download label</button>';
     }
+    ship += btn('🧾 Download invoice', "downloadInvoice('" + row + "')", { why: invoiceBlock(o), title: 'Opens the invoice. In the print window choose Save as PDF' });
     var statuses = [['confirmed', 'Confirmed'], ['shipped', 'Shipped (asks for tracking)'], ['out_for_delivery', 'Out for delivery'], ['delivered', 'Delivered']]
       .concat(rep ? [] : [['paid', 'Paid'], ['cod_pending', 'COD pending'], ['partial_cod_pending', 'Partial COD pending']])
       .concat([['cancelled', 'Cancelled'], ['refunded', 'Refunded (label only, sends no money)']])

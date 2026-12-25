@@ -10471,6 +10471,10 @@ function _drawTable() {
           onmouseout="this.style.background='rgba(201,168,76,0.08)';">
           🏷 Download label
         </button>` : ''}
+        ${invoiceBlock(o) ? '' : `<button onclick="downloadInvoice('${esc(o.id)}')" title="Open this order's invoice. In the print window choose Save as PDF."
+          style="display:block;margin-top:0.4rem;background:rgba(201,168,76,0.08);border:1px solid rgba(201,168,76,0.4);color:var(--gold);padding:0.3rem 0.7rem;font-size:0.55rem;letter-spacing:0.18em;text-transform:uppercase;cursor:pointer;font-family:'Manrope',sans-serif;border-radius:2px;">
+          🧾 Download invoice
+        </button>`}
         <button onclick="printPicklist('${esc(o.id)}')" title="Print the full, untruncated list of books in this order — one tick box per line for the packer"
           style="display:block;margin-top:0.4rem;background:rgba(160,144,128,0.08);border:1px solid rgba(160,144,128,0.4);color:var(--cream-dim);padding:0.3rem 0.7rem;font-size:0.55rem;letter-spacing:0.18em;text-transform:uppercase;cursor:pointer;font-family:'Manrope',sans-serif;transition:all 0.2s;"
           onmouseover="this.style.background='rgba(160,144,128,0.18)';"
@@ -18282,6 +18286,31 @@ function printPicklist(orderId) {
   const o = allOrders.find(x => String(x.id) === key || String(x.razorpay_order_id) === key);
   if (!o) { alert('Order not found in the current list — refresh and try again.'); return; }
   openPrintWindow(picklistDocHtml([o]));
+}
+
+// The same invoice the customer gets in My Orders (/js/invoice.js), but the
+// admin need not wait for delivery. '' = can be made; otherwise why not.
+function invoiceBlock(o) {
+  const st = String(o?.status || '').toLowerCase();
+  if (!Array.isArray(o?.cart_items) || !o.cart_items.length) return 'No books are recorded on this order';
+  if (orderPayKind(o) === 'free') {
+    const c = o.cart_items, of = c.map(i => i?._replacement?.original_order_id || i?._split?.of || i?._clone?.of || i?._clone?.from).find(Boolean);
+    return 'Nothing was charged on this parcel' + (of ? ': the invoice is on the original order, ' + of : '');
+  }
+  if (/^(pending|pending_phonepe|pending_partial_phonepe)$/.test(st) || orderPayKind(o) === 'prepaid_pending') return 'The payment is not finished';
+  if (st === 'cancelled' || st === 'failed') return 'The order was cancelled';
+  if (st === 'rto') return 'The parcel came back undelivered';
+  if (st.startsWith('refund') && !o.tracking_id) return 'Refunded before it was sent';
+  return '';
+}
+function downloadInvoice(orderId) {
+  const key = String(orderId);
+  const o = allOrders.find(x => String(x.id) === key || String(x.razorpay_order_id) === key);
+  if (!o) { alert('Order not found in the current list — refresh and try again.'); return; }
+  const no = invoiceBlock(o);
+  if (no) { alert(no + '.'); return; }
+  if (!window.iacInvoiceHtml) { alert('The invoice could not be loaded. Reload the page and try again.'); return; }
+  openPrintWindow(window.iacInvoiceHtml(o, { print: true }));
 }
 
 // Selected orders — one sheet per order, from the Tools bar.
@@ -27019,6 +27048,7 @@ function invOpenEditor(slug) {
 }
 </script>
 <script src="/admin/payment-info.js?v=2"></script>
-<script src="/admin/order-panel.js?v=6"></script>
+<script src="/js/invoice.js?v=1"></script>
+<script src="/admin/order-panel.js?v=7"></script>
 </body>
 </html>
