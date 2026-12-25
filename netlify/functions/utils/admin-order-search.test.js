@@ -52,11 +52,12 @@ function admin() {
     orderSearchHaystack: (o) => [o.razorpay_order_id, o.customer_name, o.customer_phone, o.tracking_id, o.cart_items[0].title].join(' ').toLowerCase(),
   };
   const make = new Function(...Object.keys(stubs), 'allOrders', `
-    let filtered = [], currentFilter = '', currentRegion = '', tablePage = 1, cancelledRange = '', cancelledCourierOnly = false;
+    let filtered = [], currentFilter = '', currentRegion = '', tablePage = 1, tableView = null, cancelledRange = '', cancelledCourierOnly = false;
     let sortField = 'razorpay_order_id', sortAsc = true, _searchTimer = null; const _dupHolds = new Map();
     function paintRegion() {}
     ${src}
     return { setFilter, applyFilters, showEveryMatch,
+      get at() { return tablePage; }, set at(n) { tablePage = n; }, sort(f) { sortField = f; applyFilters(); },
       get tab() { return currentFilter; }, get wide() { return _searchWide; },
       get shown() { return filtered.map((o) => Number(o.id.slice(2))).sort(); } };`);
   const page = make(...Object.values(stubs), ORDERS);
@@ -106,4 +107,22 @@ test('a looked-up order shows even outside the chosen dates; a book search keeps
   assert.match(page.note(), /Show all 5/);
   page.showEveryMatch();
   assert.deepEqual(page.shown, [1, 3, 5, 7, 9]);
+});
+
+test('a refresh or an action keeps the open page; a new view starts at page 1', () => {
+  const page = admin();
+  page.setFilter(null, 'shipped');
+  page.at = 4;
+  page.applyFilters();                       // the 90 s refresh, or after booking / editing an order
+  assert.equal(page.at, 4);
+  for (const change of [() => page.type('peer'), () => page.dates('2026-12-01', ''), () => page.sort('status'), () => page.setFilter(null, 'paid'), () => page.setFilter(null, 'paid')]) {
+    page.at = 4;
+    change();
+    assert.equal(page.at, 1, String(change));
+    page.at = 4;
+    page.applyFilters();
+    assert.equal(page.at, 4);
+  }
+  assert.doesNotMatch(cut('async function fetchOrders(', '// Never blank a populated table'), /tablePage\s*=/);
+  assert.match(cut('function invApplyFilters()', 'function invSetSort('), /if \(view !== invView\) \{ invView = view; invPage = 0; \}/);
 });

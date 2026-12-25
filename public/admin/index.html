@@ -7858,6 +7858,10 @@ function ordersFullyLoaded() {
 const PAGE        = 500;  // rows per request (auto-paginates in parallel until all loaded)
 let tablePage     = 1;    // UI page; only this slice is rendered into the DOM
 let tablePageSize = 50;
+// What the open page belongs to: tab, search, dates, sort. applyFilters goes
+// back to page 1 only when this changes, not on the 90 s refresh or after a
+// booking, a refund or an edit (owner, 25 Dec 2026). null = start at page 1.
+let tableView     = null;
 const ORDERS_CACHE_KEY = 'iac_admin_orders_cache_v2';
 const ORDERS_CACHE_TTL_MS = 5 * 60 * 1000;  // 5 min
 const selectedOrderIds = new Set();
@@ -8275,7 +8279,7 @@ async function fetchOrders(reset = false, opts = {}) {
   const fetchGeneration = ++ordersFetchGeneration;
   const loadStartedAt = Date.now();
   ordersFullLoadsInFlight++;
-  if (reset) { page = 1; tablePage = 1; }
+  if (reset) page = 1;   // the table stays on the page being read
   dropPanelOnlyOrders();
   const btn     = document.getElementById('refreshBtn');
   const tblWrap = document.querySelector('.tbl-wrap');
@@ -9627,6 +9631,7 @@ function setFilter(el, status) {
   _searchedFor = (document.getElementById('searchBox')?.value || '').toLowerCase().trim();
   _tabBeforeSearch = null;
   currentFilter = status;
+  tableView = null;      // even the open tab clicked again starts at page 1
   // Leaving the Cancelled tab clears its sub-slice; entering it shows the chips.
   if (status !== 'cancelled') {
     cancelledRange = '';
@@ -10025,11 +10030,13 @@ function orderInTab(o, tab) {
 function applyFilters() {
   clearTimeout(_searchTimer);
   freshSearchTexts();
-  tablePage = 1;
   const q       = (document.getElementById('searchBox')?.value || '').toLowerCase().trim();
   const dateFrom = document.getElementById('dateFrom')?.value;
   const dateTo   = document.getElementById('dateTo')?.value;
   openAllForNewSearch(q);
+  const view = JSON.stringify([currentFilter, q, dateFrom, dateTo, currentRegion, cancelledRange, cancelledCourierOnly, sortField, sortAsc,
+    document.getElementById('shipByFilter')?.value, document.getElementById('shipByOn')?.value]);
+  if (view !== tableView) { tableView = view; tablePage = 1; }
 
   const inDates = (o) => (!dateFrom || new Date(o.created_at) >= new Date(dateFrom))
     && (!dateTo || new Date(o.created_at) <= new Date(dateTo + 'T23:59:59'));
@@ -26347,6 +26354,7 @@ let invBySlug = new Map();
 let invFiltered = [];
 const invSelected = new Set();
 let invPage = 0;
+let invView = null;   // the filters invPage belongs to; a reload with the same ones keeps the page
 const INV_PAGE = 100;
 let invSort = 'title';
 let invFlags = {};
@@ -26490,7 +26498,8 @@ function invApplyFilters() {
     return true;
   });
   invSortRows();
-  invPage = 0;
+  const view = JSON.stringify([must, not, source, category, status, String(min), String(max)]);
+  if (view !== invView) { invView = view; invPage = 0; }
   invLastClicked = -1;
   invRender();
 }
@@ -26635,6 +26644,7 @@ function invShowSelected() {
   invFiltered = invRows.filter((r) => invSelected.has(r.key));
   invSortRows();
   invPage = 0;
+  invView = null;
   invRender();
   document.getElementById('invCount').innerHTML += ' <span class="hint">· showing the selection — change any filter to go back</span>';
 }
