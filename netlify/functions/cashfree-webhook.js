@@ -1,8 +1,10 @@
 /**
  * Netlify Function: cashfree-webhook
  *
- * Cashfree calls this (notify_url on every order) when a payment succeeds or a
- * refund moves. Signature: x-webhook-signature, checked on the raw body. Then
+ * Cashfree calls this when a payment succeeds (notify_url on every order) or a
+ * refund moves. Refund events come only from an endpoint added in its dashboard
+ * (Payment Gateway > Developers > Webhooks, event "Refund"), never through
+ * notify_url. Signature: x-webhook-signature, checked on the raw body. Then
  * the event is handled by phonepe-webhook's own code.
  *
  * Unlike PhonePe's, our failures answer 500 so Cashfree sends the event again.
@@ -16,13 +18,26 @@ const json = (statusCode, body) => ({ statusCode, headers: HEADERS, body: JSON.s
 exports.handler = async (event) => {
   if (event.httpMethod === 'GET') return json(200, { status: 'ok', endpoint: 'cashfree-webhook' });
   if (event.httpMethod !== 'POST') return json(405, { error: 'Method Not Allowed' });
-  if (!cf.verifySignature(event.body || '', event.headers || {})) return json(401, { error: 'Bad signature' });
-  let body;
-  try { body = JSON.parse(event.body); } catch { return json(200, { ignored: 'bad-json' }); }
+  const signed = cf.verifySignature(event.body || '', event.headers || {});
+  let body = null;
+  try { body = JSON.parse(event.body); } catch { body = null; }
+  const ev = body && cf.toPhonePeEvent(body);
+  const kind = String((body && body.type) || 'unknown');
+  if (!signed) {
+    await cf.noteHook('BAD_SIGNATURE', { result: kind });
+    // The dashboard's Test message must get a 200 before the address can be
+    // saved. It asks for nothing, so there is nothing to protect.
+    if (body && body.type && !ev) return json(200, { ignored: kind });
+    return json(401, { error: 'Bad signature' });
+  }
+  if (!body) return json(200, { ignored: 'bad-json' });
+  const p = (ev && ev.payload) || {};
+  const res = ev ? await handle(ev) : json(200, { ignored: kind });
+  await cf.noteHook(kind, { order: p.merchantOrderId || p.originalMerchantOrderId, result: `${res.statusCode} ${res.body || ''}` });
+  return res;
+};
 
-  const ev = cf.toPhonePeEvent(body);
-  if (!ev) return json(200, { ignored: body.type || 'unknown' });
-
+async function handle(ev) {
   try {
     if (ev.event === 'checkout.order.completed') {
       // Cashfree repeats events, sometimes hours later. Once an order has moved
@@ -44,4 +59,4 @@ exports.handler = async (event) => {
     console.error('[cashfree-webhook]', e.message);
     return json(500, { error: 'try again' });
   }
-};
+}

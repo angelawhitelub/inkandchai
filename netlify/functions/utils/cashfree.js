@@ -165,6 +165,34 @@ async function getRefundStatus(refundId) {
   return { ok: true, status: 200, state: data.state, data };
 }
 
+/** Every refund Cashfree holds for an order, straight from Cashfree (reads only). */
+async function listRefunds(orderId) {
+  const r = await call('GET', `/orders/${encodeURIComponent(orderId)}/refunds`);
+  if (!r.ok) throw new Error(`Cashfree refunds: ${reason(r)}`);
+  return (Array.isArray(r.data) ? r.data : []).map((d) => ({ refund_id: d.refund_id, gateway_state: d.refund_status, processed_at: d.processed_at || null, ...refundShape(d) }));
+}
+
+// What Cashfree has sent us, per kind of event: how many, when, and what came
+// of the last one. The only way to see that a webhook set up in the Cashfree
+// dashboard really arrives (owner, 25 Dec 2026). Never stops the event itself.
+const hookStore = () => require('@netlify/blobs').getStore('cashfree');
+let lastBad = 0;
+async function noteHook(kind, { order = '', result = '' } = {}) {
+  if (kind === 'BAD_SIGNATURE') {                // anyone can post rubbish: one note a minute
+    if (Date.now() - lastBad < 60000) return;
+    lastBad = Date.now();
+  }
+  try {
+    const store = hookStore();
+    const all = (await store.get('hooks', { type: 'json' })) || {};
+    const key = String(kind).slice(0, 60);
+    if (!all[key] && Object.keys(all).length >= 40) return;
+    all[key] = { count: ((all[key] && all[key].count) || 0) + 1, last: new Date().toISOString(), order: String(order).slice(0, 60), result: String(result).slice(0, 120) };
+    await store.setJSON('hooks', all);
+  } catch (e) { console.warn('[cashfree] hook note:', e.message); }
+}
+const hooksSeen = async () => (await hookStore().get('hooks', { type: 'json' })) || {};
+
 // ── Webhook ─────────────────────────────────────────────────────────────────
 /** base64(HMAC-SHA256(timestamp + raw body, secret key)) */
 function verifySignature(rawBody, headers = {}) {
@@ -196,6 +224,6 @@ function toPhonePeEvent(body) {
 
 module.exports = {
   configured, checkoutOn, mode, isCashfreeId, gatewayOf, gatewayLabel, gatewayFor, remember, orderOfRefund,
-  createOrder, getOrderStatus, issueRefund, getRefundStatus, verifySignature, toPhonePeEvent, ORDER_MINUTES,
+  createOrder, getOrderStatus, issueRefund, getRefundStatus, listRefunds, noteHook, hooksSeen, verifySignature, toPhonePeEvent, ORDER_MINUTES,
   _forget: () => known.clear(),
 };

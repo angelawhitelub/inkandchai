@@ -7,6 +7,7 @@ const fs = require('fs'), path = require('path');
 const Module = require('node:module');
 Object.assign(process.env, { CASHFREE_APP_ID: 'app', CASHFREE_SECRET_KEY: 'shh', CASHFREE_CHECKOUT: 'on', PHONEPE_CLIENT_ID: 'p', PHONEPE_CLIENT_SECRET: 'p', ADMIN_SECRET: 'adm', SITE_URL: 'https://inkandchai.in', SUPABASE_URL: 'https://db.test', SUPABASE_SERVICE_KEY: 'k' });
 
+const kv = {};
 let rows = []; let dbError = null; const inserted = [];
 const get = (r, k) => (r[k] === undefined ? null : r[k]);
 function table(name) {
@@ -32,7 +33,7 @@ function table(name) {
 }
 const realLoad = Module._load;
 Module._load = function (id, ...rest) {
-  if (id === '@netlify/blobs') return { getStore: () => ({ get: async () => null, set: async () => {}, setJSON: async () => {} }) };
+  if (id === '@netlify/blobs') return { getStore: (n) => (n === 'cashfree' ? { get: async (k) => kv[k] || null, setJSON: async (k, v) => { kv[k] = JSON.parse(JSON.stringify(v)); } } : { get: async () => null, set: async () => {}, setJSON: async () => {} }) };
   if (id === '@supabase/supabase-js') return { createClient: () => ({ from: table }) };
   return realLoad.call(this, id, ...rest);
 };
@@ -168,6 +169,35 @@ test('webhook: bad signature refused; a late repeat never reopens a shipped or r
   assert.equal(rows[0].status, 'pending_phonepe');
   reset([order()]); dbError = 'down';
   assert.equal((await h(hook(success))).statusCode, 500);        // Cashfree will send it again
+});
+
+test('webhook: a refund event settles the order; the dashboard Test message gets a 200; both are noted', async () => {
+  const h = require('../cashfree-webhook').handler;
+  const R0 = `REFUND-${ID}-A0`;
+  const refund = (st) => ({ type: 'REFUND_STATUS_WEBHOOK', data: { refund: { cf_refund_id: 5, refund_id: R0, order_id: ID, refund_amount: 450, refund_status: st, refund_arn: 'ARN9' } } });
+  reset([paid({ status: 'refund_pending', refund_id: R0, refund_state: 'PENDING' })]);
+  assert.equal((await h(hook(refund('SUCCESS')))).statusCode, 200);
+  assert.deepEqual([rows[0].status, rows[0].refund_state], ['refunded', 'COMPLETED']);
+  assert.equal((await h(hook(refund('CANCELLED')))).statusCode, 200);      // a late, older event
+  assert.equal(rows[0].status, 'refunded');
+  reset([paid({ status: 'refund_pending', refund_id: R0 })]);
+  assert.equal((await h(hook(refund('SUCCESS'), 'wrong'))).statusCode, 401);
+  assert.equal(rows[0].status, 'refund_pending');
+  const test_ = { type: 'WEBHOOK', data: { test_object: { test_key: 'test_value' } } };
+  assert.equal((await h(hook(test_, 'wrong'))).statusCode, 200);
+  assert.equal((await h(hook(test_))).statusCode, 200);
+  assert.deepEqual([kv.hooks.REFUND_STATUS_WEBHOOK.count, kv.hooks.REFUND_STATUS_WEBHOOK.order, kv.hooks.WEBHOOK.count, kv.hooks.BAD_SIGNATURE.count > 0], [2, ID, 1, true]);
+});
+
+test('the admin check reads payment, refunds and events, and needs the admin key', async () => {
+  const h = require('../cashfree-create-order').handler;
+  reset([], { ...PAID, [`GET CF/orders/${ID}/refunds`]: [200, [{ refund_id: 'r', refund_status: 'SUCCESS', refund_amount: 450, refund_arn: 'ARN9', cf_refund_id: 5 }]] });
+  assert.equal((await h(post({ probe: true, order: ID }))).statusCode, 401);
+  const adm = (b) => h({ ...post(b), headers: { 'x-admin-key': 'adm' } }).then((r) => JSON.parse(r.body));
+  const o = await adm({ probe: true, order: ID });
+  assert.deepEqual([o.state, o.refunds[0].state, o.refunds[0].amount], ['COMPLETED', 'COMPLETED', 45000]);
+  assert.equal(did(/POST/).length, 0);
+  assert.equal((await adm({ probe: true, hooks: true })).hooks.WEBHOOK.count, 1);
 });
 
 test('refunds of Cashfree orders go to Cashfree, never PhonePe, and the reverse', async () => {
