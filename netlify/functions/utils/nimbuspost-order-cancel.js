@@ -37,7 +37,7 @@ function numberVariants(orderNumber) {
   const b = String(orderNumber || '').trim();
   if (!b) return [];
   const out = new Set();
-  for (const base of [b, b.toUpperCase()]) for (const sfx of ['', '-c', '-C', '-c2', '-C2']) out.add(base + sfx);
+  for (const base of [b, b.toUpperCase()]) for (const sfx of ['', '-c', '-C', '-c1', '-C1', '-c2', '-C2', '-c3', '-C3']) out.add(base + sfx);
   return [...out];
 }
 

@@ -181,7 +181,7 @@ async function quoteChunk(call, rows, { pickup }, deps = {}) {
     const d = q.data && q.data.data;
     if (q.httpStatus !== 200 || !d) out.push({ ...r, error: errText(q) || `HTTP ${q.httpStatus}` });
     else {
-      const couriers = rankCouriers(d.available, { amazon: !!r.amazon });
+      const couriers = (deps.rank || rankCouriers)(d.available, { amazon: !!r.amazon });
       out.push(couriers.length ? { ...r, couriers } : { ...r, none: true });
     }
     await wait(GAP_MS);
@@ -355,4 +355,4 @@ async function shipNamed({ call, supabase }, ids, deps = {}) {
   return { booked: res.booked, failed: [...failed, ...res.failed], missing, booked_already, stop: res.stop };
 }
 
-module.exports = { shipNamed, AMAZON_FROM, isAmazonRow, PREFERRED, GST, BUFFER, rankCouriers, grams, slimNp, pickupPincode, listShippable, quoteChunk, freightOf, walletBalance, remittanceAvailable, fundNp, bookChunk, saveAwb };
+module.exports = { shipNamed, NUMBERS, AMAZON_FROM, isAmazonRow, PREFERRED, GST, BUFFER, rankCouriers, grams, slimNp, pickupPincode, listShippable, quoteChunk, freightOf, walletBalance, remittanceAvailable, fundNp, bookChunk, saveAwb };

@@ -512,3 +512,5 @@ exports.handler = async (event) => {
 };
 
 exports.addRowsByNumber = addRowsByNumber;
+exports.buildPayload = buildPayload;
+exports.pushOrder = pushOrder;

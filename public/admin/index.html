@@ -10473,6 +10473,12 @@ function _drawTable() {
           onmouseout="this.style.background='rgba(201,168,76,0.08)';">
           🏷 Download label
         </button>` : ''}
+        ${o.tracking_id && adminRole === 'owner' && !reassignBlock(o) ? `<button onclick="reassignAwb('${esc(o.razorpay_order_id||o.id)}', this)" title="Cancel this AWB and book the same courier again with a new one. Shows the price first."
+          style="display:block;margin-top:0.4rem;background:rgba(201,168,76,0.08);border:1px solid rgba(201,168,76,0.4);color:var(--gold);padding:0.3rem 0.7rem;font-size:0.55rem;letter-spacing:0.18em;text-transform:uppercase;cursor:pointer;font-family:'Manrope',sans-serif;transition:all 0.2s;"
+          onmouseover="this.style.background='rgba(201,168,76,0.18)';"
+          onmouseout="this.style.background='rgba(201,168,76,0.08)';">
+          🔄 Reassign AWB
+        </button>` : ''}
         ${invoiceBlock(o) ? '' : `<button onclick="downloadInvoice('${esc(o.id)}')" title="Open this order's invoice. In the print window choose Save as PDF."
           style="display:block;margin-top:0.4rem;background:rgba(201,168,76,0.08);border:1px solid rgba(201,168,76,0.4);color:var(--gold);padding:0.3rem 0.7rem;font-size:0.55rem;letter-spacing:0.18em;text-transform:uppercase;cursor:pointer;font-family:'Manrope',sans-serif;border-radius:2px;">
           🧾 Download invoice
@@ -20580,6 +20586,70 @@ async function downloadOrderLabel(btn) {
   }
 }
 
+// Why an order can not get a new AWB, from what is on screen. '' = the button
+// is offered; admin-reassign-awb then asks the courier itself.
+function reassignBlock(o) {
+  const st = String((o && o.status) || '').toLowerCase();
+  if (!o || !o.tracking_id) return 'No AWB yet';
+  if (!['shipped', 'paid', 'confirmed', 'cod_pending', 'partial_cod_pending', 'replacement_pending'].includes(st)) return 'The order is ' + st.replace(/_/g, ' ');
+  if (o.shipment_moved_at) return 'The courier has already picked it up';
+  if (/india\s*post/i.test(o.courier_name || '')) return 'India Post parcels are booked by hand';
+  return '';
+}
+
+// 🔄 Reassign AWB (admin-reassign-awb.js): cancel this AWB, book the same
+// courier again. The first call only checks and prices it; nothing changes
+// until the admin confirms.
+async function reassignAwb(orderId, btn) {
+  const orig = btn ? btn.innerHTML : '';
+  const busy = (t) => { if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>' + t; } };
+  const call = async (extra) => {
+    const res = await adminFetch('/.netlify/functions/admin-reassign-awb', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ order_id: orderId, ...extra }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || data.message || ('HTTP ' + res.status));
+    return data;
+  };
+  let started = false;
+  try {
+    busy('Checking courier…');
+    const p = await call({ dry_run: true });
+    if (!p.ok) { alert('⛔ AWB not changed.\n\n' + orderId + ': ' + p.reason); return; }
+    const rupees = (n) => '₹' + Math.round(Number(n) || 0);
+    if (!confirm('Give ' + orderId + ' a new AWB?\n\n' +
+      'Now: ' + p.was + ' ' + p.awb + ' (' + p.live + ')\n\n' +
+      '1. This AWB is cancelled; its charge goes back to the wallet.\n' +
+      '2. ' + p.courier + ' is booked again' + (p.price == null ? '' : ' for about ' + rupees(p.price)) + '.\n\n' +
+      (p.collect ? 'COD to collect: ' + rupees(p.collect) : 'Prepaid (nothing to collect)') + ' · PIN ' + p.pincode + '\n' +
+      (p.also_cancels ? 'Also cancelled (same order booked twice): ' + p.also_cancels.join(', ') + '\n' : '') +
+      '\nThe customer gets the new tracking number by WhatsApp and email. The old label can not be used any more.')) return;
+    started = true;
+    busy('Cancelling and booking…');
+    const r = await call({ dry_run: false, awb: p.awb });
+    const ord = allOrders.find(o => (o.razorpay_order_id || o.id) === orderId);
+    if (ord && r.changed && (r.ok || r.unshipped)) {
+      Object.assign(ord, r.ok
+        ? { status: 'shipped', tracking_id: r.awb, courier_name: r.courier, tracking_url: r.tracking_url, awb_assigned_at: new Date().toISOString() }
+        : { status: r.status, tracking_id: null, courier_name: null, tracking_url: null, awb_assigned_at: null });
+      ord.last_courier_status = null; ord.last_courier_status_at = null;
+      updateStats(); applyFilters();
+    }
+    if (!r.ok) { alert((r.changed ? '⚠️ ' : '⛔ AWB not changed.\n\n') + orderId + ': ' + r.reason); return; }
+    alert('✅ New AWB for ' + orderId + '\n\n' + r.courier + ' ' + r.awb + '\nCancelled: ' + r.old_awb +
+      '\n\nDownload the new label and throw the old one away.' +
+      (r.saved ? '' : '\n\n⚠️ The new AWB could not be saved on the order. Note it down and add it by hand.') +
+      (r.notified ? '' : '\n\n⚠️ The customer was not told: the message did not go out.'));
+  } catch (err) {
+    alert(started
+      ? '⚠️ No answer came back for ' + orderId + ' (' + err.message + ').\n\nThe old AWB may already be cancelled. Refresh and look at the order before pressing anything again.'
+      : 'AWB not changed:\n\n' + err.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = orig; }
+  }
+}
+
 // DTDC customer portal Bulk Upload sheet for the unshipped orders (admin-dtdc-upload.js).
 async function downloadDtdcUpload(btn) {
   const orig = btn ? btn.innerHTML : '';
@@ -27051,6 +27121,6 @@ function invOpenEditor(slug) {
 </script>
 <script src="/admin/payment-info.js?v=2"></script>
 <script src="/js/invoice.js?v=1"></script>
-<script src="/admin/order-panel.js?v=7"></script>
+<script src="/admin/order-panel.js?v=8"></script>
 </body>
 </html>

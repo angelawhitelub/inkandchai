@@ -103,8 +103,8 @@ function rtoNeverMoved(o) {
  * Conditional on the AWB still being the order's, so a re-book landing at the
  * same moment wins. Returns { outcome: 'reshipping' | 'raced' | 'failed', ... }.
  */
-async function reshipOrder(sb, o, { awb, now = new Date() } = {}) {
-  const next = unshippedStatus(o);
+async function reshipOrder(sb, o, { awb, status, now = new Date() } = {}) {
+  const next = status || unshippedStatus(o);
   const prev = prevAwbs(o.previous_tracking_ids);
   const patch = {
     tracking_id: null, courier_name: null, tracking_url: null, awb_assigned_at: null,
@@ -137,7 +137,8 @@ async function reshipOrder(sb, o, { awb, now = new Date() } = {}) {
 // reads the panel under the base number.
 
 const NP_DEAD = /cancel|void/i;
-const NP_SUFFIXES = ['', '-C', '-C1', '-C2', '-C3'];
+// NimbusPost's search is case-sensitive and hand re-pushes go in as '-c'.
+const NP_SUFFIXES = ['', '-C', '-C1', '-C2', '-C3', '-c', '-c1', '-c2', '-c3'];
 const NP_LOOKBACK_DAYS = 89;
 const npBase = (n) => String(n || '').trim().toUpperCase().replace(/-C\d{0,2}$/, '');
 
