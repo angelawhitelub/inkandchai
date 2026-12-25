@@ -33,7 +33,7 @@ function liveDeps() {
   };
 }
 
-exports.handler = async (event = {}, injected) => {
+async function handle(event = {}, injected) {
   if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: CORS, body: '' };
   if (event.httpMethod !== 'POST') return json(405, { error: 'Method Not Allowed' });
   const block = requireAdmin(event, CORS); if (block) return block;
@@ -65,6 +65,8 @@ exports.handler = async (event = {}, injected) => {
     console.error('[order-email]', e.message);
     return json(500, { error: e.message });
   }
-};
+}
 
-exports._test = { toHtml };
+// The Worker calls handler(event, context): never take that context for test deps.
+exports.handler = (event) => handle(event);
+exports._test = { handle, toHtml };

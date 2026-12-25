@@ -120,7 +120,7 @@ test('no email on Sunday, with nothing late, or when XpressBees does not answer;
 
 test('off without an address, and the job is registered everywhere it must be', async () => {
   delete process.env.XB_LATE_REPORT_TO;
-  const r = await job.handler({ headers: { 'x-cloudflare-cron': '30 5 * * *' } }, deps());
+  const r = await job._test.handle({ headers: { 'x-cloudflare-cron': '30 5 * * *' } }, deps());
   assert.match(r.body, /not set/);
   const root = path.join(__dirname, '../../..');
   const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
@@ -128,4 +128,8 @@ test('off without an address, and the job is registered everywhere it must be', 
   assert.match(read('wrangler.toml'), /"30 5 \* \* \*",/);
   const { ENABLED_JOBS } = await import('../../../worker/scheduled-jobs.mjs');
   assert.ok(ENABLED_JOBS.has('xb-late-report-scheduled'));
+});
+
+test('the Worker passes a context as second argument: it must not be used as the database', () => {
+  for (const f of ['../xb-late-report-scheduled', '../admin-order-email']) assert.equal(require(f).handler.length, 1, f);
 });

@@ -1,7 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert');
 process.env.ADMIN_SECRET = process.env.ADMIN_SECRET || 'test-secret-for-order-email';
-const { handler, _test } = require('../admin-order-email');
+const { _test } = require('../admin-order-email');
+const handler = _test.handle;
 const { buildRawMime } = require('./ses-send');
 
 const event = (body, key = process.env.ADMIN_SECRET) => ({ httpMethod: 'POST', path: '/.netlify/functions/admin-order-email', headers: { 'x-admin-key': key }, body: JSON.stringify(body) });

@@ -75,7 +75,7 @@ async function run(deps, { action, to, owner }) {
   return { ...numbers, sent: true, ok: true, copy: !!copy?.ok };
 }
 
-exports.handler = async (event = {}, injected) => {
+async function handle(event = {}, injected) {
   if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: CORS, body: '' };
   const fromCron = !!(event.headers && event.headers['x-cloudflare-cron']);
   if (!fromCron) { const block = requireAdmin(event, CORS); if (block) return block; }
@@ -98,6 +98,8 @@ exports.handler = async (event = {}, injected) => {
     console.error('[xb-late]', e);
     return json(500, { error: e.message });
   }
-};
+}
 
-exports._test = { run, firstName, address };
+// The Worker calls handler(event, context): never take that context for test deps.
+exports.handler = (event) => handle(event);
+exports._test = { handle, run, firstName, address };
