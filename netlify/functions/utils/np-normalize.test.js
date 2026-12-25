@@ -169,4 +169,11 @@ test('a two-character street gets the rest of the typed address back', async (t)
   const err = await buildOrder(order('5, South Delhi, Delhi, 110025')).then(() => null, (e) => e);
   assert.match(err.message, /only "5" before the city \(South Delhi\), with no street or area/);
   assert.equal(classifyXbError(err.message).kind, 'address');
+
+  // A price check saved by older code must not be booked after a fix.
+  const { quoteSig, buildRules } = require('../xpressbees-ship');
+  for (const part of ['MIN_STREET', 'cityHoldsStreet', 'collectable_amount']) assert.ok(buildRules().includes(part), part);
+  assert.match(String(quoteSig), /buildRules\(\)/);
+  assert.equal(quoteSig(order('a'), ''), quoteSig(order('a'), ''));
+  assert.notEqual(quoteSig(order('a'), ''), quoteSig(order('b'), ''));
 });

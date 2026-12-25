@@ -249,10 +249,21 @@ const QUOTE_STORE = 'xb-quote';
 const QUOTE_TTL_MS = 12 * 60 * 60 * 1000;
 const STICKY_FAILURES = new Set(['no_service', 'pincode', 'address', 'phone']);
 
+// The code that turns an order into a booking is part of the key too: a check
+// saved before a fix held the old payload, and the booking would have sent it
+// (street "13" again after the fix, IC-CW-20261215-AVJR4, 25 Dec 2026).
+let rulesText = '';
+function buildRules() {
+  const np = require('./utils/np-normalize');
+  rulesText = rulesText || [buildOrder, np.parseAddress, np.enrichAddress, np.cityHoldsStreet, np.normalizeIndianPhone, np.pickPincode,
+    sanitizeAddressText, sanitizeForCourier, classifyShipmentMoney, isReplacementOrder, booksToShip].map(String).join('\n');
+  return rulesText;
+}
+
 function quoteSig(order, suffix) {
   const fields = ['customer_address', 'customer_phone', 'customer_name', 'cart_items', 'refund_items', 'amount_paise',
     'advance_paid_paise', 'status', 'source', 'razorpay_payment_id'];
-  const raw = JSON.stringify([fields.map((f) => order[f] ?? null), suffix || '', pickupPincodeSafe(), 'surface05-air05']);
+  const raw = JSON.stringify([fields.map((f) => order[f] ?? null), suffix || '', pickupPincodeSafe(), 'surface05-air05', buildRules()]);
   return require('node:crypto').createHash('sha1').update(raw).digest('hex');
 }
 function pickupPincodeSafe() { try { return xb.pickupFromEnv().pincode; } catch { return ''; } }
@@ -737,4 +748,5 @@ module.exports.jobCall       = jobCall;
 module.exports.listCandidates = listCandidates;
 module.exports.reshipSuffix = reshipSuffix;
 module.exports.quoteSig      = quoteSig;
+module.exports.buildRules    = buildRules;
 module.exports.xbCouriers = xbCouriers;
