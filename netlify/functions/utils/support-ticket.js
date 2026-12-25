@@ -389,7 +389,7 @@ function ownerAdminUrl(t) { return `${SITE}/admin/#tickets/${encodeURIComponent(
 function ownerNewTicket(t, order) {
   const items = Array.isArray(order && order.cart_items)
     ? order.cart_items.filter((i) => i && i.title).map((i) => `${esc(i.title)} ×${esc(i.qty || 1)}`).join('<br/>') : '';
-  const paid = order && order.razorpay_payment_id ? 'Prepaid' : 'COD / unpaid';
+  const paid = order && (order.razorpay_payment_id || require('./replacement-order').isFreeReship(order)) ? 'Prepaid' : 'COD / unpaid';
   return {
     subject: `🎫 ${t.priority === 'high' ? '[HIGH] ' : ''}${subjectFor(t, 'new', 'New')} ticket ${t.ticket_no} — ${(CATEGORY_BY_ID[t.category] || {}).label || t.category}${isEnquiry(t) ? ` (${orderOf(t)})` : ''}`,
     html: shell(`New support ticket ${esc(t.ticket_no)}`, [

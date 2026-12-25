@@ -191,6 +191,9 @@ exports.handler = async (event) => {
     if (require('./utils/order-split').isSplitChild(order)) {
       return { statusCode: 409, headers: CORS, body: JSON.stringify({ error: 'This parcel is part of a bigger order we sent in separate parcels. To return a book from it, please message us on WhatsApp and we will arrange it.' }) };
     }
+    if (String(order.source || '').toLowerCase() === 'clone' && isReplacementOrder(order)) {
+      return { statusCode: 409, headers: CORS, body: JSON.stringify({ error: 'This parcel was sent again for books you paid for on an earlier order, so it cannot be returned from here. Please raise a support ticket and we will help you.' }) };
+    }
     if (isReplacementOrder(order)) {
       return { statusCode: 400, headers: CORS, body: JSON.stringify({ error: 'A free replacement order cannot be returned for a refund.' }) };
     }

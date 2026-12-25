@@ -156,8 +156,8 @@
   }
   const isReplacement = (o) => o.source === 'replacement' || /^IC-R-/i.test(String(o.razorpay_order_id || '')) || items(o).some((i) => i._replacement);
   function payKind(o) {
-    // Books sent again (free clone, split parcel): isFreeReship in utils/replacement-order.js.
-    if (['clone', 'split'].includes(String(o.source || '').toLowerCase()) && !(Number(o.amount_paise) > 0)) return 'free';
+    // Books sent again (free clone, split parcel, replacement): isFreeReship in utils/replacement-order.js.
+    if (!(Number(o.amount_paise) > 0) && (isReplacement(o) || String(o.status || '') === 'replacement_pending' || ['clone', 'split'].includes(String(o.source || '').toLowerCase()))) return 'free';
     if (isPartial(o)) return 'partial';
     const st = String(o.status || '').toLowerCase();
     const ps = String(o.payment_status || '').toLowerCase();

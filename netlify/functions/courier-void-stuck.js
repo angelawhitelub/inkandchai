@@ -45,7 +45,8 @@ const json = (statusCode, body) => ({ statusCode, headers: CORS, body: JSON.stri
 const MAX_ORDERS = 60;
 
 const isReplacement = (o) => String(o.source || '').toLowerCase() === 'replacement'
-  || /^IC-R-/i.test(String(o.razorpay_order_id || ''));
+  || /^IC-R-/i.test(String(o.razorpay_order_id || ''))
+  || require('./utils/replacement-order').isFreeReship(o);
 
 /** One order. deps: supabase, xbTrack, cancelCourier, recordCancel, cancelNimbus, cancelOrder, markCancelled, now */
 async function voidOne(deps, orderId, { dryRun, minAgeDays }) {

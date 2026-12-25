@@ -9196,12 +9196,17 @@ function orderMoneyBreakdownHtml(o, payInfo) {
 // honours the payment_status marker set when a prepaid order is created/paid.
 //   'partial'         → 10% paid, balance COD
 //   'online_paid'     → fully paid online (gateway id or payment_status 'paid')
-//   'free'            → books sent again (free clone, split parcel), nothing to collect
+//   'free'            → books sent again (free clone, split parcel, replacement), nothing to collect
 //   'prepaid_pending' → marked prepaid, payment not yet collected
 //   'cod'             → cash on delivery
 // Mirrors isFreeReship in netlify/functions/utils/replacement-order.js.
 function isFreeCopy(o) {
-  return ['clone', 'split'].includes(String(o?.source || '').toLowerCase()) && !(Number(o.amount_paise) > 0);
+  if (!o || Number(o.amount_paise) > 0) return false;
+  const cart = Array.isArray(o.cart_items) ? o.cart_items : [];
+  return ['clone', 'split', 'replacement'].includes(String(o.source || '').toLowerCase())
+    || String(o.status || '').toLowerCase() === 'replacement_pending'
+    || /^IC-R-/i.test(String(o.razorpay_order_id || ''))
+    || cart.some(i => i && i._replacement) || !!cart[0]?._split?.of;
 }
 function orderPayKind(o) {
   if (isFreeCopy(o)) return 'free';
@@ -18121,8 +18126,12 @@ function printLabels() {
     </style></head><body><div class="grid">
     ${filtered.map(o => {
       const items = itemsToShip(o);
-      const isCOD = o.status === 'cod_pending' || !o.razorpay_payment_id;
-      const total = o.amount_paise ? (o.amount_paise/100) : items.reduce((s,i)=>s+i.price*i.qty,0);
+      // What the courier takes at the door: never for books sent again or Pay
+      // Later, only the balance on partial COD (this label is stuck on the parcel).
+      const isFree = isFreeCopy(o);
+      const partial = isPartialOrder(o);
+      const isCOD = !isFree && orderPaymentMeta(o).mode !== 'pay_later' && (partial || o.status === 'cod_pending' || !o.razorpay_payment_id);
+      const total = partial ? orderPaymentBreakdown(o).balance : o.amount_paise ? (o.amount_paise/100) : items.reduce((s,i)=>s+i.price*i.qty,0);
       return `<div class="label">
         <div class="label-hdr">
           <div class="from"><b>Ink &amp; Chai</b><br/>2969, Kucha Mai Dass<br/>Sitaram Bazar, New Delhi 110006<br/>+91 92171 75546</div>
@@ -18136,7 +18145,7 @@ function printLabels() {
           <b>Contents (${items.reduce((s,i)=>s+(i.qty||0),0)} books):</b>
           ${items.map(i => `${esc(i.title||'').slice(0,50)} × ${i.qty}`).join('<br/>')}
         </div>
-        ${isCOD ? `<div class="pay">💰 COLLECT ₹${total.toLocaleString('en-IN')} CASH</div>` : `<div class="pay" style="background:#c8e6c9">✅ PREPAID — ₹${total.toLocaleString('en-IN')}</div>`}
+        ${isCOD ? `<div class="pay">💰 COLLECT ₹${total.toLocaleString('en-IN')} CASH</div>` : `<div class="pay" style="background:#c8e6c9">✅ PREPAID — ${isFree ? 'COLLECT NOTHING' : '₹' + total.toLocaleString('en-IN')}</div>`}
       </div>`;
     }).join('')}
     </div><script>window.onload=()=>window.print();<\/script></body></html>`;

@@ -27,21 +27,51 @@ test('which orders have nothing to collect', () => {
   assert.equal(isFreeReship(null), false);
 });
 
-test('every "no payment id = COD" reading leaves these orders out', () => {
-  let seen = 0;
+// `npm run deploy` runs this file first (package.json "guard"), so a new page or
+// message that guesses "no payment id, so COD" cannot go live. Fix it by asking
+// isFreeReship (server), isFreeCopy (admin) or isFreeCopyClient (My Orders)
+// first. List a line below only when it cannot be about a free copy.
+const FINE = [
+  ['netlify/functions/request-cancellation.js', /const payLabel = /, 'a missing id reads Prepaid here'],
+  ['netlify/functions/utils/not-picked-up.js', /return String\(original\.razorpay_payment_id/, 'the ORIGINAL order of a replacement'],
+  ['netlify/functions/utils/return-refund.js', /return order\?\.razorpay_payment_id \?/, 'request-return refuses free copies before it'],
+  ['netlify/functions/utils/rto-reship.js', /gatewayFor\(order\.razorpay_payment_id\)/, 'free copies leave one line earlier'],
+  ['netlify/functions/utils/stock-notice.js', /COD_OPEN\.includes\(status\)/, 'free copies leave at the top of cancelRoute'],
+  ['netlify/functions/utils/support-ticket-ai.js', /const paid = !!String\(order\.razorpay_payment_id/, 'cancelOption returns first for free copies'],
+  ['netlify/functions/woo-channel.js', /transaction_id: money\.isCOD/, 'money comes from classifyShipmentMoney'],
+  ['public/admin/index.html', /'Online \(Paid\)':/, 'the paid sheet of the Excel download, picks paid orders only'],
+  ['netlify/functions/phonepe-payment-sweep-background.js', /razorpay_payment_id\.is\.null/, 'a query, not wording'],
+];
+
+test('nowhere does "no payment id" mean COD without asking first', () => {
+  const ROOT = path.resolve(FN, '../..');
+  const files = [];
   const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).forEach((e) => {
     const p = path.join(dir, e.name);
-    if (e.isDirectory()) return e.name === 'node_modules' ? null : walk(p);
-    if (!/\.js$/.test(e.name) || /\.test\.js$/.test(e.name)) return null;
-    for (const m of read(p).matchAll(/(?:const|let)\s+isCOD\s*=\s*([^;]{0,500});/g)) {
-      if (!/!\w+\.razorpay_payment_id/.test(m[1])) continue;
-      seen += 1;
-      assert.match(m[1], /isFreeReship|!isFree\b/, `${path.relative(FN, p)} would tell a customer who owes nothing to pay cash`);
-    }
-    return null;
+    if (e.isDirectory()) { if (e.name !== 'node_modules') walk(p); } else if (/\.js$/.test(e.name) && !/\.test\.js$/.test(e.name)) files.push(p);
   });
-  walk(FN);
-  assert.ok(seen >= 7, `found ${seen}`);
+  [FN, path.join(PUB, 'js'), path.join(PUB, 'admin')].forEach(walk);
+  ['admin/index.html', 'track/index.html', 'review/index.html', 'support/index.html'].forEach((f) => files.push(path.join(PUB, f)));
+  const COD = /\bCOD\b|['"]cod['"]|cash on delivery|cash ready|\bisCOD\b/i;
+  const ASKED = /isFreeReship|isFreeCopy|!isFree\b|isReplacement\(order\)/;
+  const bad = [];
+  let seen = 0;
+  for (const p of files) {
+    if (!fs.existsSync(p)) continue;
+    const rel = path.relative(ROOT, p);
+    const L = read(p).split('\n');
+    L.forEach((line, i) => {
+      if (!/razorpay_payment_id/.test(line) || /^\s*(\/\/|\*|\/\*)/.test(line)) return;
+      if (!COD.test(L.slice(Math.max(0, i - 1), i + 2).join(' ').replace(/cod_pending|partial_cod\w*/g, ''))) return;
+      if (!/[!?]|===/.test(line)) return;
+      seen += 1;
+      if (ASKED.test(L.slice(Math.max(0, i - 3), i + 4).join(' '))) return;
+      if (FINE.some(([f, re]) => f === rel && re.test(line))) return;
+      bad.push(`${rel}:${i + 1}: ${line.trim().slice(0, 140)}`);
+    });
+  }
+  assert.ok(seen >= 12, `the scan still finds the readings (${seen})`);
+  assert.deepEqual(bad, [], 'these would call books that are already paid for COD');
 });
 
 test('out for delivery on WhatsApp: no cash asked for a free copy, still asked for COD', async () => {
@@ -89,6 +119,9 @@ test('My Orders and the admin read it as prepaid, a COD copy as COD', () => {
   assert.equal(kind(clone({ status: 'shipped' })), 'free');
   assert.equal(kind(cod()), 'cod');
   assert.equal(kind(cod({ status: 'confirmed' })), 'prepaid_pending');
+  assert.equal(kind(clone({ source: 'replacement', razorpay_order_id: 'IC-R-20261224-AB3CD', status: 'shipped' })), 'free');
+  const slip = admin.slice(admin.indexOf('function printLabels()'), admin.indexOf('COLLECT NOTHING', admin.indexOf('function printLabels()')));
+  assert.match(slip, /const isCOD = !isFree && /, 'the printed label never says COLLECT CASH on a free copy');
 });
 
 test('the ticket assistant is told it is prepaid', () => {

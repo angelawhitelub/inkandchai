@@ -73,13 +73,14 @@ function graceHours() {
 }
 
 const isReplacement = (o) => String(o.source || '').toLowerCase() === 'replacement'
-  || /^IC-R-/i.test(String(o.razorpay_order_id || ''));
+  || /^IC-R-/i.test(String(o.razorpay_order_id || ''))
+  || require('./replacement-order').isFreeReship(o);   // a free clone or split parcel: the customer is still owed the books
 
 const esc = (s) => String(s == null ? '' : s).replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
 
 function ownerHtml(order, awb, heading, lines) {
   const id = order.razorpay_order_id || order.id;
-  const paid = order.razorpay_payment_id ? `prepaid ₹${(Number(order.amount_paise || 0) / 100).toLocaleString('en-IN')}` : 'COD / unpaid';
+  const paid = order.razorpay_payment_id ? `prepaid ₹${(Number(order.amount_paise || 0) / 100).toLocaleString('en-IN')}` : isReplacement(order) ? 'sent again, nothing to collect' : 'COD / unpaid';
   return `
     <div style="font-family:Georgia,serif;max-width:600px;margin:0 auto;padding:24px;background:#0d0b08;color:#f0e8d8;">
       <h2 style="color:#e0a94a;font-weight:400;margin:0 0 12px;">${esc(heading)}</h2>
