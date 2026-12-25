@@ -52,7 +52,7 @@ function isPartialCod(order) {
 function quoteUnpickedCancel(order, now = Date.now(), { untilShipped = false, pickupPending = false, stockNotice = false, anyPayment = false } = {}) {
   const no = (reason) => ({ eligible: false, reason });
   if (!order) return no('not_found');
-  if (isReplacementOrder(order) || /^IC-R-/i.test(String(order.razorpay_order_id || ''))) return no('replacement');
+  if (isReplacementOrder(order) || require('./replacement-order').isFreeReship(order) || /^IC-R-/i.test(String(order.razorpay_order_id || ''))) return no('replacement');
   if (require('./order-split').splitChildren(order).length) return no('split');
   // Booked by hand with an international courier that sends us no scans, so
   // "not picked up" means nothing here (utils/international).

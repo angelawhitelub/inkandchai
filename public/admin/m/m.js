@@ -156,6 +156,8 @@
   }
   const isReplacement = (o) => o.source === 'replacement' || /^IC-R-/i.test(String(o.razorpay_order_id || '')) || items(o).some((i) => i._replacement);
   function payKind(o) {
+    // Books sent again (free clone, split parcel): isFreeReship in utils/replacement-order.js.
+    if (['clone', 'split'].includes(String(o.source || '').toLowerCase()) && !(Number(o.amount_paise) > 0)) return 'free';
     if (isPartial(o)) return 'partial';
     const st = String(o.status || '').toLowerCase();
     const ps = String(o.payment_status || '').toLowerCase();
@@ -175,12 +177,14 @@
     const kind = payKind(o);
     const full = paid || itemTotal;
     if (kind === 'online_paid') return { full, paid: paid || full, balance: 0 };
+    if (kind === 'free') return { full, paid: 0, balance: 0 };
     return { full, paid: 0, balance: full };
   }
   function payPill(o) {
     if (isReplacement(o)) return '<span class="pill green">Replacement</span>';
     if (window.adminPayment?.describe(o).pending) return '<span class="pill gold">Awaiting payment</span>';
     const k = payKind(o);
+    if (k === 'free') return '<span class="pill green">Prepaid</span>';
     if (k === 'partial') return '<span class="pill orange">10% + COD</span>';
     if (k === 'online_paid') return '<span class="pill green">Prepaid</span>';
     if (k === 'prepaid_pending') return '<span class="pill gold">Prepaid · awaiting</span>';

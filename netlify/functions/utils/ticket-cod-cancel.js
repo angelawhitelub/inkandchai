@@ -59,6 +59,7 @@ function eligible({ ticket, order, intent, text }) {
   if (!order) return { ok: false, why: 'no order' };
   const id = String(order.razorpay_order_id || '');
   if (/^IC-R-/i.test(id)) return { ok: false, why: 'replacement order' };
+  if (require('./replacement-order').isFreeReship(order)) return { ok: false, why: 'books sent again for free, not a COD order: needs a person' };
   const sameEmail = ticket.customer_email && order.customer_email
     && String(ticket.customer_email).trim().toLowerCase() === String(order.customer_email).trim().toLowerCase();
   const samePhone = last10(ticket.customer_phone).length === 10 && last10(ticket.customer_phone) === last10(order.customer_phone);

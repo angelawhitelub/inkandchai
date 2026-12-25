@@ -106,7 +106,7 @@ const orderId = (o) => String(o?.razorpay_order_id || o?.id || '').toUpperCase()
  */
 function cancelRoute(order, row, now = Date.now()) {
   if (!row) return { ok: false, reason: 'courier has it (picked up / moving)' };
-  if (row.replacement) return { ok: false, reason: 'replacement order' };
+  if (row.replacement || require('./replacement-order').isFreeReship(order)) return { ok: false, reason: 'replacement order' };
   if (row.courier_cancelled) return { ok: false, reason: 'courier voided the AWB' };
   if (order.cancellation_requested_at || order.late_cancel_at) return { ok: false, reason: 'cancellation already requested' };
   const q = quoteUnpickedCancel(order, now, { stockNotice: true });

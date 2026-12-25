@@ -38,6 +38,7 @@ function esc(v) {
 }
 
 function paidVia(o) {
+  if (require('./utils/replacement-order').isFreeReship(o)) return 'Sent again, nothing paid';
   if (!o.razorpay_payment_id) return 'COD';
   return require('./utils/cashfree').gatewayLabel(o);
 }

@@ -65,7 +65,8 @@ exports.handler = async (event) => {
   const payMeta    = cart.find(i => i && i._payment)?._payment || null;
   const isPartial  = order.status === 'partial_cod_pending' || payMeta?.mode === 'partial_cod';
   const balanceDue = isPartial ? Math.round(payMeta?.balance ?? 0) : 0;
-  const amtDisplay = isPartial && balanceDue > 0
+  const isFree     = require('./utils/replacement-order').isFreeReship(order);
+  const amtDisplay = isFree ? '₹0 (nothing to pay on delivery)' : isPartial && balanceDue > 0
     ? `₹${amount.toLocaleString('en-IN')} (10% advance) + ₹${balanceDue.toLocaleString('en-IN')} COD`
     : `₹${amount.toLocaleString('en-IN')}`;
   const bookList   = cart.map(i => i.title || i.name || '').filter(Boolean).join(', ').slice(0, 200) || 'your books';

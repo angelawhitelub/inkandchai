@@ -943,7 +943,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
 <link rel="stylesheet" href="/admin/payment-info.css?v=1">
 <link rel="stylesheet" href="/admin/ticket-guide.css?v=1">
 <script src="/admin/ticket-guide.js?v=1" defer></script>
-<script src="/admin/workspace.js?v=4" defer></script>
+<script src="/admin/workspace.js?v=5" defer></script>
 <script src="/admin/image-viewer.js?v=1" defer></script>
 <script>
 (function () {
@@ -9136,6 +9136,7 @@ function orderPaymentBreakdown(o) {
   const kind = orderPayKind(o);
   const full = paid || itemTotal;
   if (kind === 'online_paid') return { full, paid: paid || full, balance: 0, method: 'Online' };
+  if (kind === 'free') return { full, paid: 0, balance: 0, method: 'Prepaid' };
   if (kind === 'prepaid_pending') return { full, paid: 0, balance: full, method: 'Prepaid (awaiting)' };
   return { full, paid: 0, balance: full, method: 'Cash on Delivery' };
 }
@@ -9195,9 +9196,15 @@ function orderMoneyBreakdownHtml(o, payInfo) {
 // honours the payment_status marker set when a prepaid order is created/paid.
 //   'partial'         → 10% paid, balance COD
 //   'online_paid'     → fully paid online (gateway id or payment_status 'paid')
+//   'free'            → books sent again (free clone, split parcel), nothing to collect
 //   'prepaid_pending' → marked prepaid, payment not yet collected
 //   'cod'             → cash on delivery
+// Mirrors isFreeReship in netlify/functions/utils/replacement-order.js.
+function isFreeCopy(o) {
+  return ['clone', 'split'].includes(String(o?.source || '').toLowerCase()) && !(Number(o.amount_paise) > 0);
+}
 function orderPayKind(o) {
+  if (isFreeCopy(o)) return 'free';
   if (isPartialOrder(o)) return 'partial';
   const status = String(o?.status || '').toLowerCase();
   const ps     = String(o?.payment_status || '').toLowerCase();
@@ -10335,9 +10342,9 @@ function _drawTable() {
       </td>
       <td data-label="Payment">
         <div class="method-badge" style="color:${isReplacement ? 'var(--green)' : payKind === 'cod' ? 'var(--orange)' : payKind === 'prepaid_pending' ? 'var(--gold)' : 'var(--green)'};">
-          ${isReplacement ? '💳 Prepaid replacement' : partial ? '💰 10% + COD' : payKind === 'online_paid' ? '💳 Online' : payKind === 'prepaid_pending' ? '💳 Prepaid · awaiting' : '🚚 COD'}
+          ${isReplacement ? '💳 Prepaid replacement' : payKind === 'free' ? '💳 Prepaid · nothing to collect' : partial ? '💰 10% + COD' : payKind === 'online_paid' ? '💳 Online' : payKind === 'prepaid_pending' ? '💳 Prepaid · awaiting' : '🚚 COD'}
         </div>
-        ${!partial && !isReplacement ? `<button onclick="togglePaymentType('${esc(o.id)}','${payKind === 'cod' ? 'prepaid' : 'cod'}', this)" title="Switch this order's payment type"
+        ${!partial && !isReplacement && payKind !== 'free' ? `<button onclick="togglePaymentType('${esc(o.id)}','${payKind === 'cod' ? 'prepaid' : 'cod'}', this)" title="Switch this order's payment type"
           style="margin-top:0.4rem;background:none;border:1px solid var(--border);color:var(--cream-dim);padding:0.2rem 0.5rem;font-size:0.52rem;letter-spacing:0.1em;text-transform:uppercase;cursor:pointer;font-family:'Manrope',sans-serif;">
           ${payKind === 'cod' ? '→ 💳 Mark Prepaid' : '→ 🚚 Mark COD'}
         </button>` : ''}
@@ -18181,6 +18188,7 @@ function picklistDocHtml(orders) {
 
     const payLine = isReplacement
       ? '<span class="pay green">FREE REPLACEMENT — COLLECT NOTHING</span>'
+      : payKind === 'free' ? '<span class="pay green">PREPAID — COLLECT NOTHING</span>'
       : partial
         ? `<span class="pay amber">PARTIAL COD — COLLECT ₹${money(breakdown.balance)} (₹${money(breakdown.paid)} already paid)</span>`
         : payKind === 'cod'
@@ -26883,7 +26891,7 @@ function invOpenEditor(slug) {
   }, 250);
 }
 </script>
-<script src="/admin/payment-info.js?v=1"></script>
-<script src="/admin/order-panel.js?v=5"></script>
+<script src="/admin/payment-info.js?v=2"></script>
+<script src="/admin/order-panel.js?v=6"></script>
 </body>
 </html>

@@ -274,7 +274,7 @@
     var items = Array.isArray(o.cart_items) ? o.cart_items : [];
     var phone = String(o.customer_phone || '').replace(/\D/g, '');
     var wa = phone.length === 10 ? '91' + phone : phone;
-    var payWord = rep ? (Number(o.amount_paise) ? 'Replacement' : 'Free replacement') : window.adminPayment?.describe(o).pending ? 'Awaiting payment' : kind === 'partial' ? '10% paid + COD' : kind === 'online_paid' ? 'Paid online' : kind === 'prepaid_pending' ? 'Prepaid, awaiting payment' : 'Cash on delivery';
+    var payWord = rep ? (Number(o.amount_paise) ? 'Replacement' : 'Free replacement') : kind === 'free' ? 'Prepaid, nothing to collect' : window.adminPayment?.describe(o).pending ? 'Awaiting payment' : kind === 'partial' ? '10% paid + COD' : kind === 'online_paid' ? 'Paid online' : kind === 'prepaid_pending' ? 'Prepaid, awaiting payment' : 'Cash on delivery';
     var moved = ['delivered', 'shipped', 'out_for_delivery', 'rto', 'undelivered'].indexOf(st) >= 0;
     var may = staffCan;   // the owner's tick boxes for this login
     var noCancel = cancelBlock(o) || (o.razorpay_payment_id && !may('refunds') ? 'Paid online: cancelling sends the money back, and your login cannot issue refunds' : '');

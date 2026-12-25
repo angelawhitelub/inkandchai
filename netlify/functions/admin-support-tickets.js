@@ -136,7 +136,7 @@ async function detail(deps, id, now) {
     events: Team.foldNames(events).map((e) => ({ ...e, attachments: (e.attachments || []).map((a) => ({ name: a.name, type: a.type, size: a.size, index: (ticket.evidence || []).findIndex((x) => x.key === a.key) })) })),
     order: order ? {
       ...AI.orderSummary(order, now),
-      amount: Math.round((Number(order.amount_paise) || 0) / 100), prepaid: !!order.razorpay_payment_id, refund_state: order.refund_state || null,
+      amount: Math.round((Number(order.amount_paise) || 0) / 100), prepaid: !!order.razorpay_payment_id || require('./utils/replacement-order').isFreeReship(order), refund_state: order.refund_state || null,
       items: (Array.isArray(order.cart_items) ? order.cart_items : []).filter((i) => i && i.title).map((i) => ({ title: i.title, qty: i.qty || 1 })),
     } : null,
     suggestion,

@@ -15,8 +15,8 @@ function renderInvoice(order) {
   let html = '';
   const window = { open: () => ({ document: { write: (h) => { html = h; }, close() {} } }) };
   // eslint-disable-next-line no-new-func
-  new Function('window', 'escHtml', 'splitInfoClient', 'isReplacementOrderClient', 'alert', 'document', src.slice(start, end))(
-    window, (s) => String(s ?? ''), () => ({}), () => false, (m) => { throw new Error(m); }, {},
+  new Function('window', 'escHtml', 'splitInfoClient', 'isReplacementOrderClient', 'isFreeCopyClient', 'alert', 'document', src.slice(start, end))(
+    window, (s) => String(s ?? ''), () => ({}), () => false, () => false, (m) => { throw new Error(m); }, {},
   );
   window.iacDownloadInvoice(order);
   return html;

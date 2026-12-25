@@ -132,7 +132,8 @@ exports.handler = async (event) => {
     const items = require('./utils/customer-lines').customerLines(data.cart_items || []);
     const meta = Array.isArray(items) ? items[0]?._payment : null;
     const isPartial = meta?.mode === 'partial_cod' || data.status === 'partial_cod_pending';
-    const isCOD = (isPartial || !data.razorpay_payment_id) && !require('./utils/pay-later-kind').isPayLater(data);
+    const isFree = require('./utils/replacement-order').isFreeReship(data);
+    const isCOD = (isPartial || !data.razorpay_payment_id) && !isFree && !require('./utils/pay-later-kind').isPayLater(data);
     const paidNow = data.amount_paise ? (data.amount_paise / 100) : null;
     const total = isPartial ? (Number(meta?.full_total) || ((paidNow || 0) + (Number(meta?.balance) || 0))) : paidNow;
 
@@ -153,7 +154,7 @@ exports.handler = async (event) => {
           total,
           paid_now:        paidNow,
           balance_due:     isPartial ? Number(meta?.balance) || 0 : 0,
-          payment_method:  isPartial ? 'partial_cod' : (isCOD ? 'cod' : 'online'),
+          payment_method:  isFree ? 'free' : isPartial ? 'partial_cod' : (isCOD ? 'cod' : 'online'),
           // Whether the missing-book form must collect a refund UPI ID.
           // Deliberately NOT derived from payment_method above: that one is the
           // loose "no payment id" reading, used to label the total, while

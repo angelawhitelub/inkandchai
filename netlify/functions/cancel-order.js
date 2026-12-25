@@ -245,6 +245,13 @@ exports.handler = async (event) => {
     if (splitBlock) return { statusCode: 409, headers: CORS, body: JSON.stringify({ error: splitBlock, reason: 'split_order' }) };
   }
 
+  // Books sent again, nothing paid on this row: cancelling here would look like
+  // a COD cancel and quietly leave a customer who has paid with neither the
+  // books nor the money. A person settles it.
+  if (require('./utils/replacement-order').isFreeReship(order)) {
+    return { statusCode: 409, headers: CORS, body: JSON.stringify({ reason: 'free_reship', error: 'We are sending these books again at no charge, so there is nothing to pay on delivery. If you no longer want them, please message us on WhatsApp and we will settle it with you.' }) };
+  }
+
   const status = String(order.status || '').toLowerCase();
   const partialCod = isPartialCod(order);
 

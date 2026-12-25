@@ -35,4 +35,15 @@ function isReplacementOrder(order, items) {
   return Array.isArray(cart) && (cart.some(item => item && item._replacement) || !!(cart[0] && cart[0]._split && cart[0]._split.of));
 }
 
-module.exports = { isReplacementOrder };
+/**
+ * Books sent again (replacement, clone, split parcel) with nothing to collect.
+ * Such an order has no payment id of its own, so "no payment id = COD" is wrong
+ * for it: on 25 Dec 2026 a customer who had paid saw his clone as "COD order"
+ * with a Cancel button, and the shipped email would have asked him for the
+ * price in cash. Everything that words the payment for a customer asks this.
+ */
+function isFreeReship(order) {
+  return isReplacementOrder(order) && !(Number(order.amount_paise) > 0);
+}
+
+module.exports = { isReplacementOrder, isFreeReship };

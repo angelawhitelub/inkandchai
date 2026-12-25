@@ -1810,6 +1810,7 @@ window.IACClaimEvidence = {
     // invoice is wrong in both directions.
     const payLabel = (isReplacementOrderClient(o) && !(Number(o.amount_paise || 0) > 0))
       ? 'Free Replacement (No Charge)'
+      : isFreeCopyClient(o) ? 'Prepaid (No Charge on This Parcel)'
       : payMethod;
 
     const rows = items.map((i, idx) => `
@@ -2012,6 +2013,15 @@ window.IACClaimEvidence = {
     return Array.isArray(cart) && cart.some(i => i && i._replacement);
   }
 
+  // Books sent again with nothing to collect: a copy the shop made of an order
+  // (admin-clone-order) or a split parcel. Mirrors isFreeReship in
+  // netlify/functions/utils/replacement-order.js. The row has no payment id of
+  // its own, which used to read as "COD order" with a Cancel button.
+  function isFreeCopyClient(order) {
+    return ['clone', 'split'].includes(String((order && order.source) || '').toLowerCase())
+      && !(Number(order.amount_paise || 0) > 0);
+  }
+
   function cancelOrderBlock(order) {
     const status = String(order.status || '').toLowerCase();
 
@@ -2038,6 +2048,14 @@ window.IACClaimEvidence = {
       <div style="margin-top:0.9rem;padding-top:0.9rem;border-top:1px solid rgba(201,168,76,0.08);">
         <div style="font-size:0.6rem;color:#a09080;line-height:1.5;">
           Free replacement · nothing to pay on delivery
+        </div>
+      </div>`;
+    }
+    if (isFreeCopyClient(order)) {
+      return `
+      <div style="margin-top:0.9rem;padding-top:0.9rem;border-top:1px solid rgba(201,168,76,0.08);">
+        <div style="font-size:0.6rem;color:#a09080;line-height:1.5;">
+          Prepaid · nothing to pay on delivery
         </div>
       </div>`;
     }

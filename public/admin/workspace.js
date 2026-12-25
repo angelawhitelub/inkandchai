@@ -83,7 +83,7 @@
     const replacement = o.source === 'replacement' || /^IC-R-/i.test(ref) || items.some(i => i?._replacement);
     const route = window.adminPayment?.describe(o);
     const payment = replacement ? 'Replacement' : route?.pending ? 'Awaiting payment'
-      : ({cod:'COD', online_paid:route?.gateway || 'Online', partial:route?.gateway ? route.gateway + ' + COD' : 'Partial COD', prepaid_pending:'Awaiting payment'})[orderPayKind(o)];
+      : ({cod:'COD', online_paid:route?.gateway || 'Online', partial:route?.gateway ? route.gateway + ' + COD' : 'Partial COD', prepaid_pending:'Awaiting payment', free:'Prepaid'})[orderPayKind(o)];
     const status = hasOpenCancelRequest(o) ? 'cancel_requested' : isDeliveryFailed(o) ? 'delivery_failed' :
       isInTransit(o) ? 'in_transit' : o.status || 'pending';
     const text = status.replace(/_/g,' ').replace(/^./, c => c.toUpperCase()).replace(/\bcod\b/i, 'COD');

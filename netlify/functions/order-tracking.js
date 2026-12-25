@@ -161,7 +161,8 @@ async function sendOFDNotification(order) {
   const items     = Array.isArray(order.cart_items) ? order.cart_items : [];
   const bookTitle = items[0]?.title || 'your book';
   const isCOD     = (['cod_pending', 'partial_cod_pending'].includes(order.status) ||
-                    !order.razorpay_payment_id) && !require('./utils/pay-later-kind').isPayLater(order);
+                    !order.razorpay_payment_id) && !require('./utils/pay-later-kind').isPayLater(order)
+                    && !require('./utils/replacement-order').isFreeReship(order);
   const total     = order.amount_paise
     ? `₹${(order.amount_paise / 100).toLocaleString('en-IN')}`
     : '';

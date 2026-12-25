@@ -19,6 +19,7 @@ window.adminPayment = (() => {
   }
 
   function html(order, kind, esc) {
+    if (kind === 'free') return '';   // books sent again: no payment of its own to show
     const { gateway, label, ref, pending } = describe(order);
     if (!gateway && !ref && !pending && kind === 'cod') return '';
     const awaiting = pending || kind === 'prepaid_pending';

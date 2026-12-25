@@ -437,7 +437,8 @@ function renderOrder(o) {
     <div class="r-section">
       <div class="r-section-h">Order Items</div>
       <div class="r-items">${items}</div>
-      ${o.total ? `<div class="r-total"><span class="r-total-label">${o.payment_method === 'cod' ? 'Cash on Delivery' : 'Total Paid'}</span><span class="r-total-amt">₹${o.total.toLocaleString('en-IN')}</span></div>` : ''}
+      ${o.payment_method === 'free' ? '<div class="r-total"><span class="r-total-label">Prepaid, to pay on delivery</span><span class="r-total-amt">₹0</span></div>'
+        : o.total ? `<div class="r-total"><span class="r-total-label">${o.payment_method === 'cod' ? 'Cash on Delivery' : 'Total Paid'}</span><span class="r-total-amt">₹${o.total.toLocaleString('en-IN')}</span></div>` : ''}
     </div>
     ${reportBlockHtml(o)}
     <div class="r-section" style="font-size:0.78rem;line-height:1.7;">Something wrong with this order? <a href="/support/?order=${encodeURIComponent(o.order_id || document.getElementById('oid').value.trim())}" style="color:var(--gold);">Raise a support ticket →</a></div>`;

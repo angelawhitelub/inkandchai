@@ -26,7 +26,7 @@ const FRESH_SCAN_MS = 3 * DAY;
 // Never answered automatically, whatever the model says.
 const NEVER_AUTO = new Set(['damaged_wrong', 'missing_item', 'refund_payment', 'return_replace', 'bulk_order', 'book_request']);
 
-const ORDER_COLUMNS = 'razorpay_order_id,status,created_at,courier_name,tracking_id,tracking_url,last_courier_status,last_courier_status_at,shipped_at,delivered_at,amount_paise,razorpay_payment_id,cart_items,refund_state,shipment_moved_at';
+const ORDER_COLUMNS = 'razorpay_order_id,status,created_at,courier_name,tracking_id,tracking_url,last_courier_status,last_courier_status_at,shipped_at,delivered_at,amount_paise,razorpay_payment_id,cart_items,refund_state,shipment_moved_at,source';
 
 const fmtDay = (v) => (v ? new Date(v).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' }) : '');
 const isRto = (s) => /\brto\b|return(ed)?\s*to\s*origin|rt-?dl|returning/i.test(String(s || ''));
@@ -147,6 +147,7 @@ const MY_ORDERS = 'https://inkandchai.in/?orders=1';
  * booked yet has cancel-order's own button.
  */
 function cancelOption(order, now = Date.now()) {
+  if (require('./replacement-order').isFreeReship(order)) return null;   // nothing paid on it, not COD: a person settles it
   const U = require('./unpicked-cancel');
   let uc = U.quoteUnpickedCancel(order, now);
   if (!uc.eligible) {
@@ -228,7 +229,7 @@ function factsText(order, now = Date.now()) {
   return [
     `Order: ${order.razorpay_order_id}`,
     `Ordered: ${fmtDay(order.created_at)} (${Math.floor((now - new Date(order.created_at).getTime()) / DAY)} days ago)`,
-    `Payment: ${order.razorpay_payment_id ? 'prepaid' : 'cash on delivery'}`,
+    `Payment: ${require('./replacement-order').isFreeReship(order) ? 'prepaid (books sent again, nothing to pay on delivery)' : order.razorpay_payment_id ? 'prepaid' : 'cash on delivery'}`,
     `Stage now: ${st.label}`,
     order.tracking_id ? `Courier: ${order.courier_name || ''} AWB ${order.tracking_id}; track: ${trackUrl(order)}` : 'Not handed to a courier yet.',
     order.refund_state ? `Refund: ${order.refund_state}` : '',

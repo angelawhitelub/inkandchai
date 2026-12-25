@@ -868,7 +868,8 @@ function noReturnLine(order) {
 
 function formatOrderContext(order, displayId, hold) {
   const id = displayId || order.razorpay_order_id || '—';
-  const amt = order.amount_paise ? `₹${botRupees(order.amount_paise)}` : '—';
+  const amt = require('./utils/replacement-order').isFreeReship(order) ? '₹0 (prepaid: books sent again, nothing to pay on delivery, not COD)'
+    : order.amount_paise ? `₹${botRupees(order.amount_paise)}` : '—';
   const date = order.created_at
     ? new Date(order.created_at).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' })
     : '—';
