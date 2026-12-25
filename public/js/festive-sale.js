@@ -295,3 +295,137 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
 })();
+
+// Christmas at Ink & Chai. Decoration only, independent of the sale above.
+(function christmas() {
+  'use strict';
+  const start = Date.parse('2026-12-24T00:00:00+05:30');
+  const end = Date.parse('2027-01-01T00:00:00+05:30');
+  const active = () => Date.now() >= start && Date.now() < end;
+  const path = location.pathname;
+  const home = path === '/' || path === '/index.html';
+  if (!active() || /^\/(admin|checkout|cart|pay|payment|refund-upi|track|support|order-help|review|account|orders|login|thank-you)(\/|$)/i.test(path)) return;
+  const root = document.documentElement;
+  if (root.classList.contains('iac-noel')) return;
+  const nav = document.querySelector('body > nav:not(.mob-nav), body > header');
+  if (!nav || !nav.querySelector('a.nav-logo,a.logo')) return;
+
+  // A sprig above the wordmark fits without taking space from the search box.
+  const holly = encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 42 26">
+    <path fill="#206445" d="M21 21 Q17 12 12 13 Q14 8 7 7 Q10 4 3 0 Q13 4 16 1 Q15 6 22 6 Q19 10 24 14Z"/>
+    <path fill="#39845a" d="M21 20 Q25 15 24 11 Q30 13 31 6 Q35 9 42 5 Q37 11 40 15 Q34 14 34 21 Q28 18 27 23Z"/>
+    <path stroke="#dfbf6b" d="M20 18 9 5m15 14 12-8"/>
+    <g stroke="#762128" stroke-width=".6" fill="#c42731"><circle cx="17" cy="20" r="4.1"/><circle cx="22.5" cy="16.2" r="4"/><circle cx="24" cy="21.6" r="4"/></g>
+    <path stroke="#fff1c8" stroke-linecap="round" d="m15 19 1-1m4.5-2.5 1-1m.5 6 1-1"/>
+  </svg>`);
+  const style = document.createElement('style');
+  style.textContent = `
+    html.iac-noel { --pine:#164d3c; --berry:#932332; --fir:#124535; }
+    html.iac-noel:not([data-theme=light]):not(.iac-light) { --pine:#b9dbc1; --berry:#f2a49b; }
+    html.iac-noel body > .promo { background:#8e1e2d!important; color:#fff8e8!important; }
+    html.iac-noel body > .promo strong {color:inherit!important}
+    html.iac-noel body :is(a.nav-logo,a.logo) {color:var(--pine)!important; position:relative}
+    html.iac-noel body :is(a.nav-logo,a.logo)::after {
+      content:""; position:absolute; width:.96em; height:.62em; top:-.34em; right:-.46em;
+      pointer-events:none; background:url("data:image/svg+xml,${holly}") center/contain no-repeat;
+    }
+    html.iac-noel body .nav-cart-wrap .btn-nav,
+    html.iac-noel body .iac-new { background:var(--fir)!important; border-color:var(--fir)!important; color:#fff6df!important }
+    html.iac-noel body .iac-off { background:#952032!important; color:#fff9e9!important }
+    html.iac-noel body :is(.section-title,.shelf-title) { color:var(--pine)!important }
+    html.iac-noel body :is(.section-title,.shelf-title) em { color:var(--berry)!important }
+    html.iac-noel body .home-merch-block:first-child {padding-top:clamp(6px,1vw,14px)!important}
+    html.iac-noel body .home-merch-heading .btn-ghost {color:var(--pine)!important}
+    html.iac-noel body footer {background:#0b342b!important}
+    html.iac-noel body .noel-greeting {
+      position:relative; isolation:isolate; overflow:hidden; text-align:center;
+      background:#0a342b; color:#fff2d8; display:flex; align-items:center; justify-content:center;
+      font:500 16px/1.25 var(--t-display,Georgia,serif); letter-spacing:.015em;
+    }
+    .noel-greeting .noel-star {color:#ffcf73; font-size:13px; margin:0 14px}
+    html.iac-noel body .noel-ribbon {padding:6px;font-size:18px!important; box-shadow:inset 0 -1px #bd9357}
+    .noel-scene {
+      --art:url("/images/christmas-bookshop.webp");
+      height:clamp(192px,20vw,400px);
+      background:#08291f var(--art) center / 129% 100% no-repeat!important;
+    }
+    .noel-scene::before,.noel-scene::after {
+      content:""; position:absolute; inset:0 auto 0 0; width:50%; z-index:-1;
+      background:var(--art) left center/auto 100% no-repeat;
+      mask-image:linear-gradient(to right,black 56%,transparent 77%);
+    }
+    .noel-scene::after {
+      left:auto; right:0; background-position:right center;
+      mask-image:linear-gradient(to left,black 56%,transparent 77%);
+    }
+    .noel-letter {margin-bottom:2.7%; text-shadow:0 2px 10px #001a14}
+    html.iac-noel body .noel-heading,html.iac-noel body .noel-heading i,html.iac-noel body .noel-ribbon {
+      font-family:var(--t-display,Georgia,serif)!important;
+    }
+    .noel-heading {font-size:clamp(48px,6.25vw,116px); line-height:1.05; font-weight:600; letter-spacing:-.035em}
+    .noel-heading i {color:#ffda8c; font-family:inherit; font-weight:500; font-style:italic}
+    .noel-signature {
+      font:500 clamp(11px,.88vw,17px)/1.5 var(--t-sans,system-ui,sans-serif);
+      color:#fae9c6; letter-spacing:.27em; text-transform:uppercase; margin:12px auto 0;
+      display:flex; align-items:center; justify-content:center; gap:14px;
+    }
+    .noel-signature::before,.noel-signature::after {content:"";width:42px;height:1px;background:#dfbc70}
+    .noel-flourish {display:block; margin:0 auto .5vw; color:#ffda8c; width:clamp(64px,6.5vw,118px);height:auto}
+    .noel-snow {
+      position:absolute; inset:-140px -45px 0; pointer-events:none; z-index:-1;
+      background:radial-gradient(circle at 18px 22px,#fff9 1.2px,transparent 2px) 0 0/136px 105px,
+        radial-gradient(circle at 82px 64px,#ffecc7aa 1px,transparent 1.8px) 0 0/213px 86px,
+        radial-gradient(circle at 50px 83px,#fff9 1.6px,transparent 2.5px) 0 0/279px 135px;
+    }
+    @media (prefers-reduced-motion:no-preference) {
+      .noel-snow {animation:noel-drift 4.8s ease-out forwards}
+      @keyframes noel-drift {to {transform:translate(28px,124px)}}
+    }
+    @media(max-width:950px){
+      .noel-scene {--art:url("/images/christmas-bookshop-small.webp");height:24vw}
+      .noel-heading {font-size:5.85vw}
+      .noel-letter {margin-bottom:3%}
+      .noel-signature {margin-top:7px;font-size:10px}
+    }
+    @media(max-width:700px){
+      .noel-scene {height:38vw;background-size:100% 100%!important}
+      .noel-scene::before,.noel-scene::after {display:none}
+      .noel-heading {font-size:8.2vw;line-height:.95}
+      .noel-heading i {display:block}
+      .noel-flourish {width:13vw;margin-bottom:1vw}
+      .noel-letter {margin:0 4vw 4vw 0}
+      .noel-signature {margin-top:2.1vw;font-size:2.1vw;letter-spacing:.16em}
+      .noel-signature::before,.noel-signature::after {display:none}
+      html.iac-noel body .noel-ribbon {font-size:16px!important}
+    }
+  `;
+  const greeting = document.createElement('div');
+  greeting.className = 'noel-greeting ' + (home ? 'noel-scene' : 'noel-ribbon');
+  const star = '<span class="noel-star" aria-hidden="true">✦</span>';
+  greeting.innerHTML = home ? `
+    <div class="noel-snow" aria-hidden="true"></div>
+    <div class="noel-letter">
+      <svg class="noel-flourish" viewBox="0 0 100 30" fill="currentColor" aria-hidden="true">
+        <path d="M50 0Q51 14 63 15Q51 16 50 30Q49 16 37 15Q49 14 50 0M26 8Q27 14 32 15Q27 16 26 22Q25 16 20 15Q25 14 26 8M74 8Q75 14 80 15Q75 16 74 22Q73 16 68 15Q73 14 74 8"/>
+        <circle cx="8" cy="15" r="1.4"/><circle cx="92" cy="15" r="1.4"/>
+      </svg>
+      <div class="noel-heading">Merry <i>Christmas</i></div>
+      <div class="noel-signature">From Ink &amp; Chai</div>
+    </div>` : star + 'Merry Christmas from Ink &amp; Chai' + star;
+  document.head.append(style);
+  root.classList.add('iac-noel');
+  nav.after(greeting);
+
+  function expire() {
+    if (active()) return;
+    root.classList.remove('iac-noel');
+    style.remove();
+    greeting.remove();
+    clearTimeout(timer);
+    window.removeEventListener('pageshow', expire);
+    document.removeEventListener('visibilitychange', expire);
+  }
+  const timer = setTimeout(expire, Math.max(0, end - Date.now()));
+  window.addEventListener('pageshow', expire);
+  document.addEventListener('visibilitychange', expire);
+})();
