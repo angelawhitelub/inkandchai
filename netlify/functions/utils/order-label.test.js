@@ -65,7 +65,25 @@ test('a shipped AWB label from shipment.xpressbees.com is accepted', async () =>
   d.ucpFetch = async () => ({ httpStatus: 200, data: { status: true, data: 'https://shipment.xpressbees.com/assets/x.pdf' } });
   assert.ok((await ep.xpressBeesLabel('143449611592728', d)).pdf);
   d.ucpFetch = async () => ({ httpStatus: 200, data: { status: true, data: 'https://evil.example.com/xpressbees.com/x.pdf' } });
-  assert.equal((await ep.xpressBeesLabel('143449611592728', d)).notFound, true);
+  await assert.rejects(ep.xpressBeesLabel('143449611592728', d), /new web address \(evil\.example\.com\)/);
+});
+
+test("XpressBees' own Amazon bucket is accepted, a look-alike bucket is not (25 Dec 2026)", async () => {
+  const bytes = await pdfWith(['152489860439264']);
+  const d = deps(bytes);
+  let fetched = 0;
+  const get = d.fetch;
+  d.fetch = async (...a) => { fetched += 1; return get(...a); };
+  const from = (url) => { d.ucpFetch = async () => ({ httpStatus: 200, data: { status: true, data: url } }); return ep.xpressBeesLabel('152489860439264', d); };
+  assert.ok((await from('https://xb-ucp-files.s3.ap-south-1.amazonaws.com/labels/x.pdf?X-Amz-Algorithm=AWS4')).pdf);
+  fetched = 0;
+  for (const url of [
+    'https://other.s3.ap-south-1.amazonaws.com/labels/x.pdf',
+    'https://xb-ucp-files.s3.ap-south-1.amazonaws.com.evil.example/x.pdf',
+    'https://evil-xb-ucp-files.s3.ap-south-1.amazonaws.com/x.pdf',
+    'http://xb-ucp-files.s3.ap-south-1.amazonaws.com/x.pdf',
+  ]) await assert.rejects(from(url), (e) => e.code === 'NEW_LABEL_HOST' && !/no label/i.test(e.message));
+  assert.equal(fetched, 0, 'nothing is downloaded from an address that is not trusted');
 });
 
 // ── NimbusPost Partner API ──────────────────────────────────────────────────

@@ -136,7 +136,7 @@ async function xpressBeesLabel(awb, deps = {}) {
     bytes = await xbLabels.lib.labelPdf(call, [awb], deps.fetch || fetch);
   } catch (e) {
     // A refused login is a real failure; anything else means XpressBees has no label for it.
-    if (/refused the API login/.test(String(e.message))) throw e;
+    if (/refused the API login/.test(String(e.message)) || e.code === 'NEW_LABEL_HOST') throw e;
     const reason = String(e.message || e).slice(0, 200);
     // XpressBees not answering is not "no label": say so, so the admin offers a retry.
     if (/timed out|login failed|HTTP 5\d\d|fetch failed|network/i.test(reason)) return { notFound: true, unavailable: true, reason };
@@ -214,7 +214,7 @@ async function bulkLabels(list, deps = {}) {
       try {
         bytes = await xbLabels.lib.labelPdf(call, awbs, fetchImpl, { returnShort: true, ...(deps.xbWaits ? { waits: deps.xbWaits } : {}) });
       } catch (e) {
-        if (/refused the API login/.test(String(e.message))) throw e;
+        if (/refused the API login/.test(String(e.message)) || e.code === 'NEW_LABEL_HOST') throw e;
         console.warn('[order-label bulk] XpressBees batch', e.message);
       }
       const shown = bytes ? await shownAwbs(bytes, awbs) : new Set();

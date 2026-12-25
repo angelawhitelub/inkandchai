@@ -74,8 +74,10 @@ const PARALLEL = 1;
 // then the batch is asked for once more with the same waits.
 const SETTLE_WAITS = [1500, 3000, 5000, 8000];
 // Labels of shipments not yet picked up come from the panel's S3 (xbees.in);
-// already-shipped ones from shipment.xpressbees.com/assets.
-const LABEL_HOST = /^https:\/\/([\w-]+\.)*(xbees\.in|xpressbees\.com)\//;
+// already-shipped ones from shipment.xpressbees.com/assets. Since Dec 2026 also
+// from XpressBees' own Amazon bucket. Anyone can open a bucket there, so only
+// that exact name is trusted, never amazonaws.com as a whole.
+const LABEL_HOST = /^https:\/\/(([\w-]+\.)*(xbees\.in|xpressbees\.com)|xb-ucp-files\.s3\.ap-south-1\.amazonaws\.com)\//;
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -210,6 +212,10 @@ async function labelPdf(call, awbs, fetchImpl = fetch, { waits = SETTLE_WAITS, a
   for (let ask = 0; ask < asks; ask++) {
     const out = await call('/ship/assets/label', { method: 'POST', body: { awbs: awbs.join(',') }, ms: 60000 });
     const url = out.data?.data;
+    if (out.httpStatus === 200 && out.data?.status === true && /^https?:\/\//.test(String(url)) && !LABEL_HOST.test(url)) {
+      // A label exists, but at an address we do not know: never report that as "no label".
+      throw Object.assign(new XbError(`XpressBees sent the label from a new web address (${new URL(url).host}) that the site does not trust yet. The label exists: download it from the XpressBees panel, and have this address added.`, 502), { code: 'NEW_LABEL_HOST' });
+    }
     if (out.httpStatus !== 200 || out.data?.status !== true || typeof url !== 'string' || !LABEL_HOST.test(url)) {
       throw new XbError(`XpressBees label download failed (HTTP ${out.httpStatus}): ${out.data?.message || out.raw}`, 502);
     }

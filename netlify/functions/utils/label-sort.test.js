@@ -392,7 +392,7 @@ test('asks for labels 50 AWBs at a time and refuses a label URL off the XpressBe
   const orig = evil.ucpFetch;
   evil.ucpFetch = async (p, o) => (p === '/ship/assets/label'
     ? { httpStatus: 200, data: { status: true, data: 'https://evil.example/x.pdf' } } : orig(p, o));
-  await assert.rejects(endpoint.run({}, { ...evil, fetch: async () => assert.fail('must not fetch') }), /label download failed/);
+  await assert.rejects(endpoint.run({}, { ...evil, fetch: async () => assert.fail('must not fetch') }), (e) => e.code === 'NEW_LABEL_HOST' && /evil\.example/.test(e.message));
 });
 
 // ── WhatsApp send to the packing team ───────────────────────────────────────
