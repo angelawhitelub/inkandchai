@@ -271,3 +271,33 @@ test('scripts and styles are served from cache while revalidating', async () => 
   assert.match(second.response.body, /^network:/, 'served from cache');
   assert.equal(sw.fetched.length, 1, 'and refreshed in the background');
 });
+
+test('one-time admin refresh preserves the URL and skips updated tabs, frames, shopping and checkout', async t => {
+  // The generator drops this temporary bridge after the rollout.
+  if (!fs.readFileSync(SW_PATH, 'utf8').includes('iac-admin-revision')) return t.skip('Migration retired');
+  const sw = loadWorker();
+  const moved = [];
+  const tabs = ['/admin/?desktop=1#orders', '/admin/m/#/care/tickets', '/admin/#new', '/', '/checkout/', '/pay/test', '/admin/pick/', '/admin/#frame'].map((path, id) => ({
+    id, url: ORIGIN + path, frameType: path.endsWith('#frame') ? 'nested' : 'top-level',
+    postMessage(_, [port]) { if (path.endsWith('#new')) port.ack(); },
+    async navigate(url) { moved.push(url); },
+  }));
+  sw.context.self.clients.matchAll = async () => tabs;
+  sw.context.self.clients.get = async id => tabs[id];
+  sw.context.MessageChannel = class {
+    constructor() {
+      this.port1 = { close() {} };
+      this.port2 = { ack: () => this.port1.onmessage({ data: 1 }) };
+    }
+  };
+  sw.context.setTimeout = fn => queueMicrotask(fn);
+  sw.context.Date = class extends Date { static now() { return Date.parse('2026-12-25T01:00:00Z'); } };
+  await sw.dispatch('activate');
+  assert.deepEqual(moved.sort(), [
+    ORIGIN + '/admin/?desktop=1&__adminRefresh=1#orders',
+    ORIGIN + '/admin/m/?__adminRefresh=1#/care/tickets',
+  ]);
+  sw.context.Date = class extends Date { static now() { return Date.parse('2026-12-28T00:00:00Z'); } };
+  await sw.dispatch('activate');
+  assert.equal(moved.length, 2);
+});

@@ -46,3 +46,7 @@
 /*
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
+
+# Admin HTML and its scripts must be fresh on every navigation.
+/admin/*
+  Cache-Control: private, no-store

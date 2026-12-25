@@ -12412,7 +12412,7 @@ const IMAGE_LIMIT = 150;
 // would be worse than no copy: the admin panel, anything in the payment path,
 // and every function endpoint. Returning undefined from fetch() leaves these
 // entirely to the browser.
-const NEVER = /^\/(admin|checkout|refund-upi|\.netlify)(\/|$)/;
+const NEVER = /^\/(admin|checkout|pay|refund-upi|\.netlify)(\/|$)/;
 
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
@@ -12527,6 +12527,35 @@ _sw_precache = [
 _sw_body = _SW_JS.replace("__PRECACHE__", json.dumps(_sw_precache))
 _sw_version = hashlib.md5(_sw_body.encode()).hexdigest()[:12]
 _sw_body = _sw_body.replace("__VERSION__", _sw_version)
+# Temporary compatibility for already-open admin tabs. Leave the shop cache keys alone.
+if datetime.utcnow() < datetime(2026, 12, 27):
+    _sw_body += r"""
+// One-time transition for admin tabs loaded before refresh.js existed.
+// Do not intercept their requests or wait for navigation inside activate.
+self.addEventListener('activate', event => {
+  if (Date.now() >= Date.parse('2026-12-27T00:00:00Z') || !self.clients.matchAll) return;
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    await Promise.allSettled(windows.map(async client => {
+      const url = new URL(client.url);
+      if (client.frameType !== 'top-level' || url.origin !== self.location.origin ||
+          !/^\/admin\/(?:m\/)?(?:index\.html)?$/.test(url.pathname) || url.searchParams.has('__adminRefresh')) return;
+      const channel = new MessageChannel();
+      const updated = await new Promise(resolve => {
+        channel.port1.onmessage = event => resolve(event.data >= 1);
+        setTimeout(() => resolve(false), 2500);
+        client.postMessage('iac-admin-revision', [channel.port2]);
+      });
+      channel.port1.close();
+      if (updated) return;
+      const current = await self.clients.get(client.id);
+      if (!current || current.url !== client.url) return;
+      url.searchParams.set('__adminRefresh', '1');
+      current.navigate(url.href).catch(() => {});
+    }));
+  })().catch(() => {}));
+});
+"""
 (_shell_public / "sw.js").write_text(_sw_body, encoding="utf-8")
 
 # Registration. Deliberately not in the app-shell bundle: that script is skipped

@@ -113,3 +113,29 @@ self.addEventListener('fetch', event => {
   if (kind === 'image') { event.respondWith(image(request)); return; }
   if (kind === 'style' || kind === 'script' || kind === 'font') { event.respondWith(asset(request)); }
 });
+
+// One-time transition for admin tabs loaded before refresh.js existed.
+// Do not intercept their requests or wait for navigation inside activate.
+self.addEventListener('activate', event => {
+  if (Date.now() >= Date.parse('2026-12-27T00:00:00Z') || !self.clients.matchAll) return;
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    await Promise.allSettled(windows.map(async client => {
+      const url = new URL(client.url);
+      if (client.frameType !== 'top-level' || url.origin !== self.location.origin ||
+          !/^\/admin\/(?:m\/)?(?:index\.html)?$/.test(url.pathname) || url.searchParams.has('__adminRefresh')) return;
+      const channel = new MessageChannel();
+      const updated = await new Promise(resolve => {
+        channel.port1.onmessage = event => resolve(event.data >= 1);
+        setTimeout(() => resolve(false), 2500);
+        client.postMessage('iac-admin-revision', [channel.port2]);
+      });
+      channel.port1.close();
+      if (updated) return;
+      const current = await self.clients.get(client.id);
+      if (!current || current.url !== client.url) return;
+      url.searchParams.set('__adminRefresh', '1');
+      current.navigate(url.href).catch(() => {});
+    }));
+  })().catch(() => {}));
+});
