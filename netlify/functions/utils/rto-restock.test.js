@@ -119,7 +119,7 @@ test('more than 1,500 returns in the window: each is added once, however often i
   assert.equal(Object.keys((await store.get('warehouse:rto-returns')).orders).length, 2000);
 });
 
-test('a return the log lost is remembered, not added again; one that came during downtime is added', async () => {
+test('first run on the old log: a return it lost is remembered, not added again; one that came during downtime is added', async () => {
   const now = Date.parse('2026-12-26T14:00:00Z');
   const log = { orders: {}, checked: {}, baseline_at: '2026-11-29T21:00:00Z', updated_at: '2026-12-26T13:00:00Z' };
   const rows = [
@@ -136,6 +136,12 @@ test('a return the log lost is remembered, not added again; one that came during
   assert.ok(orders['IC-OLD01'].stocked_at);
   assert.equal(orders['IC-BASE1'].stocked_at, null);
   assert.equal(orders['IC-BASE1'].baseline, true);
+
+  // From then on the log alone decides: a return the courier dates hours back is still new to us.
+  const late = order('IC-LATE1', { rto_back_at: '2026-12-26T04:00:00Z' });
+  const n = await restock.run({ ...quiet, supabase: fakeDb([...rows, late]), store, now: now + 3600e3 });
+  assert.deepEqual(n.added.map((a) => a.order_id), ['IC-LATE1']);
+  assert.deepEqual(n.remembered, []);
 
   const down = memStore({ 'warehouse:rto-returns': { ...log, updated_at: '2026-12-20T00:00:00Z' } });
   const d = await restock.run({ ...quiet, supabase: fakeDb([order('IC-GAP01', { rto_back_at: '2026-12-22T00:00:00Z' })]), store: down, now });

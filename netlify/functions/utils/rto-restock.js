@@ -25,9 +25,10 @@
  * "Once" depends on the log remembering every order the query can still
  * return, so entries are dropped by AGE (past the DAYS window), never by count:
  * until 26 Dec 2026 only the newest 1,500 were kept, ~500 older returns were
- * forgotten every hour and their books added again each time. As a second
- * guard, a return stamped well before the last run but missing from the log
- * was handled then: it is written back into the log and adds nothing.
+ * forgotten every hour and their books added again each time. The first run
+ * on such an old log (no kept_since) writes the forgotten returns back without
+ * adding their books. Only that run may judge by rto_back_at: courier-status-sync
+ * stamps the courier's own time, which can be hours before anything here saw it.
  *
  * A return that came back damaged, or without our book in it, is marked bad
  * (markBad): its books come off the shelf and are never added again.
@@ -42,7 +43,6 @@ const DAYS = 60;
 const RECHECK_MS = 3 * 3600e3;
 const MAX_XB = 100;
 const KEEP_DAYS = DAYS + 5;             // an entry outlives its order's place in the query
-const HANDLED_MS = 3 * 3600e3;          // stamped this long before the last run = that run saw it
 const BAD = { damaged: 'Damaged', missing: 'Our book was not inside' };
 
 /** Pure: the books of an RTO parcel, for the shelf. */
@@ -136,8 +136,8 @@ async function run(deps) {
       entry.bad = known.bad;
       out.bad.push(entry.order_id);
     } else if (baseline) out.baseline_recorded.push(entry.order_id);
-    else if (stamped && lastRun && stamped < lastRun - HANDLED_MS) {
-      // An earlier run already dealt with it and the log lost it: remember, add nothing.
+    else if (!log.kept_since && stamped && stamped <= lastRun) {
+      // An earlier run dealt with it and the old log lost it: remember, add nothing.
       entry.back_seen_at = new Date(stamped).toISOString();
       entry.baseline = stamped <= startedAt + 5 * 60e3;
       if (!entry.baseline && books.length) entry.stocked_at = entry.back_seen_at;
@@ -171,7 +171,7 @@ async function run(deps) {
     latest.orders[id] = e;
   }
   if (inv) await store.setJSON(KEY_INV, { items: inv, updated_at: at });
-  await store.setJSON(KEY_LOG, prune({ ...latest, checked: log.checked, baseline_at: log.baseline_at || at, updated_at: at }, now));
+  await store.setJSON(KEY_LOG, prune({ ...latest, checked: log.checked, baseline_at: log.baseline_at || at, kept_since: log.kept_since || at, updated_at: at }, now));
   return out;
 }
 
