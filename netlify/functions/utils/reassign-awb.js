@@ -4,16 +4,21 @@
  * A new AWB for one booked order, from the same courier (owner, 25 Dec 2026:
  * "add a reassign awb feature in admin panel for a particular order which will
  * do these things 1. cancel the current awb 2. ship with the same courier and
- * assign different awb").
+ * assign different awb"). 26 Dec 2026: "add feature to select different
+ * courier": the check lists every service that takes the parcel, with its
+ * price, and the admin picks one. No pick = the same courier, as before.
  *
- *   plan()  reads only. Says whether it can be done, on which service and at
+ *   plan()  reads only. Says whether it can be done, on which services and at
  *           what price. Everything that could stop the second booking (pincode,
  *           price, wallet, address, holds, a second live booking) is checked
  *           HERE, while the old AWB is still alive.
- *   run()   plan() again, then: cancel the old AWB with whoever booked it, move
- *           the order to Unshipped with that AWB filed in previous_tracking_ids
- *           (utils/courier-reship, same as a courier cancel), book the same
- *           courier, save the new AWB, send the customer the new number.
+ *   run()   plan() again for the picked service, then: cancel the old AWB with
+ *           whoever booked it, move the order to Unshipped with that AWB filed
+ *           in previous_tracking_ids (utils/courier-reship, same as a courier
+ *           cancel), book the pick, save the new AWB, send the customer the
+ *           new number. Only the picked service is tried; the one exception is
+ *           XpressBees Surface, which goes on Air when Surface is full (owner's
+ *           order, 24 Dec).
  *
  * If the booking is refused after the cancel, the order stays in Unshipped, so
  * the Ship buttons and the 9 PM run still pick it up. Nothing is lost.
@@ -22,6 +27,7 @@
  * cancelled number stays reserved there). NimbusPost: its order is cancelled
  * for good and pushed again under a free "-C" number, so the new label carries
  * the address and amount as they are now, not as they were at the first push.
+ * Either can follow the other: the old AWB is always cancelled where it was made.
  */
 
 const { reshipOrder, unshippedStatus, prevAwbs, prevAwbsText } = require('./courier-reship');
@@ -74,7 +80,37 @@ function sameCourier(available, shipment, storedName) {
 
 const no = (reason, extra) => ({ ok: false, reason, ...extra });
 
-async function planXpressbees(ctx) {
+/** Pure: a service name that says it is for more than 0.5 kg. Owner, 22 Dec 2026: 0.5 kg services only. */
+function tooHeavy(name) {
+  const m = /(\d+(?:\.\d+)?)\s*k\.?\s*g/i.exec(String(name || ''));
+  return !!m && Number(m[1]) > 0.5;
+}
+
+/**
+ * Pure: what NimbusPost offers for this parcel. The owner's five first, in his
+ * order, then the rest by price (`more`). The one it is booked with now is
+ * marked `same`, and is there even when it is a heavier service.
+ */
+function nimbusChoices(available, same, usual) {
+  const list = (available || []).filter((c) => c && c.courierId);
+  const id = (c) => String(c.id);
+  const first = usual(list);
+  const have = new Set(first.map(id));
+  const more = list
+    // XpressBees through NimbusPost would look like our own XpressBees booking.
+    .filter((c) => !have.has(String(c.courierId)) && !tooHeavy(c.courierName) && !/xpress/i.test(c.courierName || ''))
+    .map((c) => { const n = Number(c.result && c.result.totalPaise); return { key: 'more', id: c.courierId, name: c.courierName, paise: Number.isFinite(n) ? n : null, more: true }; })
+    .sort((x, y) => (x.paise == null ? 1e12 : x.paise) - (y.paise == null ? 1e12 : y.paise));
+  const all = [...first, ...more];
+  if (!same) return all;
+  const hit = all.find((c) => id(c) === id(same));
+  if (hit) { hit.same = true; delete hit.more; return all; }
+  return [{ ...same, same: true }, ...all];
+}
+
+// ── What each side offers. { ok, options:[{key, via, courier, price, same?, more?}], wallet, collect, pincode } ──
+
+async function quoteXpressbees(ctx, from) {
   const { order, next, deps } = ctx;
   const xb = deps.xb || require('./xpressbees');
   const ship = deps.xbShip || require('../xpressbees-ship');
@@ -85,63 +121,99 @@ async function planXpressbees(ctx) {
     paymentType: p.payment_type, orderAmount: p.order_amount,
     weight: p.package_weight, length: p.package_length, breadth: p.package_breadth, height: p.package_height,
   });
-  const c = ship.xbCouriers(quotes)[0];
-  if (!c) return no(`XpressBees does not serve pincode ${built._meta.pincode} right now.`);
+  let list = [];
+  try { list = ship.xbCouriers(quotes); } catch { /* offers only heavier services here */ }
+  if (!list.length) return no(`XpressBees has no 0.5 kg service for pincode ${built._meta.pincode} right now.`);
   const wallet = await (deps.xbWallet || (async () => {
     const call = require('../admin-xpressbees-labels').lib.makeCaller({});
     return require('./xpressbees-wallet').balance(call);
   }))().catch(() => null);
+  const same = from.via !== 'xpressbees' ? null
+    : list.find((c) => squash(c.name) === squash(order.courier_name)) || list[0];
   return {
-    ok: true, via: 'xpressbees', courier: c.name, price: rs(c.total_charges), wallet: rs(wallet),
-    collect: Number(built._meta.collectable) || 0, pincode: String(built._meta.pincode), was: order.courier_name || 'XpressBees',
+    ok: true, wallet: rs(wallet), collect: Number(built._meta.collectable) || 0, pincode: String(built._meta.pincode),
+    options: list.map((c) => ({ key: `xb:${c.id}`, via: 'xpressbees', courier: c.name, price: rs(c.total_charges), ...(c === same ? { same: true } : {}), pick: { id: c.id } })),
   };
 }
 
-async function planNimbus(ctx) {
-  const { order, next, id, awb, deps } = ctx;
-  const v2 = require('./nimbuspost-v2');
-  const npAuto = deps.npAuto || require('./np-auto-ship');
-  if (!deps.pushOrder && !process.env.NIMBUSPOST_API_KEY) return no('The NimbusPost push key is missing.');
-  const list = deps.listOrders || v2.listOrders;
-  const call = ctx.call || (ctx.call = deps.call || v2.makeV2Caller());
+const nimbusCall = (ctx) => ctx.call || (ctx.call = ctx.deps.call || require('./nimbuspost-v2').makeV2Caller());
+const nimbusCancel = (deps) => deps.cancelNimbus || require('./nimbuspost-order-cancel').cancelNimbusOrderForGood;
+const leftAlready = (moving) => `NimbusPost says a parcel for this order has already left: ${moving.map((x) => `${x.awb || x.order_number} (${String(x.status).replace(/_/g, ' ')})`).join(', ')}.`;
+
+/** Can NimbusPost take back the AWB the order has now? Reads only. */
+async function releaseNimbus(ctx) {
+  const { order, id, awb, deps } = ctx;
+  const list = deps.listOrders || require('./nimbuspost-v2').listOrders;
   const same = (a) => String(a || '').trim().toUpperCase() === awb.toUpperCase();
-  const row = (await list(call, { awb, order_status: 'all' }, { max: 20, pageSize: 20 })).find((r) => same(r && r.shipment && r.shipment.awb));
+  const row = (await list(nimbusCall(ctx), { awb, order_status: 'all' }, { max: 20, pageSize: 20 })).find((r) => same(r && r.shipment && r.shipment.awb));
   if (!row) return no(`NimbusPost does not know AWB ${awb} (${order.courier_name || 'unknown courier'}), so it can not be cancelled from here. Cancel it in that courier's panel.`);
 
-  const cancel = deps.cancelNimbus || require('./nimbuspost-order-cancel').cancelNimbusOrderForGood;
-  const dry = await cancel({ orderNumber: id, awb, dryRun: true });
+  const dry = await nimbusCancel(deps)({ orderNumber: id, awb, dryRun: true });
   if (!dry.handled) return no(dry.error || 'NimbusPost could not be read. Try again in a minute.');
-  if (dry.moving.length) return no(`NimbusPost says a parcel for this order has already left: ${dry.moving.map((x) => `${x.awb || x.order_number} (${String(x.status).replace(/_/g, ' ')})`).join(', ')}.`);
+  if (dry.moving.length) return no(leftAlready(dry.moving));
   if (!(dry.would_cancel || []).some((x) => same(x.awb))) return no(`NimbusPost will not cancel AWB ${awb}.`);
+  return {
+    ok: true, via: 'nimbuspost', row, was: (row.shipment && row.shipment.courier_name) || order.courier_name || 'This courier',
+    others: (dry.would_cancel || []).filter((x) => x.awb && !same(x.awb)).map((x) => x.awb),
+  };
+}
+
+async function quoteNimbus(ctx, from) {
+  const { order, next, id, deps } = ctx;
+  const npAuto = deps.npAuto || require('./np-auto-ship');
+  if (!deps.pushOrder && !process.env.NIMBUSPOST_API_KEY) return no('The NimbusPost push key is missing.');
+  const list = deps.listOrders || require('./nimbuspost-v2').listOrders;
+  const call = nimbusCall(ctx);
+
+  // Booked with XpressBees, but a copy may be waiting in NimbusPost too: it goes
+  // before the new push, or the order would be there twice.
+  let stale = false;
+  if (from.via !== 'nimbuspost') {
+    const dry = await nimbusCancel(deps)({ orderNumber: id, dryRun: true });
+    if (!dry.handled && !/not found/i.test(dry.error || '')) return no(dry.error || 'NimbusPost could not be read.');
+    if (dry.moving.length) return no(leftAlready(dry.moving));
+    const booked = (dry.would_cancel || []).filter((x) => x.awb).map((x) => x.awb);
+    if (booked.length) return no(`NimbusPost also has this order booked as AWB ${booked.join(', ')}. Cancel that one first.`);
+    stale = (dry.would_cancel || []).length > 0;
+  }
 
   const numbers = npAuto.NUMBERS.map((s) => id + s);
   const taken = new Set((await list(call, { order_number: numbers.join(','), order_status: 'all' }, { max: 50, pageSize: 50 }))
     .map((r) => String((r && r.order_number) || '').trim().toUpperCase()));
-  const suffix = NP_SUFFIXES.find((s) => !taken.has((id + s).toUpperCase()));
-  if (!suffix) return no('This order has been booked in NimbusPost too many times already. Book it by hand in the panel.');
+  const suffix = [...(from.via === 'nimbuspost' ? [] : ['']), ...NP_SUFFIXES].find((s) => !taken.has((id + s).toUpperCase()));
+  if (suffix === undefined) return no('This order has been booked in NimbusPost too many times already. Book it by hand in the panel.');
 
   const payload = await (deps.buildPayload || require('../nimbuspost-order-push').buildPayload)(next);
+  // Priced as it will be pushed: today's address, amount and weight.
   const slim = {
-    ...npAuto.slimNp(row), pin: String(payload.pincode), value: Number(payload.amount) || 500,
+    ...npAuto.slimNp({}), pin: String(payload.pincode), value: Number(payload.amount) || 500,
     pay: /pre/i.test(payload.payment_method) ? 'prepaid' : 'cod',
+    ...(payload.weight ? { g: payload.weight, l: payload.length, w: payload.breadth, h: payload.height } : {}),
   };
   const pickup = await (deps.pickupPincode || npAuto.pickupPincode)(call);
-  const [q] = await npAuto.quoteChunk(call, [slim], { pickup }, { sleep: deps.sleep, rank: (avail) => sameCourier(avail, row.shipment, order.courier_name) });
-  const name = (row.shipment && row.shipment.courier_name) || order.courier_name || 'This courier';
-  if (!q.couriers) return no(q.none ? `${name} does not serve pincode ${slim.pin} right now, so the same courier can not take it again.` : `NimbusPost gave no price: ${q.error}`);
-  const c = q.couriers[0];
+  const rank = (avail) => nimbusChoices(avail, from.row ? sameCourier(avail, from.row.shipment, order.courier_name)[0] : null, npAuto.rankCouriers);
+  const [q] = await npAuto.quoteChunk(call, [slim], { pickup }, { sleep: deps.sleep, rank });
+  if (!q.couriers) return no(q.none ? `NimbusPost has no courier for pincode ${slim.pin} right now.` : `NimbusPost gave no price: ${q.error}`);
   const wallet = await npAuto.walletBalance(call).catch(() => null);
-  const others = (dry.would_cancel || []).filter((x) => x.awb && !same(x.awb)).map((x) => x.awb);
   return {
-    ok: true, via: 'nimbuspost', courier: c.name, price: c.paise == null ? null : rs((c.paise / 100) * (1 + npAuto.GST)), wallet: rs(wallet),
-    collect: slim.pay === 'cod' ? slim.value : 0, pincode: slim.pin, was: name,
-    ...(others.length ? { also_cancels: others } : {}),
-    np: { suffix, pick: c },
+    ok: true, wallet: rs(wallet), collect: slim.pay === 'cod' ? slim.value : 0, pincode: slim.pin, np: { suffix, stale },
+    options: q.couriers.map((c) => ({
+      key: `np:${c.id}`, via: 'nimbuspost', courier: c.name, price: c.paise == null ? null : rs((c.paise / 100) * (1 + npAuto.GST)),
+      ...(c.same ? { same: true } : {}), ...(c.more ? { more: true } : {}), pick: { key: c.key, id: c.id, name: c.name, paise: c.paise },
+    })),
   };
 }
 
-/** Everything that must hold before the old AWB is touched. Reads only. */
-async function plan(sb, order, deps = {}) {
+const QUOTE = { xpressbees: quoteXpressbees, nimbuspost: quoteNimbus };
+const PANEL = { xpressbees: 'XpressBees', nimbuspost: 'NimbusPost' };
+const COURIER_KEY = /^(xb|np):[\w-]{1,60}$/;
+
+/**
+ * Everything that must hold before the old AWB is touched. Reads only.
+ * `courier`: the key of the picked service ('xb:…' / 'np:…'); none = the same
+ * courier. `all`: price both sides and return every service as `options`.
+ */
+async function plan(sb, order, deps = {}, { courier = '', all = false } = {}) {
   const id = idOf(order);
   const awb = String(order.tracking_id || '').trim();
   const stop = refusal(order);
@@ -161,28 +233,45 @@ async function plan(sb, order, deps = {}) {
   if (block) return no(`It would not be booked again: ${block.reason}.`);
 
   const ctx = { order, next, id, awb, deps };
-  let p;
-  try { p = await (via === 'xpressbees' ? planXpressbees : planNimbus)(ctx); }
-  catch (e) { return no(String(e.message || e).slice(0, 300)); }
-  if (!p.ok) return p;
-  if (p.wallet != null && p.price != null && p.wallet < p.price) {
-    return no(`The ${via === 'xpressbees' ? 'XpressBees' : 'NimbusPost'} wallet has ₹${p.wallet} and the new booking costs about ₹${p.price}. Recharge it first.`);
+  const read = async (fn, ...args) => { try { return await fn(ctx, ...args); } catch (e) { return no(String(e.message || e).slice(0, 300)); } };
+  // XpressBees itself just said "waiting"; NimbusPost has its own say.
+  const from = via === 'xpressbees' ? { ok: true, via, was: order.courier_name || 'XpressBees', others: [] } : await read(releaseNimbus);
+  if (!from.ok) return from;
+
+  const sides = all ? ['xpressbees', 'nimbuspost'] : [courier ? (courier.startsWith('xb:') ? 'xpressbees' : 'nimbuspost') : via];
+  const quotes = await Promise.all(sides.map((side) => read(QUOTE[side], from)));
+  const options = quotes.flatMap((q) => (q.ok ? q.options.map((o) => ({ ...o, wallet: q.wallet, short: q.wallet != null && o.price != null && q.wallet < o.price })) : []));
+  const notes = quotes.filter((q) => !q.ok).map((q) => q.reason);
+  const o = options.find((x) => (courier ? x.key === courier : x.same));
+
+  const base = {
+    ok: true, order_id: id, awb, live: live.status, was: from.was, from: via,
+    ...(from.others.length ? { also_cancels: from.others } : {}), next, call: ctx.call,
+  };
+  if (all) {
+    if (!options.length) return no(notes.join(' ') || 'No courier takes this parcel right now.');
+    const q = quotes.find((x) => x.ok);
+    return { ...base, options, notes, collect: q.collect, pincode: q.pincode, ...(o ? { via: o.via, courier: o.courier, price: o.price, wallet: o.wallet } : {}) };
   }
-  return { ...p, order_id: id, awb, live: live.status, next, call: ctx.call };
+  const q = quotes[0];
+  if (!q.ok) return q;
+  if (!o) return no(courier ? `That courier does not take pincode ${q.pincode} any more. Open Reassign AWB again to see who does.` : `${from.was} does not serve pincode ${q.pincode} right now, so the same courier can not take it again.`);
+  if (o.short) return no(`The ${PANEL[o.via]} wallet has ₹${o.wallet} and the new booking costs about ₹${o.price}. Recharge it first.`);
+  return { ...base, via: o.via, courier: o.courier, price: o.price, wallet: o.wallet, collect: q.collect, pincode: q.pincode, pick: o.pick, np: q.np };
 }
 
 /** What the admin screen may see of a plan. */
 function publicPlan(p) {
   if (!p.ok) return { ok: false, reason: p.reason };
-  const { next, call, np, ...rest } = p;
-  return rest;
+  const { next, call, np, pick, options, ...rest } = p;
+  return { ...rest, ...(options ? { options: options.map(({ pick: _p, ...o }) => o) } : {}) };
 }
 
 async function bookXpressbees(sb, p, deps) {
   const ship = deps.xbShip || require('../xpressbees-ship');
   require('./booking-guard').resetPanelCache();
   // The guard ran in plan(); the panel can still show the old booking for a minute.
-  const out = await ship.processOrders([p.order_id], { supabase: sb, force: true, bookingGuard: () => null });
+  const out = await ship.processOrders([p.order_id], { supabase: sb, force: true, bookingGuard: () => null, first_courier: p.pick.id });
   const b = out.booked[0];
   if (b) return { awb: String(b.awb), courier: b.courier_name, price: rs(b.courier_charges), saved: b.db_updated !== false, notified: !!(b.notified && (b.notified.whatsapp || b.notified.email)) };
   const f = out.failed[0] || out.skipped[0] || {};
@@ -204,7 +293,7 @@ async function bookNimbus(sb, p, deps) {
     row = rows.find((r) => r && r.order_id && String(r.status_tab || '').toLowerCase() === 'new' && !(r.shipment && r.shipment.awb)) || null;
   }
   if (!row) return { error: 'NimbusPost has not listed the new order yet. Use "Ship via NimbusPost" in a minute' };
-  const out = await npAuto.bookChunk({ call: p.call, supabase: sb }, [{ ...npAuto.slimNp(row), order_id: p.order_id, couriers: [p.np.pick] }], deps);
+  const out = await npAuto.bookChunk({ call: p.call, supabase: sb }, [{ ...npAuto.slimNp(row), order_id: p.order_id, couriers: [p.pick] }], deps);
   const b = out.booked[0];
   if (b) return { awb: b.awb, courier: b.courier, price: b.price, saved: b.saved, notified: b.notified };
   return { error: (out.failed[0] && out.failed[0].error) || 'NimbusPost gave no reason' };
@@ -213,21 +302,26 @@ async function bookNimbus(sb, p, deps) {
 /**
  * Cancel and book again. `awb` is the AWB the admin saw: anything else on the
  * order now means it changed (or the button was pressed twice), and it stops.
+ * `courier` is the key of the service picked from plan()'s options.
  * { ok, changed, old_awb, awb, courier, ... } -- changed: the old AWB is gone.
  */
-async function run(sb, order, { awb } = {}, deps = {}) {
+async function run(sb, order, { awb, courier } = {}, deps = {}) {
   const now = String(order.tracking_id || '').trim();
   if (awb && now !== String(awb).trim()) return { ok: false, changed: false, reason: `This order now has ${now ? `AWB ${now}` : 'no AWB'}, not ${awb}. Open it again to see the latest.` };
-  const p = await plan(sb, order, deps);
+  const p = await plan(sb, order, deps, { courier });
   if (!p.ok) return { ok: false, changed: false, reason: p.reason };
 
+  if (p.np && p.np.stale) {
+    const c = await nimbusCancel(deps)({ orderNumber: p.order_id, reason: 'Pushed again by the store' });
+    if (!c.ok && !c.alreadyCancelled) return { ok: false, changed: false, reason: c.message || c.error || 'NimbusPost did not let go of its old copy of this order.' };
+  }
+
   let clean = true, note = '';
-  if (p.via === 'xpressbees') {
+  if (p.from === 'xpressbees') {
     const c = await (deps.cancelCourier || require('./courier-shipment-cancel').cancelCourierShipment)(order);
     if (!['cancelled', 'already_cancelled'].includes(c.action)) return { ok: false, changed: false, reason: c.message };
   } else {
-    const cancel = deps.cancelNimbus || require('./nimbuspost-order-cancel').cancelNimbusOrderForGood;
-    const c = await cancel({ orderNumber: p.order_id, awb: p.awb, reason: 'New AWB requested by the store' });
+    const c = await nimbusCancel(deps)({ orderNumber: p.order_id, awb: p.awb, reason: 'New AWB requested by the store' });
     const gone = [...(c.cancelled || []), ...(c.already || [])].some((x) => String(x.awb).toUpperCase() === p.awb.toUpperCase());
     if (!gone) return { ok: false, changed: false, reason: c.message || c.error || `NimbusPost did not cancel AWB ${p.awb}.` };
     // Another copy of the same order could not be stopped: do not add a parcel.
@@ -243,7 +337,7 @@ async function run(sb, order, { awb } = {}, deps = {}) {
   let b;
   try { b = await (p.via === 'xpressbees' ? bookXpressbees : bookNimbus)(sb, p, deps); }
   catch (e) { b = { error: String(e.message || e).slice(0, 300) }; }
-  if (b.error) return { ...base, ok: false, unshipped: true, status: p.next.status, reason: `${waiting} ${p.courier} did not take it again: ${b.error}` };
+  if (b.error) return { ...base, ok: false, unshipped: true, status: p.next.status, reason: `${waiting} ${p.courier} did not take it: ${b.error}` };
   if (!b.saved) {
     // The NimbusPost AWB sync may have written the same number a moment earlier.
     const { data } = await sb.from('orders').select('id,tracking_id').eq('id', order.id);
@@ -256,4 +350,4 @@ async function run(sb, order, { awb } = {}, deps = {}) {
   };
 }
 
-module.exports = { plan, run, publicPlan, refusal, clearedRow, sameCourier };
+module.exports = { plan, run, publicPlan, refusal, clearedRow, sameCourier, nimbusChoices, tooHeavy, COURIER_KEY };

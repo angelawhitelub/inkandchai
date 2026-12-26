@@ -296,7 +296,7 @@
     if (owner && splitEligible(o)) ship += btn('✂️ Split shipment', "openSplitModal('" + row + "')");
     if (owner && o.tracking_id) {
       ship += '<button type="button" class="op-btn" onclick="downloadOrderLabel(this)" data-awb="' + esc(o.tracking_id) + '" data-order="' + num + '" data-courier="' + esc(o.courier_name || '') + '">🏷 Download label</button>';
-      ship += btn('🔄 Reassign AWB', "reassignAwb('" + num + "', this)", { why: reassignBlock(o), title: 'Cancels this AWB and books the same courier again. Shows the price first' });
+      ship += btn('🔄 Reassign AWB', "reassignAwb('" + num + "', this)", { why: reassignBlock(o), title: 'Cancels this AWB and books a new one. You pick the courier and see the price first' });
     }
     ship += btn('🧾 Download invoice', "downloadInvoice('" + row + "')", { why: invoiceBlock(o), title: 'Opens the invoice. In the print window choose Save as PDF' });
     var statuses = [['confirmed', 'Confirmed'], ['shipped', 'Shipped (asks for tracking)'], ['out_for_delivery', 'Out for delivery'], ['delivered', 'Delivered']]
@@ -355,6 +355,59 @@
       + '</div></details>';
   }
 
+  // ── 🔄 Reassign AWB: pick the courier (owner, 26 Dec 2026) ───────────────
+  // p is the check from admin-reassign-awb. Answers with the picked option, or
+  // null when the admin keeps the AWB.
+  function pickCourier(p) {
+    var rupees = function (n) { return '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN'); };
+    var options = p.options || [];
+    var line = function (o) {
+      var why = o.short ? 'Wallet has ' + rupees(o.wallet) + '. Recharge it first' : o.key === 'xb:1' ? 'Goes by Air if Surface is full' : '';
+      return '<label class="cp-row' + (o.short ? ' off' : '') + '"><input type="radio" name="cpCourier" value="' + esc(o.key) + '"' + (o.short ? ' disabled' : o.same ? ' checked' : '') + '/>'
+        + '<span class="cp-name">' + esc(o.courier) + (o.same ? ' <em>same as now</em>' : '') + (why ? '<small>' + esc(why) + '</small>' : '') + '</span>'
+        + '<strong>' + (o.price == null ? 'no price' : rupees(o.price)) + '</strong></label>';
+    };
+    var group = function (title, list) {
+      if (!list.length) return '';
+      var w = list[0].wallet;
+      return '<h4>' + title + (w == null ? '' : ' <span>wallet ' + rupees(w) + '</span>') + '</h4>' + list.map(line).join('');
+    };
+    var more = options.filter(function (o) { return o.more; });
+    var usual = function (via) { return options.filter(function (o) { return o.via === via && !o.more; }); };
+
+    var d = document.createElement('dialog');
+    d.className = 'cp-box';
+    d.setAttribute('aria-labelledby', 'cpTitle');
+    d.innerHTML = '<form method="dialog"><h3 id="cpTitle">New AWB for <span class="op-noid">' + esc(p.order_id) + '</span></h3>'
+      + '<p>Now: ' + esc(p.was) + ' ' + esc(p.awb) + ' (' + esc(p.live) + ')<br/>'
+      + (p.collect ? 'COD to collect: ' + rupees(p.collect) : 'Prepaid, nothing to collect') + ' · PIN ' + esc(p.pincode) + '</p>'
+      + '<div class="cp-list">' + group('XpressBees', usual('xpressbees')) + group('NimbusPost', usual('nimbuspost'))
+      + (more.length ? '<details><summary>More NimbusPost couriers (' + more.length + ')</summary>' + more.map(line).join('') + '</details>' : '')
+      + (p.notes || []).map(function (n) { return '<p class="cp-note">' + esc(n) + '</p>'; }).join('') + '</div>'
+      + '<p>The old AWB is cancelled and its charge goes back to the wallet. The customer gets the new tracking number by WhatsApp and email. The old label can not be used any more.</p>'
+      + (p.also_cancels ? '<p class="cp-note">Also cancelled (same order booked twice): ' + esc(p.also_cancels.join(', ')) + '</p>' : '')
+      + '<div class="cp-go"><button class="op-btn" value="">Keep this AWB</button><button class="op-btn cp-yes" value="go"></button></div></form>';
+    document.body.appendChild(d);
+
+    var yes = d.querySelector('.cp-yes');
+    var picked = function () {
+      var r = d.querySelector('input[name=cpCourier]:checked');
+      return (r && options.find(function (o) { return o.key === r.value; })) || null;
+    };
+    var sync = function () {
+      var o = picked();
+      yes.disabled = !o;
+      yes.textContent = o ? 'Cancel old, book ' + o.courier + (o.price == null ? '' : ' · ' + rupees(o.price)) : 'Pick a courier';
+    };
+    d.addEventListener('change', sync);
+    sync();
+    return new Promise(function (resolve) {
+      d.addEventListener('close', function () { var o = d.returnValue === 'go' ? picked() : null; d.remove(); resolve(o); });
+      d.showModal();
+    });
+  }
+
+  window.pickCourier = pickCourier;
   window.openOrderPanel = openOrderPanel;
   window.orderPanelSync = sync;
   window.isOrderId = isOrderId;

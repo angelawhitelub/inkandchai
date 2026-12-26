@@ -937,7 +937,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
 <script src="/js/intl-countries.js?v=20261218"></script>
 <!-- Dark mode (owner, 3 Dec 2026): dark.css is loaded last; the theme is set
      here in <head> so a dark page never flashes white first. Saved per browser. -->
-<link rel="stylesheet" href="/admin/order-panel.css?v=1"/>
+<link rel="stylesheet" href="/admin/order-panel.css?v=2"/>
 <link rel="stylesheet" href="/admin/dark.css?v=20261210"/>
 <link rel="stylesheet" href="/admin/workspace.css?v=3"/>
 <link rel="stylesheet" href="/admin/payment-info.css?v=1">
@@ -10523,7 +10523,7 @@ function _drawTable() {
           onmouseout="this.style.background='rgba(201,168,76,0.08)';">
           🏷 Download label
         </button>` : ''}
-        ${o.tracking_id && adminRole === 'owner' && !reassignBlock(o) ? `<button onclick="reassignAwb('${esc(o.razorpay_order_id||o.id)}', this)" title="Cancel this AWB and book the same courier again with a new one. Shows the price first."
+        ${o.tracking_id && adminRole === 'owner' && !reassignBlock(o) ? `<button onclick="reassignAwb('${esc(o.razorpay_order_id||o.id)}', this)" title="Cancel this AWB and book a new one. You pick the courier and see the price first."
           style="display:block;margin-top:0.4rem;background:rgba(201,168,76,0.08);border:1px solid rgba(201,168,76,0.4);color:var(--gold);padding:0.3rem 0.7rem;font-size:0.55rem;letter-spacing:0.18em;text-transform:uppercase;cursor:pointer;font-family:'Manrope',sans-serif;transition:all 0.2s;"
           onmouseover="this.style.background='rgba(201,168,76,0.18)';"
           onmouseout="this.style.background='rgba(201,168,76,0.08)';">
@@ -20647,9 +20647,9 @@ function reassignBlock(o) {
   return '';
 }
 
-// 🔄 Reassign AWB (admin-reassign-awb.js): cancel this AWB, book the same
-// courier again. The first call only checks and prices it; nothing changes
-// until the admin confirms.
+// 🔄 Reassign AWB (admin-reassign-awb.js): cancel this AWB, book the courier
+// the admin picks. The first call only checks and prices them; nothing changes
+// until one is picked (pickCourier, order-panel.js).
 async function reassignAwb(orderId, btn) {
   const orig = btn ? btn.innerHTML : '';
   const busy = (t) => { if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>' + t; } };
@@ -20667,17 +20667,11 @@ async function reassignAwb(orderId, btn) {
     busy('Checking courier…');
     const p = await call({ dry_run: true });
     if (!p.ok) { alert('⛔ AWB not changed.\n\n' + orderId + ': ' + p.reason); return; }
-    const rupees = (n) => '₹' + Math.round(Number(n) || 0);
-    if (!confirm('Give ' + orderId + ' a new AWB?\n\n' +
-      'Now: ' + p.was + ' ' + p.awb + ' (' + p.live + ')\n\n' +
-      '1. This AWB is cancelled; its charge goes back to the wallet.\n' +
-      '2. ' + p.courier + ' is booked again' + (p.price == null ? '' : ' for about ' + rupees(p.price)) + '.\n\n' +
-      (p.collect ? 'COD to collect: ' + rupees(p.collect) : 'Prepaid (nothing to collect)') + ' · PIN ' + p.pincode + '\n' +
-      (p.also_cancels ? 'Also cancelled (same order booked twice): ' + p.also_cancels.join(', ') + '\n' : '') +
-      '\nThe customer gets the new tracking number by WhatsApp and email. The old label can not be used any more.')) return;
+    const pick = await pickCourier(p);
+    if (!pick) return;
     started = true;
     busy('Cancelling and booking…');
-    const r = await call({ dry_run: false, awb: p.awb });
+    const r = await call({ dry_run: false, awb: p.awb, courier: pick.key });
     const ord = allOrders.find(o => (o.razorpay_order_id || o.id) === orderId);
     if (ord && r.changed && (r.ok || r.unshipped)) {
       Object.assign(ord, r.ok
@@ -27171,6 +27165,6 @@ function invOpenEditor(slug) {
 </script>
 <script src="/admin/payment-info.js?v=2"></script>
 <script src="/js/invoice.js?v=1"></script>
-<script src="/admin/order-panel.js?v=8"></script>
+<script src="/admin/order-panel.js?v=9"></script>
 </body>
 </html>

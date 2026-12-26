@@ -52,3 +52,26 @@
 @media (min-width:1200px){body.op-open:has(#tab-tickets.active,#tab-botinbox.active) main{padding-right:calc(27rem * 1.2 + 1.4rem);}}
 @media (max-width:760px){#orderPanel:not(.collapsed){width:100vw;zoom:1;}}
 @media print{#orderPanel{display:none!important;}}
+
+/* Reassign AWB: the list of couriers (pickCourier in order-panel.js). */
+.cp-box{margin:auto;width:min(560px,calc(100vw - 1.5rem));max-height:92vh;overflow:auto;padding:1.4rem 1.5rem;border:1px solid var(--border);border-radius:14px;
+  background:var(--bg2);color:var(--cream);font:500 16px/1.5 'Manrope',sans-serif;box-shadow:0 20px 60px rgba(0,0,0,.35);}
+.cp-box::backdrop{background:rgba(8,14,20,.6);}
+.cp-box h3{margin:0 0 .4rem;font:700 20px/1.3 'Manrope',sans-serif;overflow-wrap:anywhere;}
+.cp-box p{margin:0 0 .8rem;font-size:15px;color:var(--cream-dim);}
+.cp-box h4{display:flex;justify-content:space-between;margin:.9rem 0 .4rem;font:700 15px/1.3 'Manrope',sans-serif;color:var(--gold);}
+.cp-box h4 span{font-weight:500;color:var(--cream-dim);}
+.cp-list{margin-bottom:1rem;}
+.cp-row{display:flex;align-items:center;gap:.7rem;min-height:48px;margin-bottom:.4rem;padding:.45rem .8rem;border:1px solid var(--border);border-radius:9px;background:var(--bg3);cursor:pointer;}
+.cp-row:has(input:checked){border-color:var(--gold);box-shadow:inset 0 0 0 1px var(--gold);}
+.cp-row.off{opacity:.55;cursor:not-allowed;}
+.cp-row input{flex:none;width:18px;height:18px;margin:0;accent-color:var(--gold);}
+.cp-name{flex:1;min-width:0;overflow-wrap:anywhere;}
+.cp-name em{margin-left:.3rem;font-style:normal;font-size:14px;color:var(--gold);}
+.cp-name small{display:block;font-size:14px;color:var(--cream-dim);}
+.cp-box summary{margin:.9rem 0 .5rem;cursor:pointer;font-weight:700;color:var(--gold);}
+.cp-box .cp-note{margin:.6rem 0;padding:.5rem .75rem;border:1px solid var(--orange);border-radius:9px;color:var(--cream);}
+.cp-go{position:sticky;bottom:-1.4rem;display:flex;flex-wrap:wrap;gap:.6rem;margin:0 0 -1.4rem;padding:.7rem 0 1.4rem;background:var(--bg2);}
+.cp-go .op-btn{flex:1 1 9rem;min-height:48px;}
+.cp-go .cp-yes{flex:2 1 16rem;background:var(--gold);border-color:var(--gold);color:var(--bg);}
+.cp-go .cp-yes:hover:not(:disabled){color:var(--bg);filter:brightness(1.08);}

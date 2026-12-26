@@ -477,6 +477,13 @@ async function processOrders(ids, opts = {}) {
         if (!couriers.length) throw new Error(`No XpressBees service is serviceable for pincode ${built._meta.pincode}`);
         if (sig) await writeQuote(store, orderId, { sig, built, couriers });
       }
+      // Reassign AWB (26 Dec 2026): the owner picked Surface or Air himself. Start
+      // there; what comes before it in our order is not tried.
+      if (opts.first_courier != null) {
+        const at = couriers.findIndex(c => String(c.id) === String(opts.first_courier));
+        if (at < 0) throw new Error(`Courier ${opts.first_courier} is not serviceable for this pincode`);
+        couriers = couriers.slice(at);
+      }
       let courier = couriers[0];
 
       if (opts.dry_run) {

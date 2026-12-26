@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const fn = require('../admin-reassign-awb');
-const { refusal, clearedRow, sameCourier } = require('./reassign-awb');
+const { refusal, clearedRow, sameCourier, nimbusChoices, tooHeavy } = require('./reassign-awb');
 const npAuto = require('./np-auto-ship');
 
 // Made-up orders only.
@@ -47,21 +47,26 @@ function setup(order, over = {}) {
     checkPickups: async () => new Map([['u1', { state: 'waiting', status: 'Pending Pickup', channel: 'xpressbees' }]]),
     preorderChecker: async () => () => null,
     bookingGuard: async (o) => { log.push(`guard:${o.courier}`); return () => null; },
+    // Neither side answers unless a test turns it on: no test may reach a real courier.
+    xbShip: { reshipSuffix: () => '', buildOrder: async () => { throw new Error('XpressBees is off'); } },
+    pushOrder: async () => { throw new Error('NimbusPost is off'); },
+    cancelNimbus: async () => ({ handled: false, ok: false, moving: [], error: 'NimbusPost is off' }),
+    call: async () => { throw new Error('NimbusPost is off'); },
     ...over,
   };
   const call = async (body, ctx) => JSON.parse((await fn._handle(ev({ order_id: ID, ...body }), ctx, deps)).body);
   return { db, log, deps, call };
 }
 
-function xpressbees(log, { cancel = 'cancelled', booked = true, wallet = 500 } = {}) {
+function xpressbees(log, { cancel = 'cancelled', booked = true, wallet = 500, quotes = [{ id: 1, name: 'Surface', total_charges: 38 }] } = {}) {
   return {
-    xb: { pickupFromEnv: () => ({ pincode: '110006' }), serviceability: async () => [{ id: 1, name: 'Surface', total_charges: 38 }] },
+    xb: { pickupFromEnv: () => ({ pincode: '110006' }), serviceability: async () => quotes },
     xbShip: {
       reshipSuffix: (o) => `-R${String(o.previous_tracking_ids).split(',').length}`,
       buildOrder: async (o, sfx) => { log.push(`build:${o.status}${sfx}`); return { _meta: { pincode: '110001', collectable: 0 }, payload: { payment_type: 'prepaid' } }; },
       xbCouriers: (q) => q,
       processOrders: async ([id], o) => {
-        log.push(`book:${id}`);
+        log.push(`book:${id}`, `first:${o.first_courier}`);
         const row = o.supabase.rows[0];
         assert.equal(row.tracking_id, null, 'the old AWB is off the order before the new booking');
         if (!booked) return { booked: [], skipped: [], failed: [{ error: 'pincode is full today' }] };
@@ -88,7 +93,7 @@ test('XpressBees: dry run changes nothing, real run cancels, files the old AWB a
   const r = await t.call({ dry_run: false, awb: 'OLD1' }, { waitUntil: () => { kept += 1; } });
   assert.equal(r.ok, true);
   assert.deepEqual([r.old_awb, r.awb, r.saved, r.notified], ['OLD1', 'NEW1', true, true]);
-  assert.deepEqual(t.log.slice(-2), ['cancel:OLD1', `book:${ID}`]);
+  assert.deepEqual(t.log.slice(-3), ['cancel:OLD1', `book:${ID}`, 'first:1']);
   assert.equal(t.db.rows[0].previous_tracking_ids, 'OLD1');
   assert.equal(t.db.rows[0].shipped_notified_at, null, 'cleared, so the booking tells the customer the new number');
   assert.equal(kept, 1, 'survives a closed tab');
@@ -223,6 +228,116 @@ test('NimbusPost: refused after the cancel, back in Unshipped', async () => {
   assert.equal(t.log.some((x) => x.startsWith('tell')), false);
 });
 
+// ── Another courier (owner, 26 Dec 2026) ────────────────────────────────────
+test('the check lists every service with its price, and no customer data', async () => {
+  const t = setup(paid({ courier_name: DT.name }));
+  Object.assign(t.deps, nimbus(t.log, { offers: [EKART, DT, { id: 'bd1', name: 'Bluedart Surface' }, { id: 'dt5', name: 'Delhivery Surface 5 K.G' }] }),
+    { ...xpressbees(t.log), checkPickups: nimbus(t.log).checkPickups });
+  const p = await t.call({});
+  assert.deepEqual(p.options.map((o) => [o.key, o.courier, o.price, !!o.same, !!o.more]), [
+    ['xb:1', 'Surface', 38, false, false],
+    [`np:${DT.id}`, DT.name, 47.2, true, false],
+    [`np:${EKART.id}`, EKART.name, 47.2, false, false],
+    ['np:bd1', 'Bluedart Surface', 47.2, false, true],
+  ]);
+  assert.deepEqual([p.courier, p.price, p.collect, p.pincode], [DT.name, 47.2, 0, '110001']);
+  assert.doesNotMatch(JSON.stringify(p), /Test Person|9000000000|Test Road|pick/);
+  assert.equal(t.log.some((x) => /^(cancel:|push|book)/.test(x)), false);
+});
+
+test('one side that can not take it does not hide the other', async () => {
+  const t = setup(paid());
+  Object.assign(t.deps, xpressbees(t.log, { wallet: 10 }));
+  const p = await t.call({});
+  assert.deepEqual(p.options.map((o) => [o.key, o.short]), [['xb:1', true]], 'shown, but the wallet is short');
+  assert.equal(p.notes.length, 1);
+  const none = setup(paid());
+  assert.equal((await none.call({})).ok, false);
+});
+
+test('XpressBees: Air picked, so Air is booked', async () => {
+  const t = setup(paid());
+  Object.assign(t.deps, xpressbees(t.log, { quotes: [{ id: 1, name: 'Surface', total_charges: 38 }, { id: 6, name: 'Air', total_charges: 61 }] }));
+  const r = await t.call({ dry_run: false, awb: 'OLD1', courier: 'xb:6' });
+  assert.equal(r.ok, true, r.reason);
+  assert.deepEqual(t.log.slice(-3), ['cancel:OLD1', `book:${ID}`, 'first:6']);
+});
+
+test('NimbusPost: another of its couriers, only that one is tried', async () => {
+  const t = setup(paid({ courier_name: DT.name }));
+  Object.assign(t.deps, nimbus(t.log));
+  const r = await t.call({ dry_run: false, awb: 'OLD1', courier: `np:${EKART.id}` });
+  assert.equal(r.ok, true, r.reason);
+  assert.deepEqual(t.log.filter((x) => /^(cancel:|push|book)/.test(x)), ['cancel:OLD1', `push:${ID}-C`, 'book:np-new:other']);
+});
+
+test('NimbusPost to XpressBees: cancelled in NimbusPost, booked with XpressBees', async () => {
+  const t = setup(paid({ courier_name: DT.name }));
+  const np = nimbus(t.log);
+  Object.assign(t.deps, np, xpressbees(t.log), { checkPickups: np.checkPickups, cancelCourier: async () => { throw new Error('not an XpressBees parcel'); } });
+  const r = await t.call({ dry_run: false, awb: 'OLD1', courier: 'xb:1' });
+  assert.equal(r.ok, true, r.reason);
+  assert.deepEqual([r.old_awb, r.awb, r.via], ['OLD1', 'NEW1', 'xpressbees']);
+  assert.deepEqual(t.log.filter((x) => /^(cancel:|push|book:)/.test(x)), ['cancel:OLD1', `book:${ID}`]);
+  assert.equal(t.db.rows[0].previous_tracking_ids, 'OLD1');
+});
+
+test('XpressBees to NimbusPost: a copy waiting there goes first, then the AWB, then the new booking', async () => {
+  const go = (copies, taken) => {
+    const t = setup(paid());
+    const np = nimbus(t.log);
+    Object.assign(t.deps, np, {
+      checkPickups: async () => new Map([['u1', { state: 'waiting', status: 'Pending Pickup', channel: 'xpressbees' }]]),
+      cancelCourier: async (o) => { t.log.push(`cancel-xb:${o.tracking_id}`); return { action: 'cancelled' }; },
+      listOrders: async (c, q) => (q.order_number && q.order_number.includes(',') ? taken.map((n) => ({ order_number: n })) : np.listOrders(c, q)),
+      cancelNimbus: async (w) => {
+        assert.equal(w.awb, undefined, 'the XpressBees AWB means nothing to NimbusPost');
+        if (!w.dryRun) t.log.push('cancel-copy');
+        if (!copies.length) return { handled: false, ok: false, moving: [], error: 'Not found in NimbusPost' };
+        return w.dryRun ? { handled: true, ok: true, moving: [], would_cancel: copies } : { handled: true, ok: true, cancelled: copies, already: [], moving: [], failed: [] };
+      },
+    });
+    return t;
+  };
+  const steps = (t) => t.log.filter((x) => /^(cancel|push|book|tell)/.test(x));
+
+  let t = go([], []);
+  let r = await t.call({ dry_run: false, awb: 'OLD1', courier: `np:${DT.id}` });
+  assert.equal(r.ok, true, r.reason);
+  assert.deepEqual(steps(t), ['cancel-xb:OLD1', `push:${ID}`, 'book:np-new:dt', 'tell:NEW2'], 'its own number is free, so it is used');
+  assert.deepEqual([t.db.rows[0].tracking_id, t.db.rows[0].previous_tracking_ids], ['NEW2', 'OLD1']);
+
+  t = go([{ awb: '', order_number: ID, status: 'new' }], [ID]);
+  r = await t.call({ dry_run: false, awb: 'OLD1', courier: `np:${DT.id}` });
+  assert.equal(r.ok, true, r.reason);
+  assert.deepEqual(steps(t), ['cancel-copy', 'cancel-xb:OLD1', `push:${ID}-C`, 'book:np-new:dt', 'tell:NEW2']);
+
+  t = go([{ awb: 'X9', order_number: ID, status: 'booked' }], [ID]);
+  r = await t.call({ dry_run: false, awb: 'OLD1', courier: `np:${DT.id}` });
+  assert.deepEqual([r.ok, r.changed], [false, false]);
+  assert.match(r.reason, /X9/);
+  assert.deepEqual(steps(t), []);
+});
+
+test('a pick that is not offered any more, or not a courier, cancels nothing', async () => {
+  const t = setup(paid({ courier_name: DT.name }));
+  Object.assign(t.deps, nimbus(t.log, { offers: [DT] }));
+  const r = await t.call({ dry_run: false, awb: 'OLD1', courier: `np:${EKART.id}` });
+  assert.deepEqual([r.ok, r.changed], [false, false]);
+  assert.equal(t.log.includes('cancel:OLD1'), false);
+  const bad = await fn._handle(ev({ order_id: ID, dry_run: false, awb: 'OLD1', courier: 'anything' }), {}, t.deps);
+  assert.equal(bad.statusCode, 400);
+});
+
+test('NimbusPost choices: the usual order, then by price, never above 0.5 kg unless it is on that now', () => {
+  const c = (id, name, paise) => ({ courierId: id, courierName: name, result: { totalPaise: paise } });
+  const offered = [c('a', 'Blue Air', 9000), c('b', 'Amazon 0.5 KG', 5000), c('d', 'DTDC 1 Kg', 100), c('x', 'Xpressbees Surface', 100), c(DT.id, DT.name, 8000)];
+  assert.deepEqual(nimbusChoices(offered, null, npAuto.rankCouriers).map((o) => o.id), [DT.id, 'b', 'a']);
+  const heavy = nimbusChoices(offered, sameCourier(offered, { courier_id: 'd' })[0], npAuto.rankCouriers);
+  assert.deepEqual([heavy[0].id, heavy[0].same], ['d', true]);
+  assert.deepEqual(['Surface 0.5 K.G', 'Delhivery Surface DT', 'Air 1 K.G', 'Surface 10kg'].map(tooHeavy), [false, false, true, true]);
+});
+
 test('pure rules', () => {
   assert.equal(refusal(paid()), '');
   assert.match(refusal(paid({ tracking_id: null })), /no AWB/);
@@ -240,5 +355,7 @@ test('the button is in the order row and the side window, for the owner', () => 
   const read = (f) => fs.readFileSync(path.join(__dirname, '../../../public/admin', f), 'utf8');
   assert.match(read('index.html'), /adminRole === 'owner' && !reassignBlock\(o\)/);
   assert.match(read('order-panel.js'), /Reassign AWB/);
+  assert.match(read('order-panel.js'), /window\.pickCourier = pickCourier/);
+  assert.match(read('index.html'), /await pickCourier\(p\)[\s\S]{0,200}courier: pick\.key/);
   assert.equal(require('./admin-auth').STAFF_ENDPOINT_PERMISSIONS['admin-reassign-awb'], undefined);
 });
