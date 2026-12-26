@@ -79,6 +79,38 @@ function bestMatch(title, known) {
   return best;
 }
 
+/**
+ * Are two titles that look alike really one book? For putting a copy on the
+ * shelf and taking one off it, where "alike" is not enough (26 Dec 2026: a
+ * returned Atomic Habits was counted as The Atomic Habits Workbook, and The
+ * Housemaid's Secret would have filled an order for The Housemaid). Each main
+ * title, up to its subtitle or author, must be wholly inside the other listing;
+ * a combo is not one of its books, a hardcover is not the paperback, and a
+ * copy marked English is not the Roman one.
+ */
+function sameBook(a, b) {
+  const plus = (t) => (String(t).match(/\+/g) || []).length;
+  const hardcover = (t) => /hard\s*cover|hardback/i.test(t);
+  const roman = (t) => /\broman\b/i.test(t);
+  const english = (t) => /\benglish\b/i.test(t) && !roman(t);
+  if (plus(a) !== plus(b) || hardcover(a) !== hardcover(b)) return false;
+  if ((roman(a) && english(b)) || (roman(b) && english(a))) return false;
+  const mainOf = (t) => tokens(String(t).replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').split(/:| by | - |\|/i)[0]).core;
+  const inside = (x, y) => { const all = new Set(tokens(y).core); return mainOf(x).every((w) => all.has(w)); };
+  return inside(a, b) && inside(b, a);
+}
+
+/** The shelf title that is this very book under a slightly different listing, or null. */
+function shelfTitleFor(title, titles, at = MATCH_AT) {
+  let best = null;
+  for (const k of titles) {
+    const score = similarity(title, k);
+    if (score < at || (best && (score < best.score || (score === best.score && k.length >= best.title.length)))) continue;
+    if (sameBook(title, k)) best = { title: k, score };
+  }
+  return best && best.title;
+}
+
 /** Inventory key: the normalised title. */
 const keyOf = (title) => norm(title);
 
@@ -95,8 +127,8 @@ function applyToInventory(inventory, items, { mode = 'add', now = new Date().toI
     if (!title) continue;
     let key = keyOf(title);
     if (!inv[key]) {
-      const near = bestMatch(title, Object.values(inv).map((r) => r.title));
-      if (near && near.score >= 0.9) key = keyOf(near.title);
+      const near = shelfTitleFor(title, Object.values(inv).map((r) => r.title), 0.9);
+      if (near) key = keyOf(near);
     }
     const prev = inv[key] || { title, qty: 0 };
     const next = mode === 'set' ? qty : prev.qty + qty;
@@ -114,8 +146,8 @@ function shelfKeyFor(title, inventory, cache = new Map()) {
   const k = keyOf(title);
   if (inventory[k]) key = k;
   else {
-    const near = bestMatch(title, Object.values(inventory).map((r) => r.title));
-    if (near) key = keyOf(near.title);
+    const near = shelfTitleFor(title, Object.values(inventory).map((r) => r.title));
+    if (near) key = keyOf(near);
   }
   cache.set(title, key);
   return key;
@@ -200,4 +232,4 @@ function deduct(inventory, orders) {
   return { inventory: inv, taken: Object.values(taken) };
 }
 
-module.exports = { norm, tokens, similarity, bestMatch, keyOf, applyToInventory, allocate, deduct, MATCH_AT };
+module.exports = { norm, tokens, similarity, bestMatch, sameBook, keyOf, applyToInventory, allocate, deduct, MATCH_AT };

@@ -107,3 +107,41 @@ test('admin-warehouse: add, match, print, undo against a fake store', async () =
   assert.deepEqual(m.ready.map((o) => o.order_id), ['A']);
   assert.equal((await call('POST', { action: 'clear' })).error, 'confirm:true required');
 });
+
+test('a different book with a similar title is not counted as this one', () => {
+  const pairs = [
+    ['Atomic Habits', 'The Atomic Habits Workbook'],
+    ["The Housemaid's Secret by Freida McFadden", 'The Housemaid by Freida McFadden'],
+    ['The Housemaid Is Watching by Freida McFadden', 'The Housemaid by Freida McFadden'],
+    ['You Can', 'You can win'],
+    ["Man's Search for Meaning #Trending", "Ikigai + Man's Search for Meaning"],
+    ["Can't Hurt Me (Paperback)", "Can't Hurt Me (HARDCOVER)"],
+    ['Peer-e-Kamil (English)', 'Peer e Kamil in Roman English (Roman Urdu)'],
+    ['Without Fear or Favour by Justice Sanjay Kishan Kaul + Nani Palkhivala: The Courtroom Genius', 'Without Fear or Favour by Sanjay Kishan Kaul'],
+    ['Maa, Apni Kahani Sunao: Ek Guided Journal', 'Papa, Apni Kahani Sunao: Ek Guided Journal'],
+  ];
+  for (const [a, b] of pairs) {
+    assert.equal(wp.sameBook(a, b), false, `${a} / ${b}`);
+    // Counted apart on the shelf, whichever came first.
+    for (const [x, y] of [[a, b], [b, a]]) {
+      const inv = wp.applyToInventory({}, [{ title: x, qty: 3 }, { title: y, qty: 1 }]).inventory;
+      assert.deepEqual(Object.values(inv).map((r) => r.qty), [3, 1], `${x} / ${y}`);
+      // And a copy of one never fills an order for the other.
+      const only = wp.applyToInventory({}, [{ title: x, qty: 3 }]).inventory;
+      const m = wp.allocate([{ order_id: 'O', created_at: '2026-12-01', tracking_id: '1', bucket: 'awaiting_pickup', items: [{ title: y, qty: 1 }] }], only);
+      assert.equal(m.ready.length, 0, `${x} / ${y}`);
+    }
+  }
+});
+
+test('the same book under a slightly different listing is still one', () => {
+  for (const [a, b] of [
+    ['(Tamil) The Psychology of Money', 'The Psychology of Money (Tamil)'],
+    ['The Correspondent', 'The Correspondent: A Novel'],
+    ['Alchemist #Trending', 'The Alchemist'],
+    ['Peer e Kamil', 'Peer e Kamil in Roman English ( Roman Urdu) by Umera Ahmad: From the writer of Dar e Nijat'],
+    ['Atomic Habits James Clear', 'Atomic Habits by James Clear'],
+    ['Belonging by Sonia Gandhi', 'Belonging: A Journey of Love by Sonia Gandhi'],
+    ['Aab-e-Hayat (Roman English)', 'Aab e hayat in Roman English (Roman Urdu ) by Umera Ahmad'],
+  ]) assert.equal(wp.sameBook(a, b) && wp.sameBook(b, a), true, `${a} / ${b}`);
+});
