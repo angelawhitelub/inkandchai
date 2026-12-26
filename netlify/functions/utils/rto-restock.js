@@ -21,6 +21,16 @@
  *
  * Tracking is re-asked at most every RECHECK_MS per order, MAX_XB XpressBees
  * lookups a run (one call each; NimbusPost is one bulk call).
+ *
+ * "Once" depends on the log remembering every order the query can still
+ * return, so entries are dropped by AGE (past the DAYS window), never by count:
+ * until 26 Dec 2026 only the newest 1,500 were kept, ~500 older returns were
+ * forgotten every hour and their books added again each time. As a second
+ * guard, a return stamped well before the last run but missing from the log
+ * was handled then: it is written back into the log and adds nothing.
+ *
+ * A return that came back damaged, or without our book in it, is marked bad
+ * (markBad): its books come off the shelf and are never added again.
  */
 const rto = require('./rto-refund');
 const { itemsOf } = require('./not-picked-up');
@@ -31,29 +41,33 @@ const KEY_INV = 'warehouse:inventory';
 const DAYS = 60;
 const RECHECK_MS = 3 * 3600e3;
 const MAX_XB = 100;
-const KEEP = 1500;
+const KEEP_DAYS = DAYS + 5;             // an entry outlives its order's place in the query
+const HANDLED_MS = 3 * 3600e3;          // stamped this long before the last run = that run saw it
+const BAD = { damaged: 'Damaged', missing: 'Our book was not inside' };
 
 /** Pure: the books of an RTO parcel, for the shelf. */
 function shelfItems(order) {
   return itemsOf(order).map((i) => ({ title: String(i.title || '').trim(), qty: Math.max(1, Number(i.qty) || 1), ...(i.img ? { img: i.img } : {}) })).filter((i) => i.title);
 }
 
+// A failed read must stop the run, not look like an empty log or an empty shelf.
 async function readLog(store) {
-  const v = await store.get(KEY_LOG, { type: 'json' }).catch(() => null);
+  const v = await store.get(KEY_LOG, { type: 'json' });
   return v && typeof v === 'object' && v.orders ? v : { orders: {}, checked: {}, baseline_at: null };
 }
+const readInv = async (store) => ((await store.get(KEY_INV, { type: 'json' })) || {}).items || {};
 
-/** Pure: prune old check stamps and keep the newest KEEP entries. */
+/** Pure: drop old check stamps, and entries too old for the query to ask about again. */
 function prune(log, now) {
   const checked = {};
   for (const [k, t] of Object.entries(log.checked || {})) if (now - t < 7 * 86400e3) checked[k] = t;
-  const orders = Object.fromEntries(Object.entries(log.orders || {}).sort((a, b) => String(b[1].back_seen_at).localeCompare(String(a[1].back_seen_at))).slice(0, KEEP));
+  const orders = Object.fromEntries(Object.entries(log.orders || {}).filter(([, e]) => !(now - Date.parse(e.back_seen_at) > KEEP_DAYS * 86400e3)));
   return { ...log, checked, orders };
 }
 
 /**
  * deps: { supabase, store, xbTrack(awb), npTrackMany(awbs), now, dryRun }
- * -> { checked, back, added:[{order_id, books}], baseline:[...], waiting, errors }
+ * -> { checked, back, added:[{order_id, books}], baseline_recorded:[...], remembered:[...], bad:[...], waiting, errors }
  */
 async function run(deps) {
   const { supabase, store } = deps;
@@ -77,8 +91,9 @@ async function run(deps) {
     rows.push(...(data || []));
     if (!data || data.length < 1000) break;
   }
-  const todo = rows.filter((o) => o.razorpay_order_id && !log.orders[o.razorpay_order_id]);
-  const out = { baseline, rto_orders: rows.length, checked: 0, back: 0, added: [], baseline_recorded: [], waiting: 0, errors: [] };
+  // Marked bad before the courier's own scan was seen (pending): still to be proven.
+  const todo = rows.filter((o) => o.razorpay_order_id && (!log.orders[o.razorpay_order_id] || log.orders[o.razorpay_order_id].pending));
+  const out = { baseline, rto_orders: rows.length, checked: 0, back: 0, added: [], baseline_recorded: [], remembered: [], bad: [], waiting: 0, errors: [] };
 
   // Already proven back: stamped by courier-status-sync / the refund job, or XpressBees' own RTO Delivered status.
   const proven = [], ask = [];
@@ -108,24 +123,55 @@ async function run(deps) {
 
   let inv = null;
   const at = new Date(now).toISOString();
+  const lastRun = Date.parse(log.updated_at || '') || 0;
+  const startedAt = Date.parse(log.baseline_at || '') || 0;
+  const entries = {};
   for (const { o, scan, stamp } of proven) {
     out.back += 1;
     const books = shelfItems(o);
+    const known = log.orders[o.razorpay_order_id];                       // only a pending "bad" one
     const entry = { order_id: o.razorpay_order_id, awb: o.tracking_id || '', courier: o.courier_name || '', books, scan: String(scan || '').slice(0, 160), back_seen_at: at, stocked_at: null, baseline };
-    if (!baseline && books.length) {
-      if (!inv) inv = ((await store.get(KEY_INV, { type: 'json' }).catch(() => null)) || {}).items || {};
+    const stamped = Date.parse(o.rto_back_at || '') || 0;
+    if (known && known.bad) {
+      entry.bad = known.bad;
+      out.bad.push(entry.order_id);
+    } else if (baseline) out.baseline_recorded.push(entry.order_id);
+    else if (stamped && lastRun && stamped < lastRun - HANDLED_MS) {
+      // An earlier run already dealt with it and the log lost it: remember, add nothing.
+      entry.back_seen_at = new Date(stamped).toISOString();
+      entry.baseline = stamped <= startedAt + 5 * 60e3;
+      if (!entry.baseline && books.length) entry.stocked_at = entry.back_seen_at;
+      entry.remembered = at;
+      out.remembered.push(entry.order_id);
+    } else if (books.length) {
+      if (!inv) inv = await readInv(store);
       inv = wp.applyToInventory(inv, books, { mode: 'add', now: at }).inventory;
       entry.stocked_at = at;
       out.added.push({ order_id: entry.order_id, books });
-    } else if (baseline) out.baseline_recorded.push(entry.order_id);
-    log.orders[entry.order_id] = entry;
+    }
+    entries[entry.order_id] = entry;
     if (stamp && !dryRun && !o.rto_back_at) {
       await supabase.from('orders').update({ rto_back_at: at }).eq('id', o.id).is('rto_back_at', null).then(() => {}, () => {});
     }
   }
   if (dryRun) return out;
+  // The tracking calls take a while: put this run on top of the log as it is
+  // now, so a return marked bad in the app meanwhile stays marked.
+  const latest = await readLog(store);
+  for (const [id, e] of Object.entries(entries)) {
+    const cur = latest.orders[id];
+    if (cur && cur.bad && !e.bad) {
+      e.bad = cur.bad;
+      if (e.stocked_at === at) {
+        inv = wp.deduct(inv, [{ items: e.books }]).inventory;
+        e.bad = { ...e.bad, was_stocked: true };
+      }
+      e.stocked_at = null;
+    }
+    latest.orders[id] = e;
+  }
   if (inv) await store.setJSON(KEY_INV, { items: inv, updated_at: at });
-  await store.setJSON(KEY_LOG, prune({ ...log, baseline_at: log.baseline_at || at, updated_at: at }, now));
+  await store.setJSON(KEY_LOG, prune({ ...latest, checked: log.checked, baseline_at: log.baseline_at || at, updated_at: at }, now));
   return out;
 }
 
@@ -134,21 +180,93 @@ async function stockOne(store, orderId, now = Date.now()) {
   const log = await readLog(store);
   const e = log.orders[orderId];
   if (!e) throw new Error('Not a recorded RTO return');
+  if (e.bad) throw new Error('This return is marked as ' + (BAD[e.bad.reason] || 'bad').toLowerCase() + '. Undo that first.');
   if (e.stocked_at) return { already: true, entry: e };
   const at = new Date(now).toISOString();
-  const inv = ((await store.get(KEY_INV, { type: 'json' }).catch(() => null)) || {}).items || {};
-  const next = wp.applyToInventory(inv, e.books || [], { mode: 'add', now: at }).inventory;
+  const next = wp.applyToInventory(await readInv(store), e.books || [], { mode: 'add', now: at }).inventory;
   await store.setJSON(KEY_INV, { items: next, updated_at: at });
   e.stocked_at = at; e.stocked_by = 'hand';
   await store.setJSON(KEY_LOG, log);
   return { entry: e, books: Object.values(next).reduce((n, i) => n + i.qty, 0) };
 }
 
-/** Newest first, for the pick app. */
-async function list(store, limit = 200) {
+/**
+ * The parcel was opened and its book cannot be sold (damaged) or is not in it
+ * (missing). Off the shelf if it was on it, once; never added again.
+ * findOrder(code) -> order row, for a parcel the hourly run has not seen yet.
+ */
+async function markBad(store, orderId, reason, { now = Date.now(), findOrder } = {}) {
+  if (!BAD[reason]) throw new Error('Say if the book is damaged or missing');
   const log = await readLog(store);
-  const rows = Object.values(log.orders).sort((a, b) => String(b.back_seen_at).localeCompare(String(a.back_seen_at))).slice(0, limit);
-  return { baseline_at: log.baseline_at, rows, total: Object.keys(log.orders).length };
+  const at = new Date(now).toISOString();
+  let e = log.orders[orderId];
+  if (!e) {
+    const o = findOrder ? await findOrder(orderId) : null;
+    if (!o || o.razorpay_order_id !== orderId) throw new Error('Not a returned parcel');
+    e = pendingEntry(o, at);
+  }
+  const off = !!e.stocked_at;
+  if (off) {
+    const inv = wp.deduct(await readInv(store), [{ items: e.books || [] }]).inventory;
+    await store.setJSON(KEY_INV, { items: inv, updated_at: at });
+  }
+  e.bad = { reason, at, was_stocked: off || !!(e.bad && e.bad.was_stocked) };
+  e.stocked_at = null;
+  log.orders[orderId] = e;
+  await store.setJSON(KEY_LOG, log);
+  return { entry: e, taken_off: off };
 }
 
-module.exports = { run, stockOne, list, shelfItems, prune, KEY_LOG, DAYS };
+/** Undo markBad: the books go back if they had been on the shelf. */
+async function clearBad(store, orderId, { now = Date.now() } = {}) {
+  const log = await readLog(store);
+  const e = log.orders[orderId];
+  if (!e || !e.bad) return { entry: e || null, put_back: false };
+  const back = !!e.bad.was_stocked;
+  delete e.bad;
+  if (back) {
+    const at = new Date(now).toISOString();
+    const inv = wp.applyToInventory(await readInv(store), e.books || [], { mode: 'add', now: at }).inventory;
+    await store.setJSON(KEY_INV, { items: inv, updated_at: at });
+    e.stocked_at = at;
+  } else if (e.pending) delete log.orders[orderId];                      // the hourly run takes it from here
+  await store.setJSON(KEY_LOG, log);
+  return { entry: e, put_back: back };
+}
+
+/** Pure: a return the hourly run has not proven yet. */
+const pendingEntry = (o, at) => ({ order_id: o.razorpay_order_id, awb: o.tracking_id || '', courier: o.courier_name || '', books: shelfItems(o), scan: '', back_seen_at: at, stocked_at: null, baseline: false, pending: true });
+
+const isReturn = (o) => !!o && (o.status === 'rto' || o.status === 'rto_delivered' || !!o.rto_back_at);
+
+/** Newest first, for the pick app; with q, the return whose order number or AWB ends in it. */
+async function list(store, { limit = 200, q = '', findOrder } = {}) {
+  const log = await readLog(store);
+  const all = Object.values(log.orders).sort((a, b) => String(b.back_seen_at).localeCompare(String(a.back_seen_at)));
+  const base = { baseline_at: log.baseline_at, total: all.length };
+  const code = String(q || '').toUpperCase().replace(/[^A-Z0-9-]/g, '');
+  if (!code) return { ...base, rows: all.slice(0, limit) };
+  if (code.length < 5) return { ...base, rows: [] };
+  let rows = all.filter((e) => String(e.order_id).toUpperCase().endsWith(code) || String(e.awb).toUpperCase().endsWith(code)).slice(0, 20);
+  if (!rows.length && findOrder) {
+    const o = await findOrder(code);
+    if (isReturn(o)) rows = [pendingEntry(o, null)];
+  }
+  return { ...base, rows };
+}
+
+/** The order behind a full order number, its last characters, or an AWB. */
+async function findReturn(supabase, code) {
+  const c = String(code || '').toUpperCase().replace(/[^A-Z0-9-]/g, '');
+  if (c.length < 5) return null;
+  const cols = 'id, razorpay_order_id, status, created_at, cart_items, tracking_id, courier_name, rto_back_at';
+  for (const [col, op, v] of [['razorpay_order_id', 'ilike', '%' + c], ['tracking_id', 'eq', c]]) {
+    const { data, error } = await supabase.from('orders').select(cols).filter(col, op, v).order('created_at', { ascending: false }).limit(5);
+    if (error) throw new Error(error.message);
+    const hit = (data || []).find(isReturn);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+module.exports = { run, stockOne, markBad, clearBad, list, findReturn, shelfItems, prune, KEY_LOG, DAYS, BAD };

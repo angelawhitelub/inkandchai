@@ -14,7 +14,7 @@ function fakeDb(rows) {
       const q = {};
       const api = {
         select: () => api, or: () => api, gte: () => api, order: () => api, eq: (c, v) => { q.id = v; return api; }, is: () => api,
-        range: async () => ({ data: rows, error: null }),
+        range: async (from, to) => ({ data: rows.slice(from, to + 1), error: null }),
         update: (p) => { q.update = p; return api; },
         then: (res, rej) => { updates.push({ id: q.id, ...q.update }); return Promise.resolve({ error: null }).then(res, rej); },
       };
@@ -105,4 +105,105 @@ test('shelf covers: catalogue first, then a recent order line, cached; a miss is
   assert.deepEqual(again, m);
   assert.equal(catalogueAsks, 1);                     // all cached, the miss included
   assert.equal(orderAsks, 1);
+});
+
+const quiet = { npTrackMany: async () => new Map(), xbTrack: async () => { throw new Error('not asked'); } };
+const copies = async (store) => Object.values(((await store.get('warehouse:inventory')) || { items: {} }).items).reduce((n, i) => n + i.qty, 0);
+
+test('more than 1,500 returns in the window: each is added once, however often it runs', async () => {
+  const start = Date.parse('2026-12-01T00:00:00Z');
+  const rows = Array.from({ length: 2000 }, (_, i) => order('IC-A' + String(i).padStart(4, '0'), { rto_back_at: new Date(start + i * 60e3).toISOString(), cart_items: [{ title: 'Ikigai', qty: 1 }] }));
+  const store = memStore({ 'warehouse:rto-returns': { orders: {}, checked: {}, baseline_at: '2026-11-29T00:00:00Z', updated_at: '2026-11-30T00:00:00Z' } });
+  for (let h = 0; h < 4; h++) await restock.run({ ...quiet, supabase: fakeDb(rows), store, now: start + (48 + h) * 3600e3 });
+  assert.equal(await copies(store), 2000);
+  assert.equal(Object.keys((await store.get('warehouse:rto-returns')).orders).length, 2000);
+});
+
+test('a return the log lost is remembered, not added again; one that came during downtime is added', async () => {
+  const now = Date.parse('2026-12-26T14:00:00Z');
+  const log = { orders: {}, checked: {}, baseline_at: '2026-11-29T21:00:00Z', updated_at: '2026-12-26T13:00:00Z' };
+  const rows = [
+    order('IC-OLD01', { rto_back_at: '2026-12-02T15:00:00Z' }),                     // handled weeks ago
+    order('IC-BASE1', { rto_back_at: '2026-11-29T21:00:40Z' }),                     // back before this started
+    order('IC-NEW01', { rto_back_at: '2026-12-26T13:20:00Z' }),
+  ];
+  const store = memStore({ 'warehouse:rto-returns': log });
+  const r = await restock.run({ ...quiet, supabase: fakeDb(rows), store, now });
+  assert.deepEqual(r.added.map((a) => a.order_id), ['IC-NEW01']);
+  assert.deepEqual(r.remembered, ['IC-OLD01', 'IC-BASE1']);
+  assert.equal(await copies(store), 3);
+  const { orders } = await store.get('warehouse:rto-returns');
+  assert.ok(orders['IC-OLD01'].stocked_at);
+  assert.equal(orders['IC-BASE1'].stocked_at, null);
+  assert.equal(orders['IC-BASE1'].baseline, true);
+
+  const down = memStore({ 'warehouse:rto-returns': { ...log, updated_at: '2026-12-20T00:00:00Z' } });
+  const d = await restock.run({ ...quiet, supabase: fakeDb([order('IC-GAP01', { rto_back_at: '2026-12-22T00:00:00Z' })]), store: down, now });
+  assert.deepEqual(d.added.map((a) => a.order_id), ['IC-GAP01']);
+});
+
+test('entries leave the log only after their order has left the query window', () => {
+  const now = Date.parse('2026-12-26T00:00:00Z');
+  const at = (days) => new Date(now - days * 86400e3).toISOString();
+  const out = restock.prune({ orders: { a: { back_seen_at: at(restock.DAYS) }, b: { back_seen_at: at(restock.DAYS + 6) } }, checked: {} }, now);
+  assert.deepEqual(Object.keys(out.orders), ['a']);
+});
+
+test('a failed read stops the run instead of wiping the shelf', async () => {
+  const store = memStore({ 'warehouse:inventory': { items: { x: { title: 'X', qty: 5 } } }, 'warehouse:rto-returns': { orders: {}, checked: {}, baseline_at: '2026-11-01T00:00:00Z' } });
+  const get = store.get;
+  for (const bad of ['warehouse:inventory', 'warehouse:rto-returns']) {
+    store.get = async (k) => { if (k === bad) throw new Error('KV down'); return get(k); };
+    await assert.rejects(restock.run({ ...quiet, supabase: fakeDb([order('IC-31', { rto_back_at: '2026-11-30T08:00:00Z' })]), store }), /KV down/);
+  }
+  store.get = get;
+  assert.equal(await copies(store), 5);
+});
+
+test('damaged or missing: off the shelf once, not added again, and undo puts it back', async () => {
+  const at = '2026-12-26T10:00:00Z';
+  const books = [{ title: 'Ikigai', qty: 2 }];
+  const store = memStore({
+    'warehouse:inventory': { items: { ikigai: { title: 'Ikigai', qty: 5 } } },
+    'warehouse:rto-returns': { orders: { 'IC-41': { order_id: 'IC-41', books, back_seen_at: at, stocked_at: at } }, checked: {}, baseline_at: '2026-11-01T00:00:00Z', updated_at: at },
+  });
+  await assert.rejects(restock.markBad(store, 'IC-41', 'lost'), /damaged or missing/);
+  assert.equal((await restock.markBad(store, 'IC-41', 'missing')).taken_off, true);
+  assert.equal(await copies(store), 3);
+  assert.equal((await restock.markBad(store, 'IC-41', 'damaged')).taken_off, false);   // a second press changes only the reason
+  assert.equal(await copies(store), 3);
+  await assert.rejects(restock.stockOne(store, 'IC-41'), /marked as damaged/);
+  await restock.run({ ...quiet, supabase: fakeDb([order('IC-41', { rto_back_at: at })]), store, now: Date.parse(at) + 3600e3 });
+  assert.equal(await copies(store), 3);
+  assert.equal((await restock.clearBad(store, 'IC-41')).put_back, true);
+  assert.equal(await copies(store), 5);
+  assert.equal((await restock.clearBad(store, 'IC-41')).put_back, false);
+  assert.equal(await copies(store), 5);
+});
+
+test('marked bad before the hourly run saw the parcel: recorded when proven, never on the shelf', async () => {
+  const row = order('IC-20261128-F4GMX');
+  const store = memStore({ 'warehouse:rto-returns': { orders: {}, checked: {}, baseline_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-30T09:00:00Z' } });
+  const findOrder = async (c) => (row.razorpay_order_id.endsWith(c) ? row : null);
+  const found = await restock.list(store, { q: 'f4gmx', findOrder });
+  assert.deepEqual(found.rows.map((e) => [e.order_id, e.pending]), [['IC-20261128-F4GMX', true]]);
+  assert.deepEqual((await restock.list(store, { q: 'zzzzz', findOrder })).rows, []);
+  await assert.rejects(restock.markBad(store, 'IC-20261128-NOPE1', 'damaged', { findOrder }), /Not a returned parcel/);
+  await restock.markBad(store, 'IC-20261128-F4GMX', 'damaged', { findOrder });
+  const xbTrack = async (awb) => ({ ...XB_BACK, awb_number: awb });
+  const r = await restock.run({ supabase: fakeDb([row]), store, xbTrack, npTrackMany: async () => new Map(), now: Date.parse('2026-11-30T12:00:00Z') });
+  assert.deepEqual(r.bad, ['IC-20261128-F4GMX']);
+  assert.equal(await copies(store), 0);
+  const e = (await store.get('warehouse:rto-returns')).orders['IC-20261128-F4GMX'];
+  assert.equal(e.bad.reason, 'damaged');
+  assert.equal(e.pending, undefined);
+});
+
+test('marked bad while the hourly run is still tracking: the mark and the count both survive', async () => {
+  const row = order('IC-51', { cart_items: [{ title: 'Ikigai', qty: 1 }] });
+  const store = memStore({ 'warehouse:rto-returns': { orders: {}, checked: {}, baseline_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-30T09:00:00Z' } });
+  const xbTrack = async (awb) => { await restock.markBad(store, 'IC-51', 'missing', { findOrder: async () => row }); return { ...XB_BACK, awb_number: awb }; };
+  await restock.run({ supabase: fakeDb([row]), store, xbTrack, npTrackMany: async () => new Map(), now: Date.parse('2026-11-30T12:00:00Z') });
+  assert.equal((await store.get('warehouse:rto-returns')).orders['IC-51'].bad.reason, 'missing');
+  assert.equal(await copies(store), 0);
 });

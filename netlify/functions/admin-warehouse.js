@@ -20,7 +20,10 @@
  *   POST { action:'undo' }                  undo the last 'printed'
  *   POST { action:'reprint', order_ids:[] | all:true } let printed orders show again
  *   GET  ?action=rto                        RTO parcels back with us (utils/rto-restock)
+ *   GET  ?action=rto&q=AB3CD                one return, by order number or AWB
  *   POST { action:'rto_add', order_id }     put a recorded return's books on the shelf
+ *   POST { action:'rto_bad', order_id, reason:'damaged'|'missing' }  its books cannot be sold
+ *   POST { action:'rto_good', order_id }    undo that
  */
 
 const { createClient } = require('@supabase/supabase-js');
@@ -50,7 +53,8 @@ async function readJSON(s, key, fallback) {
   const v = await s.get(key, { type: 'json' }).catch(() => null);
   return v && typeof v === 'object' ? v : fallback;
 }
-const readInv = async (s) => (await readJSON(s, KEY_INV, { items: {} })).items || {};
+// Not readJSON: a failed read must not look like an empty shelf and be saved as one.
+const readInv = async (s) => ((await s.get(KEY_INV, { type: 'json' })) || {}).items || {};
 const writeInv = (s, items) => s.setJSON(KEY_INV, { items, updated_at: new Date().toISOString() });
 
 async function readDone(s, now = Date.now()) {
@@ -140,7 +144,10 @@ async function handle(event, deps = {}) {
 
   try {
     if (event.httpMethod === 'GET') {
-      if (q.action === 'rto') return json(200, { ok: true, ...(await require('./utils/rto-restock').list(s)) });
+      if (q.action === 'rto') {
+        const restock = require('./utils/rto-restock');
+        return json(200, { ok: true, ...(await restock.list(s, { q: q.q, findOrder: (c) => restock.findReturn(deps.db || db(), c) })) });
+      }
       const inv = await readInv(s);
       if (q.action === 'match') {
         const done = await readDone(s);
@@ -185,6 +192,16 @@ async function handle(event, deps = {}) {
     if (action === 'rto_add') {
       const r = await require('./utils/rto-restock').stockOne(s, String(body.order_id || '').trim());
       return json(200, { ok: true, already: !!r.already, books: r.books, entry: r.entry });
+    }
+
+    // Opened and found damaged, or our book was not inside: never sellable stock.
+    if (action === 'rto_bad' || action === 'rto_good') {
+      const restock = require('./utils/rto-restock');
+      const id = String(body.order_id || '').trim();
+      if (!id) return json(400, { error: 'order_id required' });
+      if (action === 'rto_good') return json(200, { ok: true, ...(await restock.clearBad(s, id)) });
+      if (!restock.BAD[body.reason]) return json(400, { error: 'reason must be damaged or missing' });
+      return json(200, { ok: true, ...(await restock.markBad(s, id, body.reason, { findOrder: (c) => restock.findReturn(deps.db || db(), c) })) });
     }
 
     if (action === 'remove') {

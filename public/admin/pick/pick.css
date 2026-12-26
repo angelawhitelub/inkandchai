@@ -175,3 +175,6 @@ select { border: 1px solid var(--line-strong); background: var(--surface); borde
 .cov.sm.none { font-size: 12px; }
 .rto-books li { display: flex; align-items: center; gap: 8px; margin: 4px 0; list-style: none; }
 .rto-books { padding-left: 0; }
+.rto-find { display: flex; gap: 8px; margin: 8px 0 12px; max-width: 460px; } .rto-find input { flex: 1; min-width: 0; }
+.rto-row { grid-template-columns: minmax(0, 1fr); } .rto-act { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.rto-bad { color: var(--red); font-weight: 600; margin-top: 2px; }

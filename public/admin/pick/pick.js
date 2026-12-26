@@ -303,35 +303,81 @@
   }
 
   // ── RTO returns (rto-restock-scheduled puts their books on the shelf) ─────
+  // A parcel can come back damaged, or with something else in it: marked here,
+  // its books leave the shelf and are never counted.
+  const BAD = { damaged: 'Damaged', missing: 'Our book was not inside' };
   async function loadRto(box) {
     if (!box) return;
     try {
       const r = await api('admin-warehouse', { query: { action: 'rto' } });
       const all = r.rows || [];
-      const rows = all.filter((e) => !e.baseline || e.stocked_at);
-      const earlier = all.filter((e) => e.baseline && !e.stocked_at);
-      const when = (t) => t ? new Date(t).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+      const rows = all.filter((e) => !e.baseline || e.stocked_at || e.bad);
+      const earlier = all.filter((e) => e.baseline && !e.stocked_at && !e.bad);
       box.innerHTML = `<div class="sec-head"><h3>RTO returns <span class="muted small">(${r.total || 0})</span></h3></div>
-        <p class="small muted">Parcels the courier has delivered back to us. Their books go on the shelf by themselves, once, within the hour.${r.baseline_at ? ' Returns already back on ' + esc(when(r.baseline_at)) + ', when this started, were only recorded — add them if they are on the shelf.' : ''}</p>
+        <p class="small muted">Parcels the courier has delivered back to us. Their books go on the shelf by themselves, once, within the hour. Opened one and the book is damaged or not inside? Mark it, so it is not counted.${r.baseline_at ? ' Returns already back on ' + esc(rtoWhen(r.baseline_at)) + ', when this started, were only recorded — add them if they are on the shelf.' : ''}</p>
+        <form class="rto-find" id="rtoFind"><input type="search" placeholder="Order code or AWB, e.g. AB3CD" aria-label="Find a returned parcel by order code or AWB" autocomplete="off" autocapitalize="characters"><button class="btn sm">Find</button></form>
+        <div id="rtoFound"></div>
         ${rows.length ? `<div class="card shelf-rows">${rows.slice(0, 80).map(rtoRow).join('')}</div>`
           : '<div class="card empty small">No RTO parcel has come back since this started.</div>'}
         ${earlier.length ? `<details class="card" style="margin-top:10px"><summary>Already back before this started — recorded, not on the shelf (${earlier.length})</summary>
           <div class="shelf-rows">${earlier.slice(0, 150).map(rtoRow).join('')}</div></details>` : ''}`;
-      function rtoRow(e) { return `<div class="order" data-rto="${esc(e.order_id)}" style="grid-template-columns:1fr auto">
-          <div><div class="row" style="justify-content:space-between"><span class="id">${esc(e.order_id)}</span><span class="small muted">${esc(e.courier || '')}</span></div>
-          <ul class="rto-books">${(e.books || []).map((b) => `<li>${cover(b, 'sm')}<span>${b.qty} × ${esc(b.title)}</span></li>`).join('') || '<li class="muted">no books listed</li>'}</ul>
-          <div class="small muted">back ${esc(when(e.back_seen_at))}${e.stocked_at ? ' · on the shelf ' + esc(when(e.stocked_at)) : ''}</div></div>
-          <div>${e.stocked_at ? '<span class="small" style="color:var(--green,#2f7d32)">✓ added</span>' : (e.books || []).length ? '<button class="btn sm" data-rto-add>Add to shelf</button>' : ''}</div></div>`; }
-      box.querySelectorAll('[data-rto-add]').forEach((btn) => {
-        btn.onclick = () => busy(btn, async () => {
-          const id = btn.closest('[data-rto]').dataset.rto;
-          const x = await api('admin-warehouse', { method: 'POST', body: { action: 'rto_add', order_id: id } });
-          state.match = null;
-          toast(x.already ? 'Already on the shelf' : 'Added to the shelf');
+      wireRto(box);
+      const found = box.querySelector('#rtoFound');
+      box.querySelector('#rtoFind').onsubmit = (ev) => {
+        ev.preventDefault();
+        const q = ev.target.querySelector('input').value.trim();
+        if (q.length < 5) { found.innerHTML = q ? '<p class="small muted">Type the last 5 letters of the order number, or the AWB.</p>' : ''; return; }
+        busy(ev.target.querySelector('button'), async () => {
+          const f = await api('admin-warehouse', { query: { action: 'rto', q } });
+          found.innerHTML = (f.rows || []).length ? `<div class="card shelf-rows">${f.rows.map(rtoRow).join('')}</div>`
+            : '<div class="card empty small">No returned parcel with that number.</div>';
+          wireRto(found);
+        });
+      };
+    } catch (e) { if (!e.quiet) box.innerHTML = '<div class="card empty small">⚠️ RTO returns: ' + esc(e.message) + '</div>'; }
+  }
+
+  const rtoWhen = (t) => t ? new Date(t).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+  function rtoRow(e) {
+    const books = e.books || [];
+    const status = e.bad ? '' : e.stocked_at ? ' · on the shelf ' + esc(rtoWhen(e.stocked_at)) : '';
+    return `<div class="order rto-row" data-rto="${esc(e.order_id)}">
+      <div><div class="row" style="justify-content:space-between"><span class="id">${esc(e.order_id)}</span><span class="small muted">${esc(e.courier || '')}</span></div>
+      <ul class="rto-books">${books.map((b) => `<li>${cover(b, 'sm')}<span>${b.qty} × ${esc(b.title)}</span></li>`).join('') || '<li class="muted">no books listed</li>'}</ul>
+      <div class="small muted">${e.pending ? 'courier has not confirmed the return yet' : 'back ' + esc(rtoWhen(e.back_seen_at)) + status}</div>
+      ${e.bad ? `<div class="small rto-bad">${esc(BAD[e.bad.reason] || 'Marked bad')} · not counted</div>` : ''}</div>
+      <div class="rto-act">${e.bad ? '<button class="btn sm ghost" data-rto-good>Undo</button>'
+        : (e.stocked_at ? '<span class="small" style="color:var(--green,#2f7d32)">✓ added</span>' : books.length && !e.pending ? '<button class="btn sm" data-rto-add>Add to shelf</button>' : '')
+          + '<button class="btn sm ghost" data-rto-bad>Damaged / missing</button>'}</div></div>`;
+  }
+  function wireRto(root) {
+    const idOf = (btn) => btn.closest('[data-rto]').dataset.rto;
+    const on = (sel, fn) => root.querySelectorAll(sel).forEach((btn) => { btn.onclick = () => fn(btn, idOf(btn)); });
+    on('[data-rto-add]', (btn, id) => busy(btn, async () => {
+      const x = await api('admin-warehouse', { method: 'POST', body: { action: 'rto_add', order_id: id } });
+      state.match = null;
+      toast(x.already ? 'Already on the shelf' : 'Added to the shelf');
+      viewShelf();
+    }));
+    on('[data-rto-good]', (btn, id) => busy(btn, async () => {
+      const x = await api('admin-warehouse', { method: 'POST', body: { action: 'rto_good', order_id: id } });
+      state.match = null;
+      toast(x.put_back ? 'Back on the shelf' : 'Mark removed');
+      viewShelf();
+    }));
+    on('[data-rto-bad]', (_btn, id) => {
+      const p = openSheet(`<h3>What is wrong with ${esc(id)}?</h3><p>Its books come off the shelf and are not counted again. You can undo this.</p>
+        <div class="actions"><button class="btn" data-why="damaged">The book is damaged</button><button class="btn" data-why="missing">Our book was not inside</button><button class="btn ghost" data-no>Cancel</button></div>`);
+      p.querySelector('[data-no]').onclick = closeSheet;
+      p.querySelectorAll('[data-why]').forEach((b) => {
+        b.onclick = () => busy(b, async () => {
+          const x = await api('admin-warehouse', { method: 'POST', body: { action: 'rto_bad', order_id: id, reason: b.dataset.why } });
+          closeSheet(); state.match = null;
+          toast(x.taken_off ? 'Marked, and taken off the shelf' : 'Marked. It will not be counted');
           viewShelf();
         });
       });
-    } catch (e) { if (!e.quiet) box.innerHTML = '<div class="card empty small">⚠️ RTO returns: ' + esc(e.message) + '</div>'; }
+    });
   }
 
   // ── Labels ────────────────────────────────────────────────────────────────
