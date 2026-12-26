@@ -37,6 +37,8 @@ const xb = require('./xpressbees');
 
 const PAGE_LIMIT = 200;
 const MAX_PAGES = 25;
+// Pages read side by side: one by one took 11-29 s (26 Dec 2026).
+const PAGES_AT_ONCE = 5;
 const CACHE_MS = 90 * 1000;
 
 const COURIERS = new Set(['xpressbees', 'nimbuspost', 'ekart', 'delhivery', 'ithink', 'shiprocket', 'dtdc']);
@@ -62,13 +64,19 @@ async function readPanelIndex(panelOrders) {
   const seen = new Set();
   const index = new Map();
   const rank = { booked: 3, queued: 2, cancelled: 1 };
+  // Page p's answer, or its error: judged below in page order, so an error on a
+  // page past the end does not count and any other one still stops the booking.
+  const page = (p) => panelOrders({ params: { limit: String(PAGE_LIMIT), page_no: String(p) } }).catch((error) => ({ error }));
+  let wave = [];
   for (let p = 1; p <= MAX_PAGES; p += 1) {
-    let out;
-    try {
-      out = await panelOrders({ params: { limit: String(PAGE_LIMIT), page_no: String(p) } });
-    } catch (e) {
-      if (p > 1 && /no data found/i.test(e.message)) break;
-      throw e;
+    if (!wave.length) {
+      const size = Math.min(PAGES_AT_ONCE, MAX_PAGES - p + 1);
+      wave = await Promise.all(Array.from({ length: size }, (_, i) => page(p + i)));
+    }
+    const out = wave.shift();
+    if (out.error) {
+      if (p > 1 && /no data found/i.test(out.error.message)) break;
+      throw out.error;
     }
     const fresh = (out.rows || []).filter((r) => !seen.has(String(r.id)));
     for (const r of out.rows || []) seen.add(String(r.id));

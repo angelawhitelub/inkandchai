@@ -166,3 +166,28 @@ test('international orders are booked by hand: no courier path may take one', as
     assert.equal(guard(order({ customer_address: '12 MG Road, Delhi, Delhi, 110024' })), null, courier);
   }
 });
+
+test('the panel is read five pages at a time; every page counts and a real error still stops it', async () => {
+  const { bookingGuard } = require('./booking-guard');
+  const order = (n) => ({ id: `u${n}`, razorpay_order_id: `IC-20990101-P${n}`, tracking_id: null });
+  const go = async (last, broken) => {
+    let now = 0; let most = 0;
+    const panelOrders = async ({ params }) => {
+      const p = Number(params.page_no);
+      now += 1; most = Math.max(most, now);
+      await new Promise((r) => setTimeout(r, 2));
+      now -= 1;
+      if (p === broken) throw new Error('XpressBees order list failed: timeout');
+      if (p > last) throw new Error('XpressBees order list failed: No data Found.');
+      return { rows: [{ id: `r${p}`, order_number: `IC-20990101-P${p}`, status: 'booked', awb_number: `A${p}` }] };
+    };
+    const guard = await bookingGuard({ courier: 'ekart', deps: { panelOrders } });
+    return { guard, most };
+  };
+  const { guard, most } = await go(7);
+  assert.equal(most, 5);
+  for (const n of [1, 5, 6, 7]) assert.equal(guard(order(n)).kind, 'xb_panel_booked');
+  assert.equal(guard(order(8)), null);
+  assert.equal((await go(7, 3)).guard(order(1)).kind, 'guard_unavailable');
+  assert.equal((await go(3, 5)).guard(order(3)).kind, 'xb_panel_booked', 'an error past the last page does not count');
+});
