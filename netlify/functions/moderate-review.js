@@ -8,6 +8,7 @@
 
 const { createClient } = require('@supabase/supabase-js');
 const { adminAuthOk } = require('./utils/passkey');
+const { requireAdmin } = require('./utils/admin-auth');
 const { purgeReviews } = require('./utils/purge-cache');
 
 const CORS = {
@@ -19,7 +20,8 @@ const CORS = {
 exports.handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: CORS, body: '' };
   if (event.httpMethod !== 'POST') return { statusCode: 405, headers: CORS, body: JSON.stringify({ error: 'Method not allowed' }) };
-  if (!adminAuthOk(event)) return { statusCode: 401, headers: CORS, body: JSON.stringify({ error: 'Unauthorized' }) };
+  // An employee needs the “Reviews” box (utils/staff-permissions).
+  if (!adminAuthOk(event)) { const block = requireAdmin(event, CORS); if (block) return block; }
 
   const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY, {
     auth: { autoRefreshToken: false, persistSession: false },

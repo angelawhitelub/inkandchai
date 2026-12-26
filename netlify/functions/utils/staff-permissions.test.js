@@ -76,7 +76,9 @@ test('the owner is never limited, and nothing outside the staff list opens', () 
   assert.equal(code('phonepe-refund', {}, none, owner), 200);
   assert.equal(staffMay(call('x', {}, none, owner), 'refunds'), true);
   const every = Object.fromEntries(P.PERMISSIONS.map((p) => [p.id, true]));
-  for (const name of ['admin-users', 'xpressbees-ship', 'delete-order', 'update-product-override', 'admin-promotions']) assert.equal(code(name, {}, every), 403, name);
+  for (const name of ['admin-users', 'delete-order', 'delete-product', 'admin-promotions', 'admin-product-coupons', 'admin-product-redirects', 'admin-country-blocks', 'admin-inventory',
+    'bulk-update-orders', 'bulk-update-product-prices', 'nimbuspost-order-push', 'nimbuspost-ship-bulk-background', 'xpressbees-auto-ship', 'xpressbees-order-cancel', 'whatsapp-broadcast', 'request-reviews',
+    'delete-abandoned-checkout', 'rto-refund-candidates', 'profit-report', 'daily-profit', 'gst-sales-report', 'admin-cancel-window', 'bot-settings', 'admin-stock-notice', 'admin-pay-later']) assert.equal(code(name, {}, every), 403, name);
   for (const name of Object.keys(P.NEEDS)) assert.ok(STAFF_ENDPOINT_PERMISSIONS[name], `${name} is reachable by staff at all`);
 });
 
@@ -109,12 +111,18 @@ test('cancelling an order paid online needs refunds, before anything is changed'
 test('the admin page knows every box, and hides by functions that exist', () => {
   const html = fs.readFileSync(path.join(__dirname, '../../../public/admin/index.html'), 'utf8');
   const block = html.slice(html.indexOf('const STAFF_BUTTONS = {'), html.indexOf('function applyStaffButtons()'));
-  const map = new Function(`${block}; return STAFF_BUTTONS;`)();
+  const { map, ownerOnly } = new Function(`${block}; return { map: STAFF_BUTTONS, ownerOnly: OWNER_BUTTONS };`)();
+  for (const fn of ownerOnly) assert.match(html, new RegExp(`function ${fn}\\(`), fn);
+  const needs = new Function(`${html.slice(html.indexOf('const STAFF_TAB_NEEDS = {'), html.indexOf('function staffTabOpen('))}; return STAFF_TAB_NEEDS;`)();
   const ids = new Set(P.PERMISSIONS.map((p) => p.id));
   for (const [id, fns] of Object.entries(map)) {
     assert.ok(ids.has(id), id);
     for (const fn of fns) assert.match(html, new RegExp(`function ${fn}\\(`), fn);
   }
+  for (const id of Object.values(needs)) assert.ok(ids.has(id), id);
+  // Before the boxes arrive the page assumes the server's own defaults.
+  const guess = new Function('adminRole', 'adminPerms', `${html.slice(html.indexOf('function staffCan(id) {'), html.indexOf('let adminIdleTimer'))}; return staffCan;`)('support', null);
+  for (const p of P.PERMISSIONS) assert.equal(guess(p.id), p.on, p.id);
   const can = new Function('adminRole', 'adminPerms', `${html.slice(html.indexOf('function staffCan(id) {'), html.indexOf('let adminIdleTimer'))}; return staffCan;`);
   assert.equal(can('owner', null)('store_credit'), true);
   assert.equal(can('support', null)('store_credit'), false);
@@ -136,4 +144,74 @@ test('one box saved for one login leaves the rest as they were; the credit list 
   assert.deepEqual((await P.readStaffCredits(st)).map((c) => c.code), ['B', 'A']);
   // Storage down: the save fails, it does not start again from an empty list.
   await assert.rejects(P.savePermissions(EMAIL, { refunds: true }, { get: async () => { throw new Error('kv down'); }, setJSON: async () => assert.fail('must not write') }));
+});
+
+// Owner, 26 Dec 2026: "add more permissions for employee".
+const NEW = {
+  new_orders: [['admin-screenshot-order', { action: 'read_text' }], ['push-book-request']],
+  cod_block: [['admin-cod-block', { action: 'add', order_id: 'IC-1' }]],
+  refund_notice: [['admin-refund-notice', { order_id: 'IC-1' }]],
+  print_labels: [['admin-order-label'], ['admin-xpressbees-labels'], ['admin-nimbuspost-labels'], ['admin-pickup-report-pdf']],
+  book_couriers: [['xpressbees-ship', { order_id: 'IC-1', dry_run: true }], ['xpressbees-ship', { order_id: 'IC-1' }], ['nimbuspost-ship', { order_id: 'IC-1' }],
+    ['admin-reassign-awb', { order_id: 'IC-1' }], ['admin-split-order', { order_id: 'IC-1' }], ['admin-order-label']],
+  warehouse: [['admin-warehouse', { action: 'scan' }], ['admin-warehouse', { action: 'rto_bad' }], ['admin-order-label']],
+  ndr: [['ndr-manager', { action: 'list' }], ['ndr-manager', { action: 'submit', items: [] }]],
+  book_requests: [['get-book-requests'], ['site-book-request']],
+  reviews: [['get-reviews'], ['moderate-review'], ['add-review'], ['admin-update-review'], ['sign-product-video-upload']],
+  abandoned: [['get-abandoned-checkouts'], ['send-abandoned-email']],
+  feedback: [['site-feedback'], ['bug-report']],
+  edit_books: [['update-product-override', { slug: 'x' }], ['create-product-listing', { slug: 'x', title: 'X' }], ['update-catalog-content'], ['update-product-shipping-rules'],
+    ['restore-listing'], ['admin-cod-rules'], ['admin-qty-limits'], ['generate-listing-copy']],
+  add_books: [['create-product-listing', { mode: 'create', title: 'X' }], ['create-product-listing', { title: 'X' }], ['admin-amazon-listing'], ['generate-listing-copy']],
+};
+
+test('the new boxes start off, and each opens its own thing only', () => {
+  const fresh = P.effective(null);
+  const none = Object.fromEntries(P.PERMISSIONS.map((p) => [p.id, false]));
+  for (const [id, calls] of Object.entries(NEW)) {
+    assert.equal(fresh[id], false, id);
+    for (const [name, body] of calls) {
+      if (name !== 'sign-product-video-upload') assert.equal(code(name, body), 403, `${name} before any tick`);   // Reels already allowed that one
+      assert.equal(code(name, body, { ...none, [id]: true }), 200, `${id} opens ${name} ${JSON.stringify(body || {})}`);
+    }
+  }
+  // An employee ticked before these existed gets none of them by surprise.
+  const old = Object.fromEntries(P.PERMISSIONS.filter((p) => !NEW[p.id]).map((p) => [p.id, true]));
+  for (const [id, calls] of Object.entries(NEW)) {
+    for (const [name, body] of calls) if (name !== 'sign-product-video-upload') assert.equal(code(name, body, old), 403, `${id} ${name}`);
+  }
+  assert.equal(code('create-product-listing', { mode: 'create', title: 'X' }, { ...none, edit_books: true }), 403);
+  assert.equal(code('create-product-listing', { slug: 'x', title: 'X' }, { ...none, add_books: true }), 403);
+});
+
+test('bulk booking, overrides and switches stay with the owner even when the box is ticked', () => {
+  const every = Object.fromEntries(P.PERMISSIONS.map((p) => [p.id, true]));
+  for (const [name, body] of [
+    ['xpressbees-ship', { order_ids: ['IC-1'] }], ['xpressbees-ship', { action: 'job_start', mode: 'book' }], ['xpressbees-ship', { action: 'candidates' }], ['xpressbees-ship', {}],
+    ['xpressbees-ship', { order_id: 'IC-1', released_elsewhere: ['IC-1'] }], ['xpressbees-ship', { order_id: 'IC-1', force: true }], ['xpressbees-ship', { order_id: ['IC-1', 'IC-2'] }],
+    ['nimbuspost-ship', { order_ids: ['IC-1', 'IC-2'] }], ['nimbuspost-ship', { order_id: 'IC-1', courier_id: 5 }],
+    ['ndr-manager', { action: 'settings', auto: true }], ['ndr-manager', { action: 'address_asks', send: true, awbs: ['1'] }],
+    ['admin-warehouse', { action: 'clear', confirm: true }], ['admin-cod-block', { action: 'address_rule', mode: 'all' }]]) {
+    const r = requireAdmin(call(name, body, every));
+    assert.equal(r && r.statusCode, 403, `${name} ${JSON.stringify(body)}`);
+    assert.match(JSON.parse(r.body).error, /Only the owner/);
+    assert.equal(code(name, body, every, owner), 200);
+  }
+});
+
+test('every endpoint opened by a box has a rule, and every box is used', () => {
+  for (const [name, kind] of Object.entries(STAFF_ENDPOINT_PERMISSIONS)) {
+    if (kind === 'ticked') assert.ok(P.NEEDS[name], `${name} has no rule: any employee could use it`);
+  }
+  const src = fs.readFileSync(path.join(__dirname, 'staff-permissions.js'), 'utf8');
+  for (const p of P.PERMISSIONS) {
+    assert.ok(p.group, p.id);
+    assert.ok(src.split(`'${p.id}'`).length > 2, `${p.id} opens nothing`);
+  }
+});
+
+test('an employee needs the Reviews box to approve a review; nobody gets in without a login', async () => {
+  const { handler } = require('../moderate-review');
+  assert.equal((await handler(call('moderate-review', { review_id: 'x', action: 'approve' }))).statusCode, 403);
+  assert.equal((await handler({ ...call('moderate-review', {}), headers: {} })).statusCode, 401);
 });

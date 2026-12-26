@@ -502,8 +502,9 @@ exports.handler = async (event = {}, ctx, depsIn) => {
     }
   }
   const block = requireAdmin(event, CORS); if (block) return block;
+  // An employee needs the “Failed deliveries” box (utils/staff-permissions).
   const p = getAdminPayload(event);
-  if (p && p.role && p.role !== 'owner') return json(403, { error: 'Only the owner can use the NDR manager.' });
+  const by = p && p.role && p.role !== 'owner' ? String(p.sub || '').replace(/^email:/, '') : 'admin';
   let body = {};
   try { body = JSON.parse(event.body || '{}') || {}; } catch { return json(400, { error: 'Invalid JSON' }); }
   try {
@@ -529,7 +530,7 @@ exports.handler = async (event = {}, ctx, depsIn) => {
     if (body.action === 'submit') {
       const items = Array.isArray(body.items) ? body.items.slice(0, 300) : [];
       if (!items.length) return json(400, { error: 'Nothing to send' });
-      return json(200, { ok: true, results: await submit(deps, items, { by: 'admin' }) });
+      return json(200, { ok: true, results: await submit(deps, items, { by }) });
     }
     return json(400, { error: 'Unknown action' });
   } catch (e) {

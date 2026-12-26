@@ -358,11 +358,14 @@ test('pure rules', () => {
   assert.deepEqual(sameCourier([{ courierId: 'x', courierName: 'Delhivery Surface DT_Stressed' }], null, 'Delhivery Surface DT'), []);
 });
 
-test('the button is in the order row and the side window, for the owner', () => {
+test('the button is in the order row and the side window, for the owner and staff with the “Book couriers” box', () => {
   const read = (f) => fs.readFileSync(path.join(__dirname, '../../../public/admin', f), 'utf8');
-  assert.match(read('index.html'), /adminRole === 'owner' && !reassignBlock\(o\)/);
+  assert.match(read('index.html'), /staffCan\('book_couriers'\) && !reassignBlock\(o\)/);
   assert.match(read('order-panel.js'), /Reassign AWB/);
   assert.match(read('order-panel.js'), /window\.pickCourier = pickCourier/);
   assert.match(read('index.html'), /await pickCourier\(p\)[\s\S]{0,200}courier: pick\.key/);
-  assert.equal(require('./admin-auth').STAFF_ENDPOINT_PERMISSIONS['admin-reassign-awb'], undefined);
+  assert.equal(require('./admin-auth').STAFF_ENDPOINT_PERMISSIONS['admin-reassign-awb'], 'ticked');
+  const P = require('./staff-permissions');
+  assert.deepEqual(P.NEEDS['admin-reassign-awb']({}), [['book_couriers']]);
+  assert.equal(P.effective(null).book_couriers, false);
 });

@@ -354,7 +354,7 @@ tr:hover td{background:rgba(122,88,21,0.075);}
 .admin-tab{font-size:.72rem;font-weight:700;color:#46505a;letter-spacing:.1em;}
 .admin-tab.active{color:#644607;background:#fff8e7;border-bottom-color:#8a6419;}
 /* Staff (customer care) logins never see sales: revenue, analytics, lifetime totals (owner, 3 Dec 2026). */
-body.staff-view #analyticsPanel,body.staff-view #statusBreakdown,body.staff-view .owner-figure{display:none!important;}
+body.staff-view #analyticsPanel,body.staff-view #statusBreakdown,body.staff-view .owner-figure,body.staff-view .owner-only:not(.admin-tab){display:none!important;}
 #statusBreakdown{font-size:.68rem!important;color:#46505a!important;font-weight:600;line-height:1.7;}
 #kpiTodayOrders,#kpiWeekOrders,#kpiMonthOrders,#kpiAOVsub,
 #chartPeak,#revenueChartLabels{font-size:.7rem!important;color:#4f5964!important;font-weight:600;}
@@ -1094,6 +1094,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
       <button type="button" class="admin-nav-trigger" aria-expanded="false" aria-controls="admin-menu-shipping"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h11v12H3zM14 9h4l3 4v4h-7"/><circle cx="7" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></svg><span>Shipping</span><span class="admin-group-count" hidden></span><svg class="nav-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
       <div class="admin-nav-menu" id="admin-menu-shipping" hidden><p class="admin-menu-title">Pickup & refunds</p>
         <a class="admin-tab" data-tab="notpicked" href="/admin/#notpicked" onclick="return adminTabClick(event,'notpicked')" title="Orders 48 h+ old that no courier has picked up">Not Picked Up <span id="notPickedBadge" style="display:none;background:#c98a36;color:#fff;border-radius:10px;padding:0 5px;font-size:.55rem;margin-left:2px;line-height:1.6"></span></a>
+        <a class="admin-tab" data-tab="pick" href="/admin/pick/" title="Warehouse app: shelf count by photo, labels for books on the shelf, returned parcels">Warehouse app</a>
         <a class="admin-tab owner-only" data-tab="ndr" href="/admin/#ndr" onclick="return adminTabClick(event,'ndr')" title="Failed deliveries on XpressBees and NimbusPost: AI reads the courier remark and the customer's answers, you send re-attempt / new number">NDR <span id="ndrBadge" style="display:none;background:#c98a36;color:#fff;border-radius:10px;padding:0 5px;font-size:.55rem;margin-left:2px;line-height:1.6"></span></a>
         <a class="admin-tab owner-only" data-tab="rtorefunds" href="/admin/#rtorefunds" onclick="return adminTabClick(event,'rtorefunds')">RTO Refunds <span id="rtoRefundBadge" style="display:none;background:#c98a36;color:#fff;border-radius:10px;padding:0 5px;font-size:.55rem;margin-left:2px;line-height:1.6"></span></a>
         <div class="admin-menu-divider" aria-hidden="true"></div>
@@ -1877,7 +1878,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
 
   <div class="admin-section" id="tab-create">
 
-  <section class="product-panel" style="margin-bottom:1.2rem;">
+  <section class="product-panel owner-only" style="margin-bottom:1.2rem;">
     <div class="product-head">
       <div>
         <h2>Import from 99bookstores</h2>
@@ -2074,7 +2075,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
     <p class="hint" id="removedCacheNote" style="margin-top:0.7rem;">The storefront caches stock for an hour, at the CDN and again in each visitor's browser — a restored product can take up to that long to become buyable for everyone.</p>
   </section>
 
-  <p class="hint" style="margin:0 0 1rem;">🗑️ Taken-down product pages now have their own page: <a href="/admin/#deleted" onclick="return adminTabClick(event,'deleted')" style="color:var(--gold);">Deleted Pages →</a></p>
+  <p class="hint owner-only" style="margin:0 0 1rem;">🗑️ Taken-down product pages now have their own page: <a href="/admin/#deleted" onclick="return adminTabClick(event,'deleted')" style="color:var(--gold);">Deleted Pages →</a></p>
 
   <section class="product-panel" id="productEditorSection">
     <div class="product-head">
@@ -2083,9 +2084,9 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
         <p>Search a listing and update pricing, book details, images, and SEO metadata without editing code. Changes are live on the storefront.</p>
       </div>
       <div class="mini-actions">
-        <input id="merchantPriceCsv" type="file" accept=".csv,text/csv" style="max-width:210px;font-size:.62rem;"/>
-        <button class="btn-green" onclick="applyMerchantPriceCsv(this)">Apply Suggested Prices</button>
-        <button class="btn-outline" onclick="switchTab('inventory')">📋 Bulk edit in Manage Inventory</button>
+        <input class="owner-only" id="merchantPriceCsv" type="file" accept=".csv,text/csv" style="max-width:210px;font-size:.62rem;"/>
+        <button class="owner-only btn-green" onclick="applyMerchantPriceCsv(this)">Apply Suggested Prices</button>
+        <button class="owner-only btn-outline" onclick="switchTab('inventory')">📋 Bulk edit in Manage Inventory</button>
         <button class="btn-outline" onclick="fetchProducts()">Refresh Products</button>
       </div>
     </div>
@@ -2093,7 +2094,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
       <input class="search-box" id="productSearch" placeholder="🔍 Search product title, author, slug" oninput="renderProductList()"/>
       <span class="hint" id="productMeta">Product editor loads after login.</span>
     </div>
-    <details style="margin:-.25rem 0 .8rem;font-size:.62rem;color:var(--cream-dim);">
+    <details class="owner-only" style="margin:-.25rem 0 .8rem;font-size:.62rem;color:var(--cream-dim);">
       <summary style="cursor:pointer;color:var(--gold-dim);">Paste Merchant price CSV instead</summary>
       <textarea id="merchantPriceCsvText" placeholder="Paste the complete Merchant Center price suggestions CSV here" style="width:100%;min-height:90px;margin-top:.5rem;"></textarea>
     </details>
@@ -2261,7 +2262,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
               <p class="hint" style="margin:.35rem 0 0;">Use a complete six-digit PIN or an asterisk prefix such as <code>110*</code>. State-wide Delhi and Haryana rules are also checked from the PIN itself.</p>
             </div>
           </details>
-          <details id="prodCouponEditor" open style="margin-top:.8rem;border:1px solid var(--border);padding:.85rem;border-radius:12px;background:rgba(201,168,76,.035);">
+          <details class="owner-only" id="prodCouponEditor" open style="margin-top:.8rem;border:1px solid var(--border);padding:.85rem;border-radius:12px;background:rgba(201,168,76,.035);">
             <summary style="cursor:pointer;color:var(--gold);font-weight:700;font-size:.72rem;letter-spacing:.12em;text-transform:uppercase;">Product-specific coupons</summary>
             <p class="hint" style="margin:.65rem 0 0;">Create a prepaid coupon for this product. Percentage discounts apply only to eligible product lines; fixed INR discounts apply once per order.</p>
             <div class="form-row" style="margin-top:.75rem;">
@@ -2328,7 +2329,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
             </div>
             <div id="prodAplusBlocks" style="display:grid;gap:.8rem;"></div>
             <div style="display:flex;gap:.6rem;flex-wrap:wrap;margin-top:.8rem;">
-              <button class="btn-outline" type="button" id="prodAplusAiBtn" onclick="draftAplusWithAi(this)" style="border-color:rgba(201,168,76,.5);color:var(--gold);">✨ Draft A+ with AI</button>
+              <button class="owner-only btn-outline" type="button" id="prodAplusAiBtn" onclick="draftAplusWithAi(this)" style="border-color:rgba(201,168,76,.5);color:var(--gold);">✨ Draft A+ with AI</button>
               <label style="display:inline-flex;align-items:center;gap:.35rem;font-size:.72rem;color:var(--cream-dim);text-transform:none;letter-spacing:0;"><input type="checkbox" id="prodAplusAiImages" checked style="width:auto;margin:0;"/> with AI pictures (about ₹5 each)</label>
               <button class="btn-outline" type="button" onclick="addAplusBlock()">+ Add A+ Module</button>
               <button class="btn-green" type="button" id="prodAplusSaveBtn" onclick="saveAplusContent(true)">Save A+ Content</button>
@@ -2446,6 +2447,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
             </div>
             <p class="hint" id="prodNoReturnsMsg" style="margin-top:.65rem;"></p>
             <div id="prodNoReturnsList" class="hint" style="margin-top:.4rem;"></div>
+            <div class="owner-only">
             <p class="hint" id="prodCountriesCurrent" style="margin:.85rem 0 0;padding-top:.75rem;border-top:1px solid var(--border);color:var(--cream-dim);"></p>
             <div style="margin:.75rem 0 0;font-size:.8rem;">🌍 Block this book in some countries</div>
             <p class="hint" style="margin:.35rem 0 0;">Someone in a blocked country cannot open this book's link: they get a page that says "This product does not exist". It is also hidden from them in search and listings, and checkout refuses it, for a buyer there or a delivery there. Visitors in India and Google still see it. To stop selling it in India, use Remove From Sale.</p>
@@ -2471,8 +2473,9 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
               <button class="btn-green" type="button" id="prodPayLaterSaveBtn" onclick="savePayLaterBook()">Save Pay Later Setting</button>
             </div>
             <p class="hint" id="prodPayLaterMsg" style="margin-top:.65rem;"></p>
+            </div>
           </details>
-          <details id="prodNewTitleAlert" ontoggle="if (this.open) loadNtaReport()" style="margin-top:1rem;border:1px solid var(--border);padding:.85rem;border-radius:12px;background:rgba(37,211,102,.05);">
+          <details class="owner-only" id="prodNewTitleAlert" ontoggle="if (this.open) loadNtaReport()" style="margin-top:1rem;border:1px solid var(--border);padding:.85rem;border-radius:12px;background:rgba(37,211,102,.05);">
             <summary style="cursor:pointer;color:#25d366;font-weight:700;font-size:.72rem;letter-spacing:.12em;text-transform:uppercase;">📣 New-title alert (WhatsApp + email)</summary>
             <p class="hint" style="margin:.65rem 0 0;">Tells past buyers about <strong>this book</strong> on WhatsApp and/or email: everyone who bought the same author before, the same kind of book, or <strong>a specific book you name</strong> ("people who ordered X, you may like this"). People who already bought this book, said STOP, unsubscribed, or got a marketing message in the cooldown window are left out, and nobody gets the same book twice on the same channel. <strong>Always press Dry run first</strong> — it sends nothing and shows who would get it and what it costs.</p>
             <div class="form-grid" style="margin-top:.75rem;">
@@ -2508,7 +2511,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
             <div id="ntaReport" class="hint" style="margin-top:.5rem;"></div>
             <p class="hint" style="margin-top:.7rem;">Sends the book's cover as the picture on top. Uses the WhatsApp template <code>new_title_alert_v1</code> (or <code>WHATSAPP_NEW_TITLE_TEMPLATE</code>), which must be approved in Meta as <em>Marketing</em> with an <em>Image</em> header first. About ₹0.91 a message. The email has the cover on top, an <em>Exclusive!</em> headline, the title, author, why they got it, the price and a button to the book, plus an unsubscribe link.</p>
           </details>
-          <details id="prodRedirectEditor" open style="margin-top:1rem;border:1px solid var(--border);padding:.85rem;border-radius:12px;background:rgba(122,110,98,.06);">
+          <details class="owner-only" id="prodRedirectEditor" open style="margin-top:1rem;border:1px solid var(--border);padding:.85rem;border-radius:12px;background:rgba(122,110,98,.06);">
             <summary style="cursor:pointer;color:var(--gold);font-weight:700;font-size:.72rem;letter-spacing:.12em;text-transform:uppercase;">↪️ Redirect this page</summary>
             <p class="hint" style="margin:.65rem 0 0;">Everyone who opens this book's link lands on the page you choose instead: another book, a category, a collection or any other page of this website. While it is on, this book is also left out of search, listings, the Google feed and the sitemap. Nothing is deleted, and you can stop it at any time.</p>
             <p class="hint" id="prodRedirectCurrent" style="margin:.6rem 0 0;color:var(--cream-dim);"></p>
@@ -2532,7 +2535,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
             <p class="hint" id="prodRedirectMsg" role="status" style="margin-top:.65rem;"></p>
             <div id="prodRedirectList" class="hint" style="margin-top:.4rem;"></div>
           </details>
-          <details id="prodSalesLineageEditor" style="display:none;margin-top:1rem;border:1px solid var(--border);padding:.85rem;border-radius:12px;background:rgba(232,160,48,.04);">
+          <details class="owner-only" id="prodSalesLineageEditor" style="display:none;margin-top:1rem;border:1px solid var(--border);padding:.85rem;border-radius:12px;background:rgba(232,160,48,.04);">
             <summary style="cursor:pointer;color:#e8a030;font-weight:700;font-size:.72rem;letter-spacing:.12em;text-transform:uppercase;">🔥 Sold count from the original listing</summary>
             <p class="hint" style="margin:.65rem 0 0;">For a duplicated listing: the product page's <strong>"🔥 N sold"</strong> line adds the original listing's sales to this page's own. Duplicates made with <em>Duplicate as New Listing</em> get this automatically; use this box for older copies. Shown from 10 sold; updates within the hour.</p>
             <p class="hint" id="prodSalesLineageCurrent" style="margin:.6rem 0 0;color:var(--cream-dim);"></p>
@@ -2578,10 +2581,10 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
             <button class="btn-outline" onclick="openSelectedProduct()">Open Product Page</button>
             <button class="btn-outline" id="prodCloneBtn" onclick="cloneSelectedProduct(this)" title="Makes an exact copy right away, with its own product ID and page.">📑 Copy Listing</button>
             <button class="btn-outline" onclick="duplicateSelectedProduct()" title="Opens Create Listing pre-filled with this product's details. Nothing is saved until you press Create.">📋 Duplicate as New Listing</button>
-            <button class="btn-outline" type="button" id="prodIndiaOnlyBtn" onclick="toggleIndiaOnly()" disabled title="Blocks this book's page in every country outside India. Saved at once; press again to undo.">🇮🇳 India Only</button>
+            <button class="owner-only btn-outline" type="button" id="prodIndiaOnlyBtn" onclick="toggleIndiaOnly()" disabled title="Blocks this book's page in every country outside India. Saved at once; press again to undo.">🇮🇳 India Only</button>
             <button id="prodRemoveBtn" class="btn-outline" onclick="toggleProductRemoved(this)" style="border-color:rgba(224,80,80,0.35);color:#c93636;">Remove From Sale</button>
             <button class="btn-outline" onclick="clearProductOverride()" style="border-color:rgba(224,80,80,0.35);color:#c93636;">Disable Override</button>
-            <button id="prodDeleteBtn" onclick="deleteProductPage()" style="display:none;background:transparent;border:1px solid rgba(224,80,80,0.55);color:#e05050;padding:0.65rem 1.4rem;font-family:'Manrope',sans-serif;font-size:0.72rem;letter-spacing:0.16em;text-transform:uppercase;cursor:pointer;">🗑 Delete Product Page</button>
+            <button class="owner-only" id="prodDeleteBtn" onclick="deleteProductPage()" style="display:none;background:transparent;border:1px solid rgba(224,80,80,0.55);color:#e05050;padding:0.65rem 1.4rem;font-family:'Manrope',sans-serif;font-size:0.72rem;letter-spacing:0.16em;text-transform:uppercase;cursor:pointer;">🗑 Delete Product Page</button>
           </div>
           <p class="hint" id="productSaveMsg" style="margin-top:0.7rem;"></p>
         </div>
@@ -2824,8 +2827,8 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
       </div>
       <div class="mini-actions">
         <button class="btn-outline" onclick="fetchAbandonedCheckouts()">Refresh Leads</button>
-        <button class="btn-green" onclick="exportAbandonedCsv()">Download Leads CSV</button>
-        <button class="btn-outline" onclick="deleteVisibleAbandonedLeads()" style="border-color:rgba(224,80,80,0.35);color:#c93636;">Delete Visible Leads</button>
+        <button class="owner-only btn-green" onclick="exportAbandonedCsv()">Download Leads CSV</button>
+        <button class="owner-only btn-outline" onclick="deleteVisibleAbandonedLeads()" style="border-color:rgba(224,80,80,0.35);color:#c93636;">Delete Visible Leads</button>
       </div>
     </div>
     <div class="hint" id="abandonedMeta">Lead capture activates after the Supabase migration is run.</div>
@@ -3155,7 +3158,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
     <div style="display:flex;gap:0.8rem;align-items:center;flex-wrap:wrap;margin-bottom:0.6rem;">
       <h2 style="margin:0;font-size:1.1rem;">📦 Failed deliveries (NDR) · XpressBees + NimbusPost</h2>
       <span style="flex:1;"></span>
-      <label style="display:inline-flex;align-items:center;gap:0.5rem;font-size:0.85rem;cursor:pointer;border:1px solid var(--border);border-radius:999px;padding:0.35rem 0.8rem;" id="ndrAutoBox">
+      <label class="owner-only" style="display:inline-flex;align-items:center;gap:0.5rem;font-size:0.85rem;cursor:pointer;border:1px solid var(--border);border-radius:999px;padding:0.35rem 0.8rem;" id="ndrAutoBox">
         <input type="checkbox" id="ndrAuto" onchange="ndrSetAuto(this)" style="width:1rem;height:1rem;"/>
         <span>Send automatically every hour: <strong id="ndrAutoState">…</strong></span>
       </label>
@@ -3204,7 +3207,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
         <button class="btn-outline" onclick="stockNoticeOpen()" title="Pick a book that is out of stock with us and the date the publisher's stock should arrive. Every customer whose order holds that book and is not picked up yet is told: we know it is N days late, we are arranging the stock, expected on <day, date>, and they can cancel any time from My Orders with the refund automatic (their My Orders cancel opens at once). Preview first; sends nothing until you tick and confirm.">📦 Book delayed notice</button>
       </div>
     </div>
-    <div id="npuAutoCard" style="margin-bottom:.8rem;padding:.7rem .9rem;border:1px solid var(--border);border-radius:8px;background:var(--bg2);font-size:.72rem;line-height:1.6;">
+    <div id="npuAutoCard" class="owner-only" style="margin-bottom:.8rem;padding:.7rem .9rem;border:1px solid var(--border);border-radius:8px;background:var(--bg2);font-size:.72rem;line-height:1.6;">
       <strong>🤖 Auto-cancel after 10 days</strong> — <span id="npuAutoState">checking…</span><br>
       <span style="color:var(--cream-dim);">Every hour, orders placed 10+ days ago that no courier has picked up are cancelled and fully refunded (COD: nothing to refund), up to 10 an hour, oldest first. Each courier is asked live first; a parcel that has moved, a courier that does not answer or refuses, or an XpressBees panel booking without its AWB is never cancelled: you get a WhatsApp + email for those. Pre-orders and handling-time books inside their hold are skipped. The customer gets the usual "we could not get your book" email + WhatsApp.</span><br>
       <button class="btn-outline" type="button" style="margin-top:.45rem;" onclick="npuAutoPreview(this)">👀 Preview (changes nothing)</button>
@@ -3231,7 +3234,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
     <div class="abandoned-head">
       <div>
         <h2>🔐 Limited Admin Access</h2>
-        <p>Create customer care logins. Staff see Orders, Replacements, Missing Books, Returns, Tickets, Not Picked Up, Bot Inbox, Recover and Reels: they can update and cancel orders, fix addresses, handle returns and replacements, answer tickets and WhatsApp, and <strong>issue refunds</strong>. Use the tick boxes below to choose what each person may do. They cannot export the order list, manage products, prices, coupons, bots, shipping rules, couriers' bulk tools, marketing broadcasts or other admin users.</p>
+        <p>Create customer care logins. Every employee sees Orders, Replacements, Missing Books, Not Picked Up and Recover Payment. The tick boxes below open everything else, one thing at a time; for a new login, refunds, cancelling, editing orders, returns, replacements, clone orders, tickets, Bot Inbox and Reels start ticked.</p>
         <p class="hint">Staff sessions last 8 hours. Disabling a login or resetting its password signs it out everywhere within about a minute. Staff should replace the temporary password with 🔑 Change password after their first sign-in.</p>
       </div>
       <div class="mini-actions"><button class="btn-outline" onclick="loadAdminUsers()">↻ Refresh</button></div>
@@ -4852,7 +4855,7 @@ async function npuAutoPreview(btn) {
 }
 
 async function loadNotPicked(opts = {}) {
-  npuAutoLoad();
+  if (adminRole === 'owner') npuAutoLoad();
   const msg = document.getElementById('npuMsg');
   if (!msg) return;
   if (!opts.quiet) { msg.style.color = 'var(--cream-dim)'; msg.textContent = 'Loading…'; }
@@ -7630,7 +7633,7 @@ let adminPerms = null;    // an employee's tick boxes (Admin Access); the server
 // Not known yet (a session from before this): show what was always there; the server still decides.
 function staffCan(id) {
   if (adminRole === 'owner') return true;
-  return adminPerms ? !!adminPerms[id] : id !== 'store_credit' && id !== 'close_quietly';
+  return adminPerms ? !!adminPerms[id] : ['refunds', 'replacements', 'clone_orders', 'returns', 'cancel_orders', 'edit_orders', 'tickets', 'bot_inbox', 'reels'].includes(id);
 }
 let adminIdleTimer = null;
 const ADMIN_TOKEN_TTL_MS = 8 * 60 * 60 * 1000;  // mirrors server-side default
@@ -10523,7 +10526,7 @@ function _drawTable() {
           onmouseout="this.style.background='rgba(201,168,76,0.08)';">
           🏷 Download label
         </button>` : ''}
-        ${o.tracking_id && adminRole === 'owner' && !reassignBlock(o) ? `<button onclick="reassignAwb('${esc(o.razorpay_order_id||o.id)}', this)" title="Cancel this AWB and book a new one. You pick the courier and see the price first."
+        ${o.tracking_id && staffCan('book_couriers') && !reassignBlock(o) ? `<button onclick="reassignAwb('${esc(o.razorpay_order_id||o.id)}', this)" title="Cancel this AWB and book a new one. You pick the courier and see the price first."
           style="display:block;margin-top:0.4rem;background:rgba(201,168,76,0.08);border:1px solid rgba(201,168,76,0.4);color:var(--gold);padding:0.3rem 0.7rem;font-size:0.55rem;letter-spacing:0.18em;text-transform:uppercase;cursor:pointer;font-family:'Manrope',sans-serif;transition:all 0.2s;"
           onmouseover="this.style.background='rgba(201,168,76,0.18)';"
           onmouseout="this.style.background='rgba(201,168,76,0.08)';">
@@ -10555,11 +10558,11 @@ function _drawTable() {
           onmouseout="this.style.background='rgba(109,191,109,0.08)';">
           ✉ Resend confirmation
         </button>
-        ${(['refunded','partially_refunded'].includes(String(o.status||'').toLowerCase()) && !o.refund_notified_at) ? `<button class="owner-only" onclick="sendRefundNotice('${esc(o.razorpay_order_id||o.id)}', this)" title="Refunded by hand (e.g. from the Razorpay dashboard) and the customer was never told? Sends the standard refund email + WhatsApp. Razorpay orders: amount and reference are read from Razorpay."
+        ${(['refunded','partially_refunded'].includes(String(o.status||'').toLowerCase()) && !o.refund_notified_at) ? `<button onclick="sendRefundNotice('${esc(o.razorpay_order_id||o.id)}', this)" title="Refunded by hand (e.g. from the Razorpay dashboard) and the customer was never told? Sends the standard refund email + WhatsApp. Razorpay orders: amount and reference are read from Razorpay."
           style="display:block;margin-top:0.4rem;background:rgba(109,191,109,0.08);border:1px solid rgba(109,191,109,0.45);color:#6dbf6d;padding:0.3rem 0.7rem;font-size:0.55rem;letter-spacing:0.18em;text-transform:uppercase;cursor:pointer;font-family:'Manrope',sans-serif;transition:all 0.2s;">
           💬 Send refund notice
         </button>` : ''}
-        <button class="owner-only" onclick="codBlockOrder('${esc(o.id)}', this)" title="Block Cash on Delivery (and partial COD) for this customer's phone and email from now on, and for the IP address the order came from (30 days). They can still pay online. Tools → COD blocklist to undo."
+        <button onclick="codBlockOrder('${esc(o.id)}', this)" title="Block Cash on Delivery (and partial COD) for this customer's phone and email from now on, and for the IP address the order came from (30 days). They can still pay online. Tools → COD blocklist to undo."
           style="display:block;margin-top:0.4rem;background:transparent;border:1px solid rgba(224,140,60,0.45);color:#e08c3c;padding:0.3rem 0.7rem;font-size:0.55rem;letter-spacing:0.18em;text-transform:uppercase;cursor:pointer;font-family:'Manrope',sans-serif;transition:all 0.2s;">
           🚫 Block COD
         </button>
@@ -11126,7 +11129,7 @@ async function fetchAbandonedCheckouts() {
   // Gate on EITHER credential — passkey/restored sessions set adminToken but
   // leave adminKey empty, which previously made this return early (never
   // fetching) so the panel stayed stuck on its static hint with no rows.
-  if (!(adminToken || adminKey) || !body || !meta) return;
+  if (!(adminToken || adminKey || adminCookieSession) || !body || !meta) return;
   meta.textContent = 'Loading abandoned checkouts…';
   try {
     const res = await adminFetch('/.netlify/functions/get-abandoned-checkouts?limit=100&min_age_minutes=30');
@@ -11180,7 +11183,7 @@ function renderAbandonedCheckouts() {
           ${lead.followup_email_sent_at ? `<span class="hint">emailed</span>` : ''}
         </div>
       </td>
-      <td><button class="btn-danger" onclick="deleteAbandonedLead('${esc(lead.id)}')">Delete</button></td>
+      <td><button class="btn-danger owner-only" onclick="deleteAbandonedLead('${esc(lead.id)}')">Delete</button></td>
     </tr>`;
   }).join('');
 }
@@ -12420,7 +12423,7 @@ async function createProductListing() {
       + (data.warning ? `<br><span style="color:#e8a030;">${esc(data.warning)}</span>` : '')
       + (payload.sales_from_slug && !data.warning ? '<br>🔥 The original\'s sold count appears on the new page within a few minutes.' : '');
     // Recount now rather than at the top of the hour, so the carried count shows.
-    if (payload.sales_from_slug && !data.warning) adminFetch('/.netlify/functions/lifetime-sales-scheduled', { method: 'POST' }).catch(() => {});
+    if (payload.sales_from_slug && !data.warning && adminRole === 'owner') adminFetch('/.netlify/functions/lifetime-sales-scheduled', { method: 'POST' }).catch(() => {});
     await fetchProducts();
   } catch (err) {
     if (msg) msg.textContent = 'Could not create listing: ' + err.message;
@@ -13023,7 +13026,6 @@ function selectProduct(slug) {
   loadAplusEditor(row);
   loadProductSampleEditor(row);
   loadMarketplaceLinksEditor(row);
-  loadSalesLineageEditor(row);
   loadCodRuleEditor(row);
   loadFreeDeliveryEditor(row);
   loadSearchHiddenEditor(row);
@@ -13031,11 +13033,14 @@ function selectProduct(slug) {
   loadSoldHiddenEditor(row);
   loadQtyLimitEditor(row);
   loadNoReturnsEditor(row);
-  loadCountryBlocksEditor(row);
-  loadRedirectEditor(row);
-  loadPayLaterEditor(row);
-  resetNewTitleAlert();
-  loadProductCouponsForAdmin(row.slug);
+  if (adminRole === 'owner') {
+    loadSalesLineageEditor(row);
+    loadCountryBlocksEditor(row);
+    loadRedirectEditor(row);
+    loadPayLaterEditor(row);
+    resetNewTitleAlert();
+    loadProductCouponsForAdmin(row.slug);
+  }
   renderProductList();
 }
 
@@ -13739,7 +13744,7 @@ function renderAplusBlocks() {
       <div class="form-row"><label>Module text</label><textarea maxlength="1500" oninput="updateAplusBlock(${index},'body',this.value)" placeholder="Supporting copy for this visual.">${esc(block.body)}</textarea></div>
       <div class="form-row"><label>Image URL</label><input type="url" value="${esc(block.image_url)}" oninput="updateAplusBlock(${index},'image_url',this.value);renderAplusImagePreview(${index})" placeholder="https://..."/></div>
       <div class="form-row"><label>Or upload an image</label><input type="file" accept="image/png,image/jpeg,image/webp,image/avif,.avif" onchange="previewAplusBlockImage(${index},this.files)"/></div>
-      <div class="form-row"><label>Or let AI paint one</label><button type="button" class="btn-outline" id="prodAplusImgBtn${index}" onclick="aiAplusImage(${index})" style="border-color:rgba(201,168,76,.5);color:var(--gold);">🎨 AI picture from this module's text</button></div>
+      <div class="form-row owner-only"><label>Or let AI paint one</label><button type="button" class="btn-outline" id="prodAplusImgBtn${index}" onclick="aiAplusImage(${index})" style="border-color:rgba(201,168,76,.5);color:var(--gold);">🎨 AI picture from this module's text</button></div>
       <div class="form-row"><label>SEO image alt text</label><input maxlength="220" value="${esc(block.image_alt)}" oninput="updateAplusBlock(${index},'image_alt',this.value)" placeholder="Describe the image for accessibility and search"/></div>
       <div id="prodAplusPreview${index}" style="margin-top:.55rem;${block.image_url ? '' : 'display:none;'}"><img src="${esc(block.image_url)}" alt="" style="display:block;width:100%;height:auto;border:1px solid var(--border);"/></div>
     </div>`).join('');
@@ -16681,6 +16686,7 @@ async function deleteProductPage() {
 // which sits far above this point in the file.
 
 async function fetchDeletedPages(btn) {
+  if (adminRole !== 'owner') return;
   const list = document.getElementById('deletedList');
   const meta = document.getElementById('deletedMeta');
   const label = btn ? btn.textContent : '';
@@ -21785,7 +21791,7 @@ async function xbShipOrder(orderId, btn, releaseElsewhere = false) {
   const stopped = (data) => {
     const sk = (data.skipped || [])[0];
     if (sk) {
-      if (sk.kind === 'pushed_elsewhere' && !releaseElsewhere) {
+      if (sk.kind === 'pushed_elsewhere' && !releaseElsewhere && adminRole === 'owner') {
         if (confirm('\u26a0\ufe0f ' + orderId + ': ' + sk.reason + '.\n\nBooking it on XpressBees as well can ship the same parcel twice. Only continue if that other booking was cancelled.\n\nCheck the XpressBees price anyway?')) {
           setTimeout(() => xbShipOrder(orderId, btn, true), 0);
         }
@@ -23316,10 +23322,12 @@ function renderOrderDerivedPanels() {
 // Tabs a staff (customer care) login sees. One list: the tab bar and
 // switchTab() both read it, and every endpoint these tabs call is allowed for
 // the support role in utils/admin-auth STAFF_ENDPOINT_PERMISSIONS.
-const STAFF_TABS = new Set(['orders','replacements','missingbooks','returns','tickets','notpicked','botinbox','recover','reels']);
+const STAFF_TABS = new Set(['orders','replacements','missingbooks','returns','tickets','notpicked','botinbox','recover','reels',
+  'pick','ndr','bookreq','reviews','abandoned','feedback','bugs','products','create']);
 
 // Tabs that go with one of the owner's tick boxes.
-const STAFF_TAB_NEEDS = { tickets: 'tickets', botinbox: 'bot_inbox', reels: 'reels', returns: 'returns' };
+const STAFF_TAB_NEEDS = { tickets: 'tickets', botinbox: 'bot_inbox', reels: 'reels', returns: 'returns',
+  pick: 'warehouse', ndr: 'ndr', bookreq: 'book_requests', reviews: 'reviews', abandoned: 'abandoned', feedback: 'feedback', bugs: 'feedback', products: 'edit_books', create: 'add_books' };
 function staffTabOpen(tab) {
   if (adminRole === 'owner') return true;
   return STAFF_TABS.has(tab) && (!STAFF_TAB_NEEDS[tab] || staffCan(STAFF_TAB_NEEDS[tab]));
@@ -23336,13 +23344,25 @@ const STAFF_BUTTONS = {
   returns: ['createReturnOrder'],
   cancel_orders: ['cancelNotPickedOne', 'cancelNotPickedSelected', 'cancelReplacementWithRefund'],
   edit_orders: ['openEditOrderModal', 'iacFixAddress', 'togglePaymentType', 'reshipVoided'],
+  new_orders: ['openScreenshotOrder', 'pushBookRequest'],
+  cod_block: ['codBlockOrder'],
+  refund_notice: ['sendRefundNotice'],
+  print_labels: ['downloadCourierLabels', 'pickupPendingReportPdf'],
+  book_couriers: ['xbShipOrder', 'npShipOrder', 'reassignAwb', 'openSplitModal'],
+  add_books: ['cloneSelectedProduct', 'duplicateSelectedProduct'],
 };
+// No box opens these, so an employee never sees them (the server refuses them too).
+const OWNER_BUTTONS = ['deleteOrder', 'npPushOrderToPanel', 'xbPushOrderToPanel', 'amazonForOrderId', 'amazonForOrders', 'pushAllToNimbusPanel', 'pushAllToXpressbeesPanel',
+  'sendCourierLabelsToTeam', 'downloadDtdcUpload', 'pushAllToIthinkPanel', 'xbReconcile', 'xbClearShipped', 'xbBookOpen', 'pushServiceableToDelhivery', 'npBulkShip', 'syncNimbusAwbs', 'sendTestEmail', 'emailMissedOrders',
+  'sendNotPickedReport', 'sendStockDelayNotices', 'stockNoticeOpen', 'npuAutoPreview', 'npuAutoToggle', 'amazonForNpuSelected'];
 function applyStaffButtons() {
   let css = document.getElementById('staffButtonsCss');
   if (!css) { css = document.createElement('style'); css.id = 'staffButtonsCss'; document.head.appendChild(css); }
   if (adminRole === 'owner') { css.textContent = ''; return; }
   const hide = Object.keys(STAFF_BUTTONS).filter((id) => !staffCan(id)).flatMap((id) => STAFF_BUTTONS[id].map((fn) => `[onclick*="${fn}("]`));
+  hide.push(...OWNER_BUTTONS.map((fn) => `[onclick*="${fn}("]`));
   if (!staffCan('refunds') && !staffCan('store_credit')) hide.push('[onclick*="issueReturnCredit("]');
+  if (!['print_labels', 'book_couriers', 'warehouse'].some(staffCan)) hide.push('[onclick*="downloadOrderLabel("]', '[onclick*="downloadNpuLabels("]');
   if (!staffCan('cancel_orders')) hide.push('.status-sel option[value="cancelled"]');
   css.textContent = hide.length ? hide.join(',') + '{display:none!important}' : '';
 }
@@ -24518,7 +24538,7 @@ function switchTab(tab, pushState = true) {
   // is the only client-side signal that the remembered session is authenticated.
   const _authed = adminToken || adminKey || adminCookieSession;
   if (tab === 'tools' && _authed) { gadsSuppressStatus(); loadShipHolidays(); loadAutoShip(true); loadCodBlocklist(); loadCashback(); }
-  if (tab === 'products' && _authed) { fetchProducts(); fetchRemovedListings(); fetchDeletedPages(); }
+  if (tab === 'products' && _authed) { fetchProducts(); fetchRemovedListings(); if (adminRole === 'owner') fetchDeletedPages(); }
   if (tab === 'deleted' && _authed) fetchDeletedPages();
   if (tab === 'inventory' && _authed && adminRole === 'owner') loadInventory(false);
   if (tab === 'create' && _authed && !productRows.length) fetchProducts();
@@ -24540,7 +24560,7 @@ function switchTab(tab, pushState = true) {
   if (tab === 'copyright' && _authed && adminRole === 'owner') loadCopyrightReports();
   if (tab === 'paylater' && _authed && adminRole === 'owner') loadPayLater();
   if (tab === 'notpicked' && _authed) loadNotPicked();
-  if (tab === 'ndr' && _authed && adminRole === 'owner') loadNdr();
+  if (tab === 'ndr' && _authed) loadNdr();
   if (tab === 'botinbox' && _authed) fetchInbox();
   if (tab === 'bookreq' && _authed) fetchBookRequests();
   if (tab === 'bestsellers' && _authed && adminRole === 'owner') loadBestsellers();
@@ -25126,7 +25146,7 @@ async function loadAdminUsers() {
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     const users = data.users || [];
-    renderStaffPerms(users, data.permission_list || [], data.staff_credits || []);
+    renderStaffPerms(users, data.permission_list || [], data.staff_credits || [], data.owner_only || []);
     empty.style.display = users.length ? 'none' : '';
     body.innerHTML = users.map(u => `<tr><td>${esc(u.email)}</td><td>Customer care</td><td>${u.active ? 'Active' : 'Disabled'}</td><td>${u.created_at ? new Date(u.created_at).toLocaleDateString() : '—'}</td><td>${u.active
       ? `<button class="btn-outline" onclick="resetAdminUserPassword('${esc(u.email)}')">Reset password</button> <button class="btn-outline" onclick="disableAdminUser('${esc(u.id)}')">Disable</button>`
@@ -25137,20 +25157,24 @@ async function loadAdminUsers() {
 }
 
 // What each employee may do: a tick saves at once and works within about a minute.
-function renderStaffPerms(users, list, credits) {
+function renderStaffPerms(users, list, credits, ownerOnly) {
   const box = document.getElementById('staffPermsBox');
   if (!box) return;
   const active = users.filter((u) => u.active);
+  const groups = [...new Set(list.map((p) => p.group || ''))];
+  const tickHtml = (u, p) =>
+    '<label style="display:flex;gap:.6rem;align-items:flex-start;cursor:pointer;font-size:.95rem;line-height:1.4;">'
+    + '<input type="checkbox" data-perm="' + esc(p.id) + '"' + (u.permissions[p.id] ? ' checked' : '') + ' onchange="saveStaffPerm(this)" style="width:1.1rem;height:1.1rem;margin-top:.15rem;flex:none;"/>'
+    + '<span><strong>' + esc(p.label) + '</strong><br/><span class="hint">' + esc(p.hint) + '</span></span></label>';
   box.innerHTML = !active.length ? '' : '<h3 style="margin:1.4rem 0 .3rem;font-size:1.05rem;">What each employee may do</h3>'
     + '<p class="hint" style="margin:0 0 .8rem;">Tick or untick: it is saved at once and works within about a minute. Nobody is signed out. You (the owner) can always do everything.</p>'
     + active.map((u) => '<fieldset data-staff="' + esc(u.email) + '" style="border:1px solid var(--border);border-radius:10px;padding:.8rem 1rem 1rem;margin:0 0 .9rem;">'
       + '<legend style="padding:0 .4rem;font-weight:700;">' + esc(u.email) + '</legend>'
       + (!u.permissions ? '<div class="hint" style="color:#c93636;">Could not read this login’s boxes. Press Refresh.</div>'
-        : '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:.7rem 1.2rem;">' + list.map((p) =>
-          '<label style="display:flex;gap:.6rem;align-items:flex-start;cursor:pointer;font-size:.95rem;line-height:1.4;">'
-          + '<input type="checkbox" data-perm="' + esc(p.id) + '"' + (u.permissions[p.id] ? ' checked' : '') + ' onchange="saveStaffPerm(this)" style="width:1.1rem;height:1.1rem;margin-top:.15rem;flex:none;"/>'
-          + '<span><strong>' + esc(p.label) + '</strong><br/><span class="hint">' + esc(p.hint) + '</span></span></label>').join('') + '</div>')
+        : groups.map((g) => (g ? '<h4 style="margin:1rem 0 .5rem;font-size:.95rem;">' + esc(g) + '</h4>' : '')
+          + '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:.7rem 1.2rem;">' + list.filter((p) => (p.group || '') === g).map((p) => tickHtml(u, p)).join('') + '</div>').join(''))
       + '<div class="hint" data-msg role="status" style="margin-top:.6rem;min-height:1.2em;"></div></fieldset>').join('')
+    + (ownerOnly.length ? '<h3 style="margin:1.2rem 0 .3rem;font-size:1.05rem;">Always only you</h3><p class="hint" style="margin:0 0 .3rem;">No box opens these for an employee.</p><ul style="margin:0;padding-left:1.2rem;font-size:.92rem;line-height:1.7;">' + ownerOnly.map((t) => '<li>' + esc(t) + '</li>').join('') + '</ul>' : '')
     + (credits.length ? '<h3 style="margin:1.2rem 0 .3rem;font-size:1.05rem;">Store credit given by employees</h3><div style="font-size:.92rem;line-height:1.8;">'
       + credits.map((c) => esc(new Date(c.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })) + ' · <strong>₹' + esc(String(c.amount)) + '</strong> · ' + esc(c.order_id) + ' · ' + esc(c.by) + (c.reason ? ' · ' + esc(c.reason) : '')).join('<br/>') + '</div>' : '');
 }
@@ -27165,6 +27189,6 @@ function invOpenEditor(slug) {
 </script>
 <script src="/admin/payment-info.js?v=2"></script>
 <script src="/js/invoice.js?v=1"></script>
-<script src="/admin/order-panel.js?v=9"></script>
+<script src="/admin/order-panel.js?v=10"></script>
 </body>
 </html>

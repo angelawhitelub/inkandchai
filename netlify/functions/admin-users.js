@@ -39,7 +39,7 @@ exports.handler = async (event) => {
       const [map, credits] = await Promise.all([perms.readAll().catch((e) => { console.error('[admin-users] permissions:', e.message); return null; }), perms.readStaffCredits()]);
       return { statusCode: 200, headers: CORS, body: JSON.stringify({
         users: (data || []).map((u) => ({ ...u, permissions: map ? perms.effective(map[perms.normEmail(u.email)]) : null })),
-        permission_list: perms.PERMISSIONS, staff_credits: credits.slice(0, 20),
+        permission_list: perms.PERMISSIONS, owner_only: perms.OWNER_ONLY, staff_credits: credits.slice(0, 20),
       }) };
     }
     if (event.httpMethod === 'DELETE') {

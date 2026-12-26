@@ -287,15 +287,19 @@
     var linked = linkedRecordsHtml(o) + splitBadgeHtml(o), refunded = refundStateHtml(o);
 
     var ship = '';
-    if (unshipped && owner) {
+    if (unshipped && may('book_couriers')) {
       ship += btn('🚀 Ship via XpressBees', "xbShipOrder('" + num + "', this)", { title: 'Checks the price first, then books once you confirm' })
-        + btn('🚀 Ship via NimbusPost', "npShipOrder('" + num + "', this)")
-        + btn('📥 To XpressBees panel', "xbPushOrderToPanel('" + num + "', this)", { title: 'No courier number is made' })
+        + btn('🚀 Ship via NimbusPost', "npShipOrder('" + num + "', this)");
+    }
+    if (unshipped && owner) {
+      ship += btn('📥 To XpressBees panel', "xbPushOrderToPanel('" + num + "', this)", { title: 'No courier number is made' })
         + btn('📥 To NimbusPost panel', "npPushOrderToPanel('" + num + "', this)", { title: 'No courier number is made' });
     }
-    if (owner && splitEligible(o)) ship += btn('✂️ Split shipment', "openSplitModal('" + row + "')");
-    if (owner && o.tracking_id) {
+    if (may('book_couriers') && splitEligible(o)) ship += btn('✂️ Split shipment', "openSplitModal('" + row + "')");
+    if (o.tracking_id && ['print_labels', 'book_couriers', 'warehouse'].some(may)) {
       ship += '<button type="button" class="op-btn" onclick="downloadOrderLabel(this)" data-awb="' + esc(o.tracking_id) + '" data-order="' + num + '" data-courier="' + esc(o.courier_name || '') + '">🏷 Download label</button>';
+    }
+    if (o.tracking_id && may('book_couriers')) {
       ship += btn('🔄 Reassign AWB', "reassignAwb('" + num + "', this)", { why: reassignBlock(o), title: 'Cancels this AWB and books a new one. You pick the courier and see the price first' });
     }
     ship += btn('🧾 Download invoice', "downloadInvoice('" + row + "')", { why: invoiceBlock(o), title: 'Opens the invoice. In the print window choose Save as PDF' });
@@ -349,8 +353,8 @@
       + (!rep && kind !== 'partial' && may('edit_orders') ? btn(kind === 'cod' ? 'Mark as prepaid' : 'Mark as COD', "togglePaymentType('" + row + "','" + (kind === 'cod' ? 'prepaid' : 'cod') + "', this)") : '')
       + btn('🖨 Print item list', "printPicklist('" + row + "')")
       + (owner ? btn('🛒 Amazon', "amazonForOrderId('" + row + "', this)") : '')
-      + (owner && ['refunded', 'partially_refunded'].indexOf(st) >= 0 && !o.refund_notified_at ? btn('💬 Send refund notice', "sendRefundNotice('" + num + "', this)") : '')
-      + (owner ? btn('🚫 Block COD', "codBlockOrder('" + row + "', this)") : '')
+      + (may('refund_notice') && ['refunded', 'partially_refunded'].indexOf(st) >= 0 && !o.refund_notified_at ? btn('💬 Send refund notice', "sendRefundNotice('" + num + "', this)") : '')
+      + (may('cod_block') ? btn('🚫 Block COD', "codBlockOrder('" + row + "', this)") : '')
       + btn('Show in Orders tab', "searchOrdersTable('" + num + "')")
       + '</div></details>';
   }
