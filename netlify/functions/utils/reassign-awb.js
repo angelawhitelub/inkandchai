@@ -204,6 +204,13 @@ async function quoteNimbus(ctx, from) {
   };
 }
 
+/** An error as the admin should read it: XpressBees answers a refused pincode with raw JSON. */
+function plain(e) {
+  const text = String((e && e.message) || e);
+  const pin = /^XpressBees serviceability failed for (\d+): .*not servic/i.exec(text);
+  return pin ? `XpressBees does not deliver to pincode ${pin[1]}.` : text.slice(0, 300);
+}
+
 const QUOTE = { xpressbees: quoteXpressbees, nimbuspost: quoteNimbus };
 const PANEL = { xpressbees: 'XpressBees', nimbuspost: 'NimbusPost' };
 const COURIER_KEY = /^(xb|np):[\w-]{1,60}$/;
@@ -228,18 +235,21 @@ async function plan(sb, order, deps = {}, { courier = '', all = false } = {}) {
   const next = clearedRow(order);
   const hold = (await (deps.preorderChecker || require('./preorder-hold').preorderChecker)(sb))(next);
   if (hold) return no(`It would not be booked again yet: ${hold.reason}.`);
-  const guard = await (deps.bookingGuard || require('./booking-guard').bookingGuard)({ courier: via, released: [id] });
-  const block = guard(order, { rebookingAwb: awb });
-  if (block) return no(`It would not be booked again: ${block.reason}.`);
+  // Reads the whole XpressBees panel (~10 s when not cached), so it runs beside
+  // the prices; its answer is still needed before anything is returned.
+  const guarded = (deps.bookingGuard || require('./booking-guard').bookingGuard)({ courier: via, released: [id] });
+  guarded.catch(() => {});
 
   const ctx = { order, next, id, awb, deps };
-  const read = async (fn, ...args) => { try { return await fn(ctx, ...args); } catch (e) { return no(String(e.message || e).slice(0, 300)); } };
+  const read = async (fn, ...args) => { try { return await fn(ctx, ...args); } catch (e) { return no(plain(e)); } };
   // XpressBees itself just said "waiting"; NimbusPost has its own say.
   const from = via === 'xpressbees' ? { ok: true, via, was: order.courier_name || 'XpressBees', others: [] } : await read(releaseNimbus);
   if (!from.ok) return from;
 
   const sides = all ? ['xpressbees', 'nimbuspost'] : [courier ? (courier.startsWith('xb:') ? 'xpressbees' : 'nimbuspost') : via];
   const quotes = await Promise.all(sides.map((side) => read(QUOTE[side], from)));
+  const block = (await guarded)(order, { rebookingAwb: awb });
+  if (block) return no(`It would not be booked again: ${block.reason}.`);
   const options = quotes.flatMap((q) => (q.ok ? q.options.map((o) => ({ ...o, wallet: q.wallet, short: q.wallet != null && o.price != null && q.wallet < o.price })) : []));
   const notes = quotes.filter((q) => !q.ok).map((q) => q.reason);
   const o = options.find((x) => (courier ? x.key === courier : x.same));

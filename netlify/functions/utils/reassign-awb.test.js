@@ -253,6 +253,13 @@ test('one side that can not take it does not hide the other', async () => {
   assert.equal(p.notes.length, 1);
   const none = setup(paid());
   assert.equal((await none.call({})).ok, false);
+
+  const np = setup(paid({ courier_name: DT.name }));
+  Object.assign(np.deps, nimbus(np.log), { xbShip: xpressbees(np.log).xbShip, xb: {
+    pickupFromEnv: () => ({ pincode: '110006' }),
+    serviceability: async () => { throw new Error('XpressBees serviceability failed for 110001: {"status":false,"data":"Destination Pincode Not Servicable."}'); },
+  } });
+  assert.deepEqual((await np.call({})).notes, ['XpressBees does not deliver to pincode 110001.']);
 });
 
 test('XpressBees: Air picked, so Air is booked', async () => {
