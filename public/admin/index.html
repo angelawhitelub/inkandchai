@@ -1478,6 +1478,16 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
     <div id="codIpLookupOut" style="margin-top:0.4rem;font-size:0.7rem;color:var(--cream);"></div>
     <div id="codBlockList" style="margin-top:0.6rem;font-size:0.72rem;color:var(--cream);"></div>
     <div style="border-top:1px solid var(--border);margin-top:0.8rem;padding-top:0.7rem;">
+      <div style="display:flex;gap:0.8rem;align-items:center;flex-wrap:wrap;">
+        <strong style="font-size:0.66rem;letter-spacing:0.06em;text-transform:uppercase;color:#e08c3c;">🕵️ Fake or missing address → no full COD</strong>
+        <span id="codFakeState" style="font-size:0.66rem;color:var(--cream-dim);"></span>
+        <span style="flex:1;"></span>
+        <button class="btn-outline" type="button" id="codFakeToggle" onclick="codFakeToggle(this)">…</button>
+      </div>
+      <p class="hint" style="margin:0.4rem 0 0.6rem;">Stops full Cash on Delivery at checkout when the address is <b>only a city / state / pincode</b>, <b>only a house number</b> (under 5 characters), or <b>made-up words</b> that look like no address we ever delivered to. They can still pay 10% now or pay online, and are told it is "to avoid non-delivery of your order". Customers with a delivered order are never stopped. 1 Sep–28 Dec: 256 COD orders were like this; 62 came back and 28 were delivered. A real place name without a house number is not stopped here (that is the short-address rule below). <span id="codFakeGoogle"></span></p>
+      <div id="codFakeList" style="font-size:0.7rem;color:var(--cream);overflow-x:auto;"></div>
+    </div>
+    <div style="border-top:1px solid var(--border);margin-top:0.8rem;padding-top:0.7rem;">
       <strong style="font-size:0.66rem;letter-spacing:0.06em;text-transform:uppercase;color:#e08c3c;">📍 Short address → no full COD</strong>
       <p class="hint" style="margin:0.4rem 0 0.6rem;">Address with <b>no house / flat number and 6 words or fewer</b> (city, state and pincode not counted), <b>unless short addresses are normal in that pincode</b> (20%+ of the addresses we delivered there were short too, e.g. villages): the customer can't pick full Cash on Delivery, only Pay 10% now or pay online. They are told it is "to avoid non-delivery of your order", never that it is the address. Customers who already had a delivered order are never stopped. Oct–Dec: this catches 14% of COD orders, which came back (RTO) 41% of the time vs 21% for the rest. Pincode counts come from our delivered orders, refreshed daily. <b>Duplicate orders</b> (same book again from the same phone or email within 3 days, earlier one not delivered) are always <b>online payment only</b>.</p>
       <div style="display:flex;gap:0.6rem;flex-wrap:wrap;align-items:flex-end;">
@@ -14134,6 +14144,7 @@ function renderCodBlocklist() {
   </div>`).join('');
 }
 async function loadCodBlocklist() {
+  loadCodFake();
   try { const d = await codBlockCall(); renderCodAddrRule(d.address_rule); } catch (e) { const b = document.getElementById('codBlockList'); if (b) b.textContent = 'Could not load: ' + e.message; }
 }
 // Prepaid cashback (admin-cashback).
@@ -14372,6 +14383,52 @@ async function cashbackToggle(btn) {
     const d = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(d.error || ('HTTP ' + res.status));
     await loadCashback();
+  } catch (e) { alert('Could not save: ' + e.message); }
+  finally { btn.disabled = false; }
+}
+// Fake or missing address -> no full COD (utils/cod-fake-address).
+let _codFakeOn = null;
+const COD_FAKE_KIND = { missing: 'No street or area', tiny: 'Only a house number', made_up: 'Made-up words', google: 'Google cannot find it' };
+const COD_FAKE_DID = { paid_part: '✅ Paid 10%', paid_online: '✅ Paid online', cod: '📦 COD, corrected address', payment_not_finished: 'Payment not finished', none: 'No order' };
+function renderCodFakeRule(rule) {
+  _codFakeOn = !(rule && rule.on === false);
+  const st = document.getElementById('codFakeState'), b = document.getElementById('codFakeToggle');
+  if (st) st.textContent = (_codFakeOn ? 'ON' : 'Off') + (rule && rule.updated_at ? ' · saved ' + new Date(rule.updated_at).toLocaleString('en-IN') : '');
+  if (b) b.textContent = _codFakeOn ? 'Switch off' : 'Switch on';
+}
+async function loadCodFake() {
+  const box = document.getElementById('codFakeList');
+  if (!box) return;
+  try {
+    const res = await adminFetch('/.netlify/functions/admin-cod-block?fake=1');
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(d.error || ('HTTP ' + res.status));
+    renderCodFakeRule(d.rule);
+    const g = document.getElementById('codFakeGoogle');
+    if (g) g.textContent = !d.google ? 'Google Maps check: not connected (needs GOOGLE_MAPS_API_KEY).' : d.rule && d.rule.google ? 'Google Maps is connected: a short address it cannot find is stopped too.' : 'Google Maps is connected: it only asks the customer to check the address, it does not stop COD yet.';
+    const rows = d.rows || [];
+    if (!rows.length) { box.innerHTML = '<span style="color:var(--cream-dim);">Nobody stopped yet.</span>'; return; }
+    const paid = rows.filter(r => /^paid/.test(r.did)).length;
+    box.innerHTML = `<div style="margin-bottom:0.35rem;">Stopped in the last 45 days: <b>${d.total}</b>${d.total > rows.length ? ` (latest ${rows.length} shown)` : ''} · ${paid} paid instead${d.orders_error ? ' · could not read their later orders' : ''}</div>
+      <table style="width:100%;border-collapse:collapse;"><tbody>${rows.map(r => `<tr style="border-top:1px solid var(--border);">
+        <td style="padding:0.3rem 0.5rem 0.3rem 0;white-space:nowrap;color:var(--cream-dim);">${esc(new Date(r.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}</td>
+        <td style="padding:0.3rem 0.5rem;white-space:nowrap;">${esc(r.phone || '')}</td>
+        <td style="padding:0.3rem 0.5rem;">${esc(r.address || '')}</td>
+        <td style="padding:0.3rem 0.5rem;white-space:nowrap;" title="${esc(r.why || '')}">${esc(COD_FAKE_KIND[r.kind] || r.kind || '')}</td>
+        <td style="padding:0.3rem 0;white-space:nowrap;">${esc(COD_FAKE_DID[r.did] || '')}${r.order ? ` <span style="color:var(--cream-dim);">${esc(r.order)}</span>` : ''}</td>
+      </tr>`).join('')}</tbody></table>`;
+  } catch (e) { box.textContent = 'Could not load: ' + e.message; }
+}
+async function codFakeToggle(btn) {
+  if (_codFakeOn === null) return;
+  const on = !_codFakeOn;
+  if (!confirm(on ? 'Stop full COD for fake or missing addresses?' : 'Allow full COD for fake or missing addresses again?')) return;
+  btn.disabled = true;
+  try {
+    const res = await adminFetch('/.netlify/functions/admin-cod-block', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'fake_rule', on }) });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(d.error || ('HTTP ' + res.status));
+    renderCodFakeRule(d.rule);
   } catch (e) { alert('Could not save: ' + e.message); }
   finally { btn.disabled = false; }
 }

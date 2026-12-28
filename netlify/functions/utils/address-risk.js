@@ -91,7 +91,8 @@ function gibberishWords(model, left) {
 }
 
 /**
- * @returns {{ risk: null|'missing'|'short'|'fake', why: string, left: string }}
+ * @returns {{ risk: null|'missing'|'short'|'fake', why: string, left: string, tiny?: true }}
+ *   tiny = 'short' because the whole typed address is under MIN_TYPED characters
  */
 function addressRisk(address, model) {
   const t = thinAddress(address);
@@ -99,7 +100,7 @@ function addressRisk(address, model) {
   // "92, Pulwama, Jammu & Kashmir, 192123": only a house number. XpressBees
   // refuses any address under 5 characters (10 orders, 9 Dec 2026).
   if (t.typed.replace(/[\s,.-]+$/, '').length < MIN_TYPED) {
-    return { risk: 'short', why: `only "${t.typed}" -- the courier refuses an address under ${MIN_TYPED} characters`, left: t.left };
+    return { risk: 'short', why: `only "${t.typed}" -- the courier refuses an address under ${MIN_TYPED} characters`, left: t.left, tiny: true };
   }
   const content = words(t.left);
   // Fake: no number, and EVERY word is made up. Rare real place names are

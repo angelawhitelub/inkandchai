@@ -191,7 +191,7 @@ test('bulk booking, overrides and switches stay with the owner even when the box
     ['xpressbees-ship', { order_id: 'IC-1', released_elsewhere: ['IC-1'] }], ['xpressbees-ship', { order_id: 'IC-1', force: true }], ['xpressbees-ship', { order_id: ['IC-1', 'IC-2'] }],
     ['nimbuspost-ship', { order_ids: ['IC-1', 'IC-2'] }], ['nimbuspost-ship', { order_id: 'IC-1', courier_id: 5 }],
     ['ndr-manager', { action: 'settings', auto: true }], ['ndr-manager', { action: 'address_asks', send: true, awbs: ['1'] }],
-    ['admin-warehouse', { action: 'clear', confirm: true }], ['admin-cod-block', { action: 'address_rule', mode: 'all' }]]) {
+    ['admin-warehouse', { action: 'clear', confirm: true }], ['admin-cod-block', { action: 'address_rule', mode: 'all' }], ['admin-cod-block', { action: 'fake_rule', on: false }]]) {
     const r = requireAdmin(call(name, body, every));
     assert.equal(r && r.statusCode, 403, `${name} ${JSON.stringify(body)}`);
     assert.match(JSON.parse(r.body).error, /Only the owner/);

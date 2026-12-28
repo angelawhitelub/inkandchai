@@ -84,18 +84,23 @@ function ruleCovers(rule, cart) {
   return (Array.isArray(cart) ? cart : []).some((i) => i && want.has(extractSlug(i)));
 }
 
-/** { pincode: [delivered, short] } from the delivered-address model; null if unavailable. Cached 10 min. */
-let _pins = null;
-let _pinsAt = 0;
-async function readPins() {
-  if (_pins && Date.now() - _pinsAt < 10 * 60e3) return _pins;
+/** The delivered-address model (utils/address-risk buildModel); null if unavailable. Cached 10 min. */
+let _model = null;
+let _modelAt = 0;
+async function readModel() {
+  if (_model && Date.now() - _modelAt < 10 * 60e3) return _model;
   try {
     const m = await require('@netlify/blobs').getStore('addr-ask').get('model', { type: 'json' });
-    if (m && m.pins && typeof m.pins === 'object') { _pins = m.pins; _pinsAt = Date.now(); return _pins; }
+    if (m && m.tri) { _model = m; _modelAt = Date.now(); return _model; }
   } catch (e) {
     console.error('[cod-weak-address] model read failed:', e.message);
   }
   return null;
+}
+/** { pincode: [delivered, short] } from that model; null if unavailable. */
+async function readPins() {
+  const m = await readModel();
+  return m && m.pins && typeof m.pins === 'object' ? m.pins : null;
 }
 
 /** Pure: are short addresses normal in this address's pincode? */
@@ -135,6 +140,6 @@ async function weakAddressGate(db, { cart, phone, address } = {}, deps = {}) {
 }
 
 module.exports = {
-  weakAddress, weakAddressGate, readRule, cleanRule, ruleCovers, deliveredBefore, shortIsNormalHere, readPins,
+  weakAddress, weakAddressGate, readRule, cleanRule, ruleCovers, deliveredBefore, shortIsNormalHere, readPins, readModel,
   RULE_KEY, MAX_WORDS, MODES, WEAK_ADDRESS_MESSAGE, PIN_MIN_DELIVERED, PIN_SHORT_NORMAL,
 };

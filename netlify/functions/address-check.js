@@ -7,6 +7,8 @@
  * that the page shows with "Edit address" / "Use as entered". It never blocks
  * an order: on any failure it answers { checked:false } and checkout carries on.
  *
+ * Only doubtful addresses are looked up (no real address, or short without a
+ * number); one with a house number or a longer line is not sent to Google.
  * Every lookup costs money, so: results are cached 30 days by address (see
  * utils/address-validation), and each IP gets ADDR_LIMIT fresh lookups per
  * hour through the same Durable Object limiter Ink AI uses.
@@ -15,6 +17,8 @@
 const bindings = require('../../worker/shims/runtime-bindings');
 const { clientIp } = require('./utils/order-ip');
 const { checkAddress, customerHint } = require('./utils/address-validation');
+const { addressRisk } = require('./utils/address-risk');
+const { weakAddress } = require('./utils/cod-weak-address');
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -39,6 +43,8 @@ async function overLimit(ip) {
   }
 }
 
+const doubtful = (address) => !!addressRisk(address, null).risk || weakAddress(address);
+
 const reply = (body) => ({ statusCode: 200, headers: CORS, body: JSON.stringify(body) });
 
 async function handle(event, deps = {}) {
@@ -51,6 +57,7 @@ async function handle(event, deps = {}) {
   const pincode = String(body.pincode || '').replace(/\D/g, '').slice(0, 6);
 
   if (!deps.checkAddress && !process.env.GOOGLE_MAPS_API_KEY) return reply({ checked: false });
+  if (!doubtful(address)) return reply({ checked: false });
   // Cached answers are free, so only a fresh lookup counts against the limit.
   const check = deps.checkAddress || checkAddress;
   let c = await check({ address, pincode }, { cacheOnly: true });

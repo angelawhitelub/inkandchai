@@ -121,8 +121,9 @@ function blocklistMatch(entries, { phone, email, ip } = {}, now = Date.now()) {
 /**
  * Every COD rule for one order, cheapest first: bulk copies, the owner's
  * blocklist, a refused COD parcel before, the same book ordered again
- * (prepaid only), and for full COD (mode 'cod') a weak address
- * (partial_ok: true -- partial COD stays open). { blocked, code, message, ... }.
+ * (prepaid only), and for full COD (mode 'cod') a fake / missing address or
+ * a short one (partial_ok: true -- partial COD stays open).
+ * { blocked, code, message, ... }.
  * Fails open on any read error, like codBlockedForCustomer.
  */
 async function codGate(supabase, { cart, phone, email, ip, address, mode = 'cod' } = {}, deps = {}) {
@@ -138,8 +139,11 @@ async function codGate(supabase, { cart, phone, email, ip, address, mode = 'cod'
   // online payment only, no COD and no partial COD (owner, 17 Dec 2026).
   const d = await duplicateCod(supabase, { cart, phone, email, now: deps.now }, deps);
   if (d.duplicate) return { blocked: true, code: 'cod_duplicate', message: COD_DUPLICATE_MESSAGE, titles: d.titles, hours: d.hours };
-  // Full COD only: a short address with no house number (utils/cod-weak-address).
+  // Full COD only: a fake or missing address (utils/cod-fake-address, owner,
+  // 29 Dec 2026), then a short one with no house number (utils/cod-weak-address).
   if (mode === 'cod' && address) {
+    const f = await (deps.fakeAddressGate || require('./cod-fake-address').fakeAddressGate)(supabase, { cart, phone, address }, deps);
+    if (f.blocked) return f;
     const w = await (deps.weakAddressGate || require('./cod-weak-address').weakAddressGate)(supabase, { cart, phone, address }, deps);
     if (w.blocked) return w;
   }

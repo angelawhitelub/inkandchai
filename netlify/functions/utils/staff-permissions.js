@@ -113,7 +113,7 @@ const NEEDS = {
   // Added 26 Dec 2026 ("add more permissions for employee"). All start off.
   'admin-screenshot-order': all('new_orders'),
   'push-book-request': all('new_orders'),
-  'admin-cod-block': unless((b) => b.action === 'address_rule', 'cod_block'),
+  'admin-cod-block': unless((b) => ['address_rule', 'fake_rule'].includes(b.action), 'cod_block'),
   'admin-refund-notice': all('refund_notice'),
 
   'admin-order-label': any('print_labels', 'book_couriers', 'warehouse'),

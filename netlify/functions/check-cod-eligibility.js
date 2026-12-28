@@ -10,7 +10,8 @@
  *                                   code cod_duplicate, with titles + hours
  *                                   from the caller's own cart only)
  *   cod_blocked + partial_ok:true   no full COD, partial COD is fine
- *                                   (cod_weak_address). Read-only.
+ *                                   (cod_weak_address: fake, missing or short
+ *                                   address). Orders are only read.
  * Rate-limited like check-duplicate-order (40 per IP per hour); over the limit
  * it answers "not blocked" and the order paths still enforce every rule.
  *
@@ -55,7 +56,7 @@ async function handle(event, deps = {}) {
     }
     const supabase = deps.db || createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
     // Optional cart: the >10 copies + same-book rules; phone/email: blocklist +
-    // refused COD; address (full COD): the weak-address rule.
+    // refused COD; address (full COD): the fake- and short-address rules.
     const mode = body.mode === 'partial' ? 'partial' : 'cod';
     const address = String(body.address || '').slice(0, 600);
     const risk = await (deps.codGate || codGate)(supabase, { cart, phone, email, ip, address, mode });

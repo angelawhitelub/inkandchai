@@ -15,10 +15,15 @@
  * POST { action:'remove', phone?, email?, ip? }
  * POST { action:'address_rule', mode:'off'|'books'|'all', slugs:[...] }
  *   weak address -> no full COD (utils/cod-weak-address), KV `cod-address-rule`.
+ * POST { action:'fake_rule', on:true|false }
+ *   fake / missing address -> no full COD (utils/cod-fake-address).
+ * GET ?fake=1 -> { rule, total, rows }: who that rule stopped (45 days) and
+ *   what they did next.
  */
 const { requireAdmin } = require('./utils/admin-auth');
 const { last10, BLOCKLIST_KEY, readBlocklist, IP_BLOCK_DAYS } = require('./utils/cod-risk');
 const weak = require('./utils/cod-weak-address');
+const fake = require('./utils/cod-fake-address');
 const { IP_RE, readOrderIp, ordersFromIp } = require('./utils/order-ip');
 
 const CORS = {
@@ -68,6 +73,11 @@ exports.handler = async (event = {}) => {
         const ip = isIp ? q.toLowerCase() : (rec && rec.ip) || '';
         return json(200, { lookup: q, ip, ua: rec && rec.ua || '', orders: ip ? await ordersFromIp(ip, { store }) : [] });
       }
+      if ((event.queryStringParameters || {}).fake) {
+        const { createClient } = require('@supabase/supabase-js');
+        const db = process.env.SUPABASE_URL ? createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY) : null;
+        return json(200, { rule: await fake.readRule(store), google: !!process.env.GOOGLE_MAPS_API_KEY, ...(await fake.recent(db)) });
+      }
       return json(200, { entries: await readBlocklist(store), ip_block_days: IP_BLOCK_DAYS, address_rule: await weak.readRule(store) });
     }
     let body = {};
@@ -78,6 +88,12 @@ exports.handler = async (event = {}) => {
       if (rule.mode === 'books' && !rule.slugs.length) return json(400, { error: 'add at least one book link or slug' });
       await store.setJSON(weak.RULE_KEY, rule);
       return json(200, { address_rule: rule });
+    }
+    if (body.action === 'fake_rule') {
+      if (typeof body.on !== 'boolean') return json(400, { error: 'on must be true or false' });
+      const rule = { ...(await fake.readRule(store)), on: body.on, updated_at: new Date().toISOString() };
+      await store.setJSON(fake.RULE_KEY, rule);
+      return json(200, { rule });
     }
     if (!['add', 'remove'].includes(body.action)) return json(400, { error: 'action must be add or remove' });
     // Blocking from an order takes that order's recorded IP with it.

@@ -119,3 +119,30 @@ test('address-check endpoint: cache first, limiter only for a fresh lookup, hint
   assert.equal(lim.checked, false);
   assert.deepEqual(calls, ['cache']);
 });
+
+test('monthly cap: past it, or when it cannot be counted, Google is not asked', async () => {
+  let calls = 0;
+  const fetch = async () => { calls++; return { ok: true, status: 200, json: async () => resp({ comps: CITY }) }; };
+  const store = memStore();
+  const now = Date.parse('2026-12-29T00:00:00Z');
+  const ask = (address, st = store) => av.checkAddress({ address, pincode: '110006' }, { key: 'k', store: st, fetch, now });
+  assert.equal((await ask('MG Road Delhi one')).checked, true);
+  assert.deepEqual(store.m.get('addr-check-count:2026-12'), { n: 1 });
+  store.m.set('addr-check-count:2026-12', { n: 4500 });
+  assert.deepEqual(await ask('MG Road Delhi two'), { checked: false, reason: 'monthly limit' });
+  assert.equal((await ask('MG Road Delhi one')).cached, true, 'saved answers still work');
+  assert.equal((await ask('MG Road Delhi three', { get: async () => { throw new Error('kv'); } })).checked, false);
+  assert.equal(calls, 1);
+});
+
+test('address-check endpoint: a normal address is never sent to Google', async () => {
+  const { _handle } = require('../address-check');
+  let calls = 0;
+  const checkAddress = async () => { calls++; return { checked: false }; };
+  const ask = (address) => _handle({ httpMethod: 'POST', headers: {}, body: JSON.stringify({ address, pincode: '411014' }) }, { checkAddress, overLimit: async () => false });
+  await ask('Flat 4B Sunrise Towers, Pune, Maharashtra, 411014');
+  assert.equal(calls, 0);
+  await ask('Kharadi, Pune, Maharashtra, 411014');
+  await ask('House, Pune, Maharashtra, 411014');
+  assert.equal(calls, 4, 'saved answer first, then a lookup, for each doubtful one');
+});

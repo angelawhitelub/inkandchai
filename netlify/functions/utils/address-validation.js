@@ -15,6 +15,12 @@
  * on it). Without it every call returns { checked:false } and nothing changes.
  * Results are cached in KV by the normalised address for 30 days, so the
  * checkout check and the order-time check pay Google once.
+ *
+ * Cost: at most ADDRESS_CHECK_MONTHLY_MAX (default 4,500) lookups a month, so
+ * it stays inside Google's free allowance: 5,000 a month on the main price
+ * list, 35,000 on the India list (pricing pages read 29 Dec 2026). Google
+ * lists India as "preview" for this API. address-check asks only about
+ * doubtful addresses: about 2,000 different ones a month.
  */
 
 const crypto = require('crypto');
@@ -97,6 +103,19 @@ function requestBody({ address, pincode }) {
   return body;
 }
 
+/** Counts one paid lookup against this month's cap. Cannot count = do not ask. */
+const MONTHLY_MAX = 4500;
+async function takeMonthly(store, now = Date.now()) {
+  try {
+    const max = Number(process.env.ADDRESS_CHECK_MONTHLY_MAX) || MONTHLY_MAX;
+    const key = `addr-check-count:${new Date(now).toISOString().slice(0, 7)}`;
+    const n = Number(((await store.get(key, { type: 'json' })) || {}).n) || 0;
+    if (n >= max) return false;
+    await store.setJSON(key, { n: n + 1 }, { ttl: 62 * 86400 });
+    return true;
+  } catch { return false; }
+}
+
 function kv(store) {
   try { return store || require('@netlify/blobs').getStore('catalog'); } catch { return null; }
 }
@@ -118,6 +137,8 @@ async function checkAddress({ address, pincode } = {}, deps = {}) {
   } catch { /* cache is optional */ }
   if (deps.cacheOnly) return { checked: false, reason: 'not cached' };
   if (!key) return { checked: false, reason: 'no GOOGLE_MAPS_API_KEY' };
+
+  if (!store || !(await takeMonthly(store, deps.now))) return { checked: false, reason: 'monthly limit' };
 
   const doFetch = deps.fetch || fetch;
   const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
