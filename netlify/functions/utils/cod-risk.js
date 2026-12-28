@@ -12,6 +12,10 @@
  *   (Fully-prepaid RTOs are excluded — that customer already paid and was
  *    refunded, so they aren't a cash-refusal risk.)
  *
+ * Not counted (owner, 29 Dec 2026): a return where the courier never really tried
+ * -- the customer told us nobody came, or the courier's own scans say so
+ * (utils/returned-address, read nightly).
+ *
  * Customers are matched by phone (last 10 digits) OR the email used at checkout.
  * Read-only; never throws — on any error it fails OPEN (does not block) so a
  * transient DB hiccup can never stop a legitimate customer from checking out.
@@ -19,7 +23,7 @@
 
 function last10(s) { return String(s || '').replace(/\D/g, '').slice(-10); }
 
-async function codBlockedForCustomer(supabase, { phone, email } = {}) {
+async function codBlockedForCustomer(supabase, { phone, email } = {}, deps = {}) {
   const l10 = last10(phone);
   const em  = String(email || '').trim().toLowerCase();
 
@@ -38,7 +42,9 @@ async function codBlockedForCustomer(supabase, { phone, email } = {}) {
       .limit(50);
     if (error) { console.error('[cod-risk] query error (failing open):', error.message); return { blocked: false, rtoCount: 0, error: error.message }; }
 
+    const cleared = (data || []).length ? await (deps.courierFaultIds || require('./returned-address').courierFaultIds)() : new Set();
     const codRtos = (data || []).filter(o => {
+      if (cleared.has(o.razorpay_order_id)) return false;
       const paid    = o.razorpay_payment_id;                                        // fully/partly paid online
       const partial = Array.isArray(o.cart_items) && o.cart_items[0]?._payment?.mode === 'partial_cod';
       return !paid || partial;   // had a cash-on-delivery component they refused
@@ -126,23 +132,23 @@ function blocklistMatch(entries, { phone, email, ip } = {}, now = Date.now()) {
  * { blocked, code, message, ... }.
  * Fails open on any read error, like codBlockedForCustomer.
  */
-async function codGate(supabase, { cart, phone, email, ip, address, mode = 'cod' } = {}, deps = {}) {
+async function codGate(supabase, { cart, phone, email, ip, address, name, mode = 'cod' } = {}, deps = {}) {
   const bulk = bulkCod(cart);
   if (bulk.blocked) return { blocked: true, code: 'cod_bulk', message: COD_BULK_MESSAGE, ...bulk };
   const entries = await readBlocklist(deps.store);
   const hit = blocklistMatch(entries, { phone, email });
   if (hit) return { blocked: true, code: 'cod_blocked_manual', message: COD_MANUAL_MESSAGE };
   if (blocklistMatch(entries, { ip }, deps.now)) return { blocked: true, code: 'cod_blocked_ip', message: COD_IP_MESSAGE };
-  const rto = await (deps.codBlockedForCustomer || codBlockedForCustomer)(supabase, { phone, email });
+  const rto = await (deps.codBlockedForCustomer || codBlockedForCustomer)(supabase, { phone, email }, deps);
   if (rto.blocked) return { blocked: true, code: 'cod_blocked_rto', message: COD_BLOCKED_MESSAGE, rtoCount: rto.rtoCount };
   // The same book again from this phone/email within DUPLICATE_WINDOW_H:
   // online payment only, no COD and no partial COD (owner, 17 Dec 2026).
   const d = await duplicateCod(supabase, { cart, phone, email, now: deps.now }, deps);
   if (d.duplicate) return { blocked: true, code: 'cod_duplicate', message: COD_DUPLICATE_MESSAGE, titles: d.titles, hours: d.hours };
-  // Full COD only: a fake or missing address (utils/cod-fake-address, owner,
-  // 29 Dec 2026), then a short one with no house number (utils/cod-weak-address).
+  // Full COD only: a fake or missing address, or one a COD parcel already came
+  // back from (utils/cod-fake-address, owner, 29 Dec 2026), then a short one with no house number (utils/cod-weak-address).
   if (mode === 'cod' && address) {
-    const f = await (deps.fakeAddressGate || require('./cod-fake-address').fakeAddressGate)(supabase, { cart, phone, address }, deps);
+    const f = await (deps.fakeAddressGate || require('./cod-fake-address').fakeAddressGate)(supabase, { cart, phone, address, name }, deps);
     if (f.blocked) return f;
     const w = await (deps.weakAddressGate || require('./cod-weak-address').weakAddressGate)(supabase, { cart, phone, address }, deps);
     if (w.blocked) return w;

@@ -59,7 +59,7 @@ async function handle(event, deps = {}) {
     // refused COD; address (full COD): the fake- and short-address rules.
     const mode = body.mode === 'partial' ? 'partial' : 'cod';
     const address = String(body.address || '').slice(0, 600);
-    const risk = await (deps.codGate || codGate)(supabase, { cart, phone, email, ip, address, mode });
+    const risk = await (deps.codGate || codGate)(supabase, { cart, phone, email, ip, address, name: String(body.name || '').slice(0, 120), mode });
     return {
       statusCode: 200,
       headers: CORS,

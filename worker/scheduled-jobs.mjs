@@ -77,6 +77,7 @@ export const ENABLED_JOBS = new Set([
   'bestseller-agent-scheduled',
   'title-scout-scheduled',          // nightly: requests / authors / new releases -> review queue, score, owner email
   'trend-radar-scheduled',          // 08:15 IST: Wikipedia/news spikes -> books to push + drafts to review, breakout model; owner email
+  'rto-address-learn-scheduled',   // nightly: returned parcels' scans -> what the COD check knows; reads only
   'ai-related-scheduled',          // nightly AI vectors for "You may also like"; no messages
   'reading-list-agent-scheduled',  // one AI reading list every few days (draft unless auto-publish); no messages
   'lifetime-sales-scheduled',

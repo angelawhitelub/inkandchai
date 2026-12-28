@@ -571,6 +571,12 @@
 [functions."ai-related-scheduled"]
   schedule = "0 22 * * *"
 
+# Nightly 03:30 IST: courier scans of newly returned parcels -> which returns were
+# the customer's and which the courier's, for the COD check (utils/returned-address).
+# Reads only: no order changes, no messages. Owner, 29 Dec 2026.
+[functions."rto-address-learn-scheduled"]
+  schedule = "0 22 * * *"
+
 # Nightly 03:30 IST: the reading-list agent (utils/reading-list-agent) writes one
 # new /best-books/ list with OpenAI when the last is every_days old (admin
 # setting, default 3). Drafts for review unless auto-publish is on. No messages.

@@ -24,6 +24,8 @@ const { requireAdmin } = require('./utils/admin-auth');
 const { last10, BLOCKLIST_KEY, readBlocklist, IP_BLOCK_DAYS } = require('./utils/cod-risk');
 const weak = require('./utils/cod-weak-address');
 const fake = require('./utils/cod-fake-address');
+/** { built_at, counts } of the nightly read of returned parcels (utils/returned-address), or null. */
+const returnedCounts = async () => { const i = await require('./utils/returned-address').readIndex(); return i ? { built_at: i.built_at, ...i.counts } : null; };
 const { IP_RE, readOrderIp, ordersFromIp } = require('./utils/order-ip');
 
 const CORS = {
@@ -76,7 +78,7 @@ exports.handler = async (event = {}) => {
       if ((event.queryStringParameters || {}).fake) {
         const { createClient } = require('@supabase/supabase-js');
         const db = process.env.SUPABASE_URL ? createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY) : null;
-        return json(200, { rule: await fake.readRule(store), google: !!process.env.GOOGLE_MAPS_API_KEY, ...(await fake.recent(db)) });
+        return json(200, { rule: await fake.readRule(store), google: !!process.env.GOOGLE_MAPS_API_KEY, ...(await fake.recent(db)), returned: await returnedCounts() });
       }
       return json(200, { entries: await readBlocklist(store), ip_block_days: IP_BLOCK_DAYS, address_rule: await weak.readRule(store) });
     }

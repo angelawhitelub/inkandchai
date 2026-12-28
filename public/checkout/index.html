@@ -2474,7 +2474,7 @@ function codGateCart() {
   }));
 }
 function codGateSig(addr) {
-  return [addr.phone, String(addr.email || '').toLowerCase(), addr.address,
+  return [addr.phone, String(addr.email || '').toLowerCase(), addr.name, addr.address,
     codGateCart().map((i) => (i.slug || i.title) + 'x' + i.qty).sort().join(',')].join('|');
 }
 /** check-cod-eligibility's answer, or null (no answer in time / any error = all options). */
@@ -2486,7 +2486,7 @@ async function fetchCodGate(addr, mode, ms = 3000) {
     const t = setTimeout(() => ctrl.abort(), ms);
     const res = await fetch('/.netlify/functions/check-cod-eligibility', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ phone: addr.phone, email: addr.email, address: addr.address, cart, mode }), signal: ctrl.signal,
+      body: JSON.stringify({ phone: addr.phone, email: addr.email, name: addr.name, address: addr.address, cart, mode }), signal: ctrl.signal,
     });
     clearTimeout(t);
     const d = await res.json();

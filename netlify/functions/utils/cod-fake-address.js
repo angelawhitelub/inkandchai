@@ -19,6 +19,9 @@
  *            pincode, AND Google Maps cannot place it. Google lists India as
  *            "preview" for address checks (Dec 2026), so it only warns the
  *            customer for now and never stops an address with a number.
+ *   returned an earlier COD parcel to this same address came back and none was
+ *            ever delivered there, unless the courier never really tried
+ *            (utils/returned-address, rebuilt nightly)          RTO 43%, rare
  * NOT blocked: a real place name without a house number ("Kharadi, Pune").
  * That is the owner's separate short-address rule, off since 18 Dec 2026; the
  * 24 h address question still covers those orders.
@@ -37,6 +40,7 @@ const crypto = require('crypto');
 const { addressRisk } = require('./address-risk');
 const { thinAddress } = require('./address-thin');
 const weak = require('./cod-weak-address');
+const { returnedAddress } = require('./returned-address');
 
 const RULE_KEY = 'cod-fake-address';
 const LOG_STORE = 'cod-fake';
@@ -92,11 +96,11 @@ async function remember({ phone, address, kind, why }, { store, now = Date.now()
 }
 
 /** { blocked:false } or { blocked:true, code:'cod_weak_address', message, partial_ok:true, fake:<kind> }. */
-async function fakeAddressGate(db, { cart, phone, address } = {}, deps = {}) {
+async function fakeAddressGate(db, { cart, phone, address, name } = {}, deps = {}) {
   try {
     if (!String(address || '').trim()) return { blocked: false };
     const rule = deps.fakeRule || await readRule(deps.store);
-    const found = rule.on ? await judge(address, deps, rule) : null;
+    const found = rule.on ? await judge(address, deps, rule) || await (deps.returnedAddress || returnedAddress)(db, { address, name }, deps) : null;
     if (!found) return { blocked: false };
     if (await (deps.deliveredBefore || weak.deliveredBefore)(db, phone)) return { blocked: false };
     // Only with a cart: those callers are rate-limited, so this cannot be used to fill the log.

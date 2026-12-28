@@ -101,7 +101,7 @@ crons = [
   "30 4 * * *",    # request-reviews-scheduled, not-picked-up-report-scheduled
   "30 14 * * *",   # whatsapp-broadcast-oneoff
   "30 13 * * 2,5", # whatsapp-broadcast-scheduled
-  "0 22 * * *",     # ai-related-scheduled, reading-list-agent-scheduled
+  "0 22 * * *",     # ai-related-scheduled, reading-list-agent-scheduled, rto-address-learn-scheduled
   "0 21 * * *",     # bestseller-agent-scheduled (02:30 IST, own slot)
   "30 21 * * *",    # title-scout-scheduled (03:00 IST)
   "45 2 * * *",     # trend-radar-scheduled (08:15 IST, own slot)

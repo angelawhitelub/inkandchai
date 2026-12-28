@@ -1484,7 +1484,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
         <span style="flex:1;"></span>
         <button class="btn-outline" type="button" id="codFakeToggle" onclick="codFakeToggle(this)">…</button>
       </div>
-      <p class="hint" style="margin:0.4rem 0 0.6rem;">Stops full Cash on Delivery at checkout when the address is <b>only a city / state / pincode</b>, <b>only a house number</b> (under 5 characters), or <b>made-up words</b> that look like no address we ever delivered to. They can still pay 10% now or pay online, and are told it is "to avoid non-delivery of your order". Customers with a delivered order are never stopped. 1 Sep–28 Dec: 256 COD orders were like this; 62 came back and 28 were delivered. A real place name without a house number is not stopped here (that is the short-address rule below). <span id="codFakeGoogle"></span></p>
+      <p class="hint" style="margin:0.4rem 0 0.6rem;">Stops full Cash on Delivery at checkout when the address is <b>only a city / state / pincode</b>, <b>only a house number</b> (under 5 characters), or <b>made-up words</b> that look like no address we ever delivered to. It also stops an address a COD parcel already came back from, if nothing was ever delivered there. They can still pay 10% now or pay online, and are told it is "to avoid non-delivery of your order". Customers with a delivered order are never stopped. 1 Sep–28 Dec: 256 COD orders were like this; 62 came back and 28 were delivered. A real place name without a house number is not stopped here (that is the short-address rule below). <span id="codFakeGoogle"></span> <span id="codFakeReturned"></span></p>
       <div id="codFakeList" style="font-size:0.7rem;color:var(--cream);overflow-x:auto;"></div>
     </div>
     <div style="border-top:1px solid var(--border);margin-top:0.8rem;padding-top:0.7rem;">
@@ -14388,7 +14388,7 @@ async function cashbackToggle(btn) {
 }
 // Fake or missing address -> no full COD (utils/cod-fake-address).
 let _codFakeOn = null;
-const COD_FAKE_KIND = { missing: 'No street or area', tiny: 'Only a house number', made_up: 'Made-up words', google: 'Google cannot find it' };
+const COD_FAKE_KIND = { missing: 'No street or area', tiny: 'Only a house number', made_up: 'Made-up words', google: 'Google cannot find it', returned: 'Parcel came back before' };
 const COD_FAKE_DID = { paid_part: '✅ Paid 10%', paid_online: '✅ Paid online', cod: '📦 COD, corrected address', payment_not_finished: 'Payment not finished', none: 'No order' };
 function renderCodFakeRule(rule) {
   _codFakeOn = !(rule && rule.on === false);
@@ -14406,6 +14406,8 @@ async function loadCodFake() {
     renderCodFakeRule(d.rule);
     const g = document.getElementById('codFakeGoogle');
     if (g) g.textContent = !d.google ? 'Google Maps check: not connected (needs GOOGLE_MAPS_API_KEY).' : d.rule && d.rule.google ? 'Google Maps is connected: a short address it cannot find is stopped too.' : 'Google Maps is connected: it only asks the customer to check the address, it does not stop COD yet.';
+    const back = document.getElementById('codFakeReturned'), rt = d.returned;
+    if (back) back.textContent = rt ? `${Number(rt.addresses).toLocaleString('en-IN')} returned addresses remembered; ${Number(rt.courier).toLocaleString('en-IN')} returns not held against the customer because the courier never really tried. Read ${new Date(rt.built_at).toLocaleString('en-IN')}.` : '';
     const rows = d.rows || [];
     if (!rows.length) { box.innerHTML = '<span style="color:var(--cream-dim);">Nobody stopped yet.</span>'; return; }
     const paid = rows.filter(r => /^paid/.test(r.did)).length;
