@@ -75,7 +75,12 @@ async function openReturns(supabase, { now } = {}) {
 async function releaseBacklog(deps = {}) {
   const store = kv(deps);
   const b = await store.get(BACKLOG_KEY, { type: 'json' });
-  if (!b) return { released: 0 };
+  if (!b) {
+    // Released before the first hourly run listed them: then none are held.
+    const at = new Date().toISOString();
+    await store.setJSON(BACKLOG_KEY, { at, ids: [], released_at: at });
+    return { released: 'all' };
+  }
   if (b.released_at) return { released: 0, already: b.released_at };
   await store.setJSON(BACKLOG_KEY, { ...b, released_at: new Date().toISOString() });
   return { released: (b.ids || []).length };

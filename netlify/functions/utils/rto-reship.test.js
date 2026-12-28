@@ -186,6 +186,15 @@ test('older returns are listed on the first run and left alone until released', 
   assert.deepEqual((await reship.sendOffers(deps, { template: T })).sent.map((x) => x.order_id), ['IC-20261020-AAAAA']);
 });
 
+test('released before the first run: the older returns are asked straight away', async () => {
+  const supabase = fakeSupabase([order()]);
+  const askStore = fakeAsk(); askStore.m.clear();
+  assert.equal((await rtoAsk.releaseBacklog({ askStore })).released, 'all');
+  const s = await reship.sendOffers({ supabase, send: sendSpy(), sendEmail: mail(), askStore }, { template: T });
+  assert.equal(s.on_hold.length, 0);
+  assert.equal(s.sent.length, 1);
+});
+
 test('a preview sends, claims and records nothing', async () => {
   const supabase = fakeSupabase([order()]);
   const askStore = fakeAsk(); const send = sendSpy(); const sendEmail = mail();
