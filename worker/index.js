@@ -28,6 +28,7 @@ export { RefundLog } from './refund-log.js';
 export { XbBookingJob } from './xb-booking-job.js';
 import { EDGE_HEADER, CLIENT_CC_HEADER, edgePolicy, effectiveTtl, edgeCacheKey, isStorable, staleProductKey, renderWithLastGood } from './cache-policy.mjs';
 import catalogRender from '../netlify/functions/utils/catalog-content-render.js';
+import authorPhotos from '../netlify/functions/utils/author-photos.js';
 import soldOutUtil from '../netlify/functions/utils/sold-out.js';
 import scarcityUtil from '../netlify/functions/utils/scarcity.js';
 import releaseDate from '../netlify/functions/utils/release-date.js';
@@ -969,6 +970,7 @@ async function withQtySelector(response) {
   let noted = false;
   let idDone = false;
   let limitDone = false;
+  let authorDone = false;
   const maxFor = () => { const n = Number(limits[String(slug || '').toLowerCase()]); return n >= 1 ? Math.floor(n) : 0; };
   const out = new HTMLRewriter()
     .on('link[rel="canonical"]', { element(el) { const m = String(el.getAttribute('href') || '').match(/\/product\/([^/?#]+)/); if (m) slug = m[1]; } })
@@ -988,6 +990,24 @@ async function withQtySelector(response) {
       if (noRetDone || !slug || !noRet[String(slug).toLowerCase()]) return;
       noRetDone = true;
       el.after(noReturns.noticeHtml(noRet[String(slug).toLowerCase()]), { html: true });
+    } })
+    // Author photo on selected bestsellers (utils/author-photos): in the page's
+    // own author text, or a small block of its own above Details.
+    .on('div.authorbio > div.label', { element(el) {
+      const h = authorDone ? '' : authorPhotos.photoHtml(slug);
+      if (h) el.after(h, { html: true });
+    } })
+    .on('div.authorbio', { element(el) {
+      if (authorDone) return;
+      const h = authorPhotos.creditHtml(slug);
+      if (h) el.append(h, { html: true });
+      el.onEndTag(() => { authorDone = true; });
+    } })
+    .on('div.details', { element(el) {
+      if (authorDone) return;
+      authorDone = true;
+      const h = authorPhotos.blockHtml(slug);
+      if (h) el.before(h, { html: true });
     } })
     .on('div.details', { element(el) { if (!noted) { noted = true; el.after(copyrightNoteHtml(slug), { html: true }); } } })
     .on('body', { element(el) {
