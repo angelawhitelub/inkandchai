@@ -116,8 +116,10 @@ test('NDR remarks are noted while the parcel is out, and decide once it is back'
   assert.equal(v(ndr()), 'customer');
   assert.equal(v(ndr({ remark: 'Delivery not attempted, vehicle breakdown' })), 'courier');
   assert.equal(v(ndr({ remark: 'Delivery not attempted' }), ndr({ event_date: '2026-12-29', remark: 'Consignee refused to accept' })), 'customer');
-  assert.equal(v(ndr({ ai: { reason: 'courier_issue', wants: 'deliver' } })), 'courier', 'the customer wrote that nobody came');
-  assert.equal(v(ndr({ remark: 'Consignee refused to accept', ai: { reason: 'courier_issue', wants: 'deliver' } })), 'courier', 'the customer denies refusing');
+  assert.equal(v(ndr({ ai: { reason: 'customer_unavailable', wants: 'deliver', summary: 'Customer reported that nobody came for delivery.' } })), 'courier', 'the customer wrote that nobody came');
+  assert.equal(v(ndr({ remark: 'Consignee refused to accept', ai: { reason: 'refused', wants: 'deliver', summary: 'Customer wants the order but no one came.' } })), 'courier', 'the customer denies refusing');
+  assert.equal(v(ndr({ ai: { reason: 'customer_unavailable', wants: 'deliver', summary: 'Customer was unavailable for delivery.' } })), 'customer');
+  assert.equal(v(ndr({ remark: 'Exception', ai: { reason: 'courier_issue', wants: 'unclear', summary: 'Vehicle breakdown.' } })), 'courier');
   assert.equal(v(ndr({ remark: 'Delivery not attempted', ai: { reason: 'courier_issue', wants: 'cancel' } })), 'customer', 'wrote to cancel');
   assert.equal(L.verdict({ delivery_failed_reason: 'nobody_came', delivery_failed_answered_at: '2026-12-28T12:00:00Z' }, 0, L.addNotes({}, [ndr({ event_date: '2026-12-29', remark: 'Consignee refused to accept' })], now).NP1), 'customer', 'refused the next day');
   assert.deepEqual(Object.keys(L.addNotes({ old: { t: '2026-08-01' }, NP2: { t: '2026-12-01' } }, [], now)), ['NP2'], 'dropped after 120 days');

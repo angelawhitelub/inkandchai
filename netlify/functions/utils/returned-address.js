@@ -119,6 +119,8 @@ function scanFacts(history) {
   return f;
 }
 const FAILED_CODE = /^(EX|UD|NDR)/;
+// The AI read keeps the courier's reason and puts the customer's word in its summary.
+const NOBODY_CAME = /no ?(body|one) (came|called|visited)|(was|were) not attempted|never (came|called|visited|attempted)|did ?n[o'’]t (come|visit|attempt)/i;
 const kindOf = (remark) => (/dispute/i.test(remark) ? 'courier_issue' : ruleReason(remark));
 
 const istText = (iso) => (Date.parse(iso) ? new Date(Date.parse(iso) + 330 * 60000).toISOString().slice(0, 16).replace('T', ' ') : '');
@@ -143,8 +145,8 @@ function addNotes(notes, rows, now = Date.now()) {
     if (kind === 'address_issue') v.a = 1;
     if (kind === 'courier_issue') v.c = 1;
     if (row.ai) {
-      if (row.ai.reason === 'courier_issue' && kind === 'other') v.c = 1;
-      else if (row.ai.reason === 'courier_issue' && kind !== 'courier_issue') v.s = today;
+      if (NOBODY_CAME.test(row.ai.summary || '')) v.s = v.s || today;
+      else if (row.ai.reason === 'courier_issue') v.c = 1;
       v.x = row.ai.wants === 'cancel' ? 1 : 0;
     }
     out[row.awb] = v;
