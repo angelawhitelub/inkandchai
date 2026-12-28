@@ -971,6 +971,9 @@ async function withQtySelector(response) {
   let idDone = false;
   let limitDone = false;
   let authorDone = false;
+  let pageAuthor = '';
+  let pageTitle = '';
+  let nameRead = false;
   const maxFor = () => { const n = Number(limits[String(slug || '').toLowerCase()]); return n >= 1 ? Math.floor(n) : 0; };
   const out = new HTMLRewriter()
     .on('link[rel="canonical"]', { element(el) { const m = String(el.getAttribute('href') || '').match(/\/product\/([^/?#]+)/); if (m) slug = m[1]; } })
@@ -991,22 +994,27 @@ async function withQtySelector(response) {
       noRetDone = true;
       el.after(noReturns.noticeHtml(noRet[String(slug).toLowerCase()]), { html: true });
     } })
-    // Author photo on selected bestsellers (utils/author-photos): in the page's
+    // Author photo (utils/author-photos), by book or by the name on the page: in the page's
     // own author text, or a small block of its own above Details.
+    .on('h1', { text(t) { if (!nameRead) pageTitle += t.text; } })
+    .on('div.author', {
+      element(el) { el.onEndTag(() => { nameRead = true; }); },
+      text(t) { if (!nameRead) pageAuthor += t.text; },
+    })
     .on('div.authorbio > div.label', { element(el) {
-      const h = authorDone ? '' : authorPhotos.photoHtml(slug);
+      const h = authorDone ? '' : authorPhotos.photoHtml(slug, pageAuthor, pageTitle);
       if (h) el.after(h, { html: true });
     } })
     .on('div.authorbio', { element(el) {
       if (authorDone) return;
-      const h = authorPhotos.creditHtml(slug);
+      const h = authorPhotos.creditHtml(slug, pageAuthor, pageTitle);
       if (h) el.append(h, { html: true });
       el.onEndTag(() => { authorDone = true; });
     } })
     .on('div.details', { element(el) {
       if (authorDone) return;
       authorDone = true;
-      const h = authorPhotos.blockHtml(slug);
+      const h = authorPhotos.blockHtml(slug, pageAuthor, pageTitle);
       if (h) el.before(h, { html: true });
     } })
     .on('div.details', { element(el) { if (!noted) { noted = true; el.after(copyrightNoteHtml(slug), { html: true }); } } })

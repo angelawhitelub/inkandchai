@@ -13,6 +13,12 @@
  * adds the block with `bio` where the page has none. Combos by several authors
  * are left out: one face would be wrong there.
  *
+ * Same day: "add author images of newly created products also". Every other
+ * book, new ones included, is matched by the author name on its page, so a book
+ * added in the admin gets its photo without a change here. `also` holds other
+ * spellings. `books` is only needed where the name on the page is missing,
+ * shared or on a combo.
+ *
  * Files: public/images/authors/<key>.webp, 240 x 240.
  */
 'use strict';
@@ -218,7 +224,7 @@ const AUTHORS = {
     ],
   },
   'robert-kiyosaki': {
-    name: 'Robert Kiyosaki', by: 'Gage Skidmore', licence: 'CC BY-SA 2.0',
+    name: 'Robert Kiyosaki', also: ['Robert T. Kiyosaki'], by: 'Gage Skidmore', licence: 'CC BY-SA 2.0',
     source: 'https://commons.wikimedia.org/wiki/File:Robert_Kiyosaki_(53864555330)_(cropped).jpg',
     bio: 'Robert T. Kiyosaki is an American businessman and writer on personal finance, best known for Rich Dad Poor Dad, first published in 1997.',
     books: [
@@ -284,7 +290,7 @@ const AUTHORS = {
   'umera-ahmed': {
     // The owner sent this picture (29 Dec 2026); Commons has the same one, 200 px,
     // uploaded in 2020 as the uploader's own work. Take it down if anyone objects.
-    name: 'Umera Ahmed', by: 'Hadiya A Jabbar', licence: 'CC BY-SA 4.0',
+    name: 'Umera Ahmed', also: ['Umera Ahmad', 'Umaira Ahmed'], by: 'Hadiya A Jabbar', licence: 'CC BY-SA 4.0',
     source: 'https://commons.wikimedia.org/wiki/File:Umera_Ahmed.jpg',
     bio: 'Umera Ahmed is a Pakistani novelist and screenwriter who writes in Urdu, best known for Peer-e-Kamil and its sequel Aab-e-Hayat.',
     books: [
@@ -315,31 +321,44 @@ for (const [key, a] of Object.entries(AUTHORS)) for (const s of a.books) BY_SLUG
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
+const nameKey = (s) => String(s || '').replace(/&#0?39;|&rsquo;|&apos;/g, "'").normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+  .toLowerCase().replace(/^\s*by\s+/, '').replace(/^\s*(?:(?:dr|prof|professor|sir|justice|mr|mrs|ms)\b\.?\s+)+/, '')
+  .replace(/[^a-z]+/g, ' ').trim();
+
+const BY_NAME = new Map();
+for (const [key, a] of Object.entries(AUTHORS)) for (const n of [a.name, ...(a.also || [])]) BY_NAME.set(nameKey(n), key);
+
+/** The author by the name on the page. Two names, or a combo, match nobody. */
+function keyByName(name, title) {
+  if (!name || /[,;/|]|&(?!#0?39;|rsquo;|apos;)|\band\b/i.test(name) || /\+|\bcombo\b/i.test(title || '')) return '';
+  return BY_NAME.get(nameKey(name)) || '';
+}
+
 /** The author of this product page, or null. */
-function authorFor(slug) {
-  const key = BY_SLUG.get(String(slug || '').toLowerCase());
+function authorFor(slug, name, title) {
+  const key = BY_SLUG.get(String(slug || '').toLowerCase()) || keyByName(name, title);
   return key ? { key, ...AUTHORS[key] } : null;
 }
 
-function photoHtml(slug) {
-  const a = authorFor(slug);
+function photoHtml(slug, name, title) {
+  const a = authorFor(slug, name, title);
   if (!a) return '';
   return `<img class="ic-author-photo" src="/images/authors/${a.key}.webp" alt="${esc(a.name)}" width="96" height="96" loading="lazy" decoding="async" `
     + 'style="float:left;width:96px;height:96px;margin:4px 18px 8px 0;border-radius:50%;object-fit:cover;">';
 }
 
-function creditHtml(slug) {
-  const a = authorFor(slug);
+function creditHtml(slug, name, title) {
+  const a = authorFor(slug, name, title);
   if (!a) return '';
   const link = (href, text) => `<a href="${esc(href)}" target="_blank" rel="noopener nofollow" style="color:inherit;font-size:inherit !important;text-decoration:underline;">${esc(text)}</a>`;
   return `<small class="ic-author-credit" style="display:block;clear:both;padding-top:4px;font-size:11.5px !important;line-height:1.5;opacity:.7;">Photo: ${esc(a.by)} / ${link(a.source, 'Wikimedia Commons')}, ${link(LICENCE_URL[a.licence], a.licence)}, cropped</small>`;
 }
 
 /** The whole block, for a page without an author text. */
-function blockHtml(slug) {
-  const a = authorFor(slug);
+function blockHtml(slug, name, title) {
+  const a = authorFor(slug, name, title);
   if (!a) return '';
-  return `<div class="desc rich authorbio"><div class="label">About the author</div>${photoHtml(slug)}<p style="margin:0 0 .85rem;">${esc(a.bio)}</p>${creditHtml(slug)}</div>`;
+  return `<div class="desc rich authorbio"><div class="label">About the author</div>${photoHtml(slug, name, title)}<p style="margin:0 0 .85rem;">${esc(a.bio)}</p>${creditHtml(slug, name, title)}</div>`;
 }
 
 module.exports = { AUTHORS, LICENCE_URL, authorFor, photoHtml, creditHtml, blockHtml };
