@@ -46,6 +46,7 @@ function realDeps() {
     ndrList: (o) => xb.ndrList(o),
     ndrCreate: (a) => xb.ndrCreate(a),
     aiRead: (a) => N.aiRead(a),
+    noteNdrs: (rows) => require('./utils/returned-address').noteNdrs(rows),
     normalizePhone: (p) => require('./utils/whatsapp').normalizePhone(p),
     now: () => Date.now(),
     // Owner, 8 Dec 2026 "further utilise tickets for NDR management": tell
@@ -341,7 +342,7 @@ async function build(deps, { aiBudget = AI_PER_RUN } = {}) {
       asked: order ? { choice: order.delivery_failed_choice || '', reason: order.delivery_failed_reason || '', date: order.delivery_failed_future_date || '', alt: order.delivery_failed_alt_phone || '', state: order.delivery_failed_state || '' } : null,
       said: mine.slice(-3).map((m) => String(m.message).slice(0, 300)),
       ticket: ticket ? { id: ticket.ticket_id, no: ticket.ticket_no } : null,
-      ai: ai ? { reason: ai.reason, summary: ai.summary } : null,
+      ai: ai ? { reason: ai.reason, summary: ai.summary, wants: ai.customer_wants || '' } : null,
       reason: d.reason, reason_label: N.REASONS[d.reason] || d.reason,
       action: d.action, data: d.data || null, why: d.why, auto: !!d.auto, wait: !!d.wait, needs_owner: !!d.needs_owner,
       address_ask: asked ? { state: asked.state, at: asked.asked_at } : null,
@@ -472,6 +473,8 @@ async function replyOnTickets(deps, rows, results) {
 async function cronRun(deps) {
   const settings = await readSettings(deps);
   const { rows, orders, ai_calls } = await build(deps);
+  // Kept for the COD check: whose fault it was if this parcel comes back.
+  if (deps.noteNdrs) await deps.noteNdrs(rows);
   const ready = rows.filter((r) => r.action && r.auto && !(r.sent && r.sent.ok));
   if (!settings.auto) return { auto: false, ndrs: rows.length, np_ndrs: rows.filter((r) => r.courier === 'nimbuspost').length, ready: ready.length, ai_calls };
   const results = ready.length ? await submit(deps, ready.map((r) => ({ awb: r.awb, action: r.action, data: r.data, attempts: r.attempts })), { by: 'auto' }) : [];

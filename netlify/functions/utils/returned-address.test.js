@@ -56,11 +56,13 @@ const row = (id, o = {}) => ({ razorpay_order_id: id, created_at: '2026-12-01T00
 const memory = (init = {}) => { const m = { ...init }; return { m, get: async (k) => m[k] ?? null, setJSON: async (k, v) => { m[k] = v; } }; };
 const listDb = (rows) => ({ from: () => { const b = { select: () => b, eq: () => b, order: () => b, ilike: () => b, limit: async () => ({ data: rows, error: null }), range: async (a) => ({ data: a ? [] : rows, error: null }) }; return b; } });
 const deps = (rows, extra = {}) => { const calls = []; return { calls, db: listDb(rows), store: memory(), courierFor: (a) => (/^1434/.test(a) ? 'xpressbees' : 'nimbuspost'), sleep: async (ms) => { calls.push(ms); },
-  xbTrack: async (awb) => { calls.push(awb); return { history: hist(OUT, ev('2026-12-10 13:00', 'EX', 'Customer Refused To Accept')) }; }, npTrackMany: async (a) => new Map(a.map((x) => [x, { history: hist(OUT, ev('2026-12-10 13:00', 'EX', 'Door step delivery not attempted')) }])), ...extra }; };
+  xbTrack: async (awb) => { calls.push(awb); return { history: hist(OUT, ev('2026-12-10 13:00', 'EX', 'Customer Refused To Accept')) }; }, ...extra }; };
 
 test('the nightly read: new parcels looked up once, prepaid returns left out, courier returns forgotten', async () => {
   const d = deps([row('A', { tracking_id: '14341' }), row('B', { tracking_id: '99' }), row('C', { razorpay_payment_id: 'pay_1' }), row('D', { razorpay_payment_id: 'pay_2', pay_mode: 'partial_cod' })]);
+  await L.noteNdrs([{ awb: '99', event_date: '2026-12-10', remark: 'Door step delivery not attempted', attempts: 1 }], { store: d.store });
   const out = await L.run(d);
+  assert.ok(!d.calls.includes('99'), 'NimbusPost keeps no history: never asked');
   assert.deepEqual([out.returned, out.customer, out.courier, out.unknown, out.addresses], [3, 1, 1, 1, 2]);
   assert.ok(d.calls.some((c) => c >= 1000), 'waits between XpressBees lookups');
   assert.deepEqual(d.store.m.index.courier, ['B']);
@@ -76,7 +78,7 @@ test('XpressBees blocks us: stop at once, keep the rest for tomorrow; a dry run 
   const d = deps(rows, { xbTrack: async () => { n += 1; throw new Error('XpressBees returned a web page (HTTP 403) instead of an API response'); } });
   const out = await L.run(d);
   assert.equal(n, 1);
-  assert.equal(out.left.xpressbees, 3);
+  assert.equal(out.left, 3);
   assert.deepEqual(d.store.m.scans, {}, 'not written down as "no history"');
   const dry = deps(rows);
   await L.run(dry, { dryRun: true });
@@ -105,4 +107,22 @@ test('phone rule: a return the courier caused is not held against the customer, 
   assert.equal((await check([row('A')], ['A'])).blocked, false);
   assert.equal((await check([row('A'), row('B')], ['A'])).rtoCount, 1);
   assert.equal((await check([row('A')], [])).blocked, true);
+});
+
+test('NDR remarks are noted while the parcel is out, and decide once it is back', () => {
+  const now = Date.parse('2026-12-29T06:00:00Z');
+  const ndr = (o) => ({ awb: 'NP1', event_date: '2026-12-28', remark: 'Consignee unavailable', attempts: 1, ai: null, ...o });
+  const v = (...rows) => L.verdict({ tracking_id: 'NP1' }, 0, rows.reduce((m, r) => L.addNotes(m, [r], now), {}).NP1);
+  assert.equal(v(ndr()), 'customer');
+  assert.equal(v(ndr({ remark: 'Delivery not attempted, vehicle breakdown' })), 'courier');
+  assert.equal(v(ndr({ remark: 'Delivery not attempted' }), ndr({ event_date: '2026-12-29', remark: 'Consignee refused to accept' })), 'customer');
+  assert.equal(v(ndr({ ai: { reason: 'courier_issue', wants: 'deliver' } })), 'courier', 'the customer wrote that nobody came');
+  assert.equal(v(ndr({ remark: 'Consignee refused to accept', ai: { reason: 'courier_issue', wants: 'deliver' } })), 'courier', 'the customer denies refusing');
+  assert.equal(v(ndr({ remark: 'Delivery not attempted', ai: { reason: 'courier_issue', wants: 'cancel' } })), 'customer', 'wrote to cancel');
+  assert.equal(L.verdict({ delivery_failed_reason: 'nobody_came', delivery_failed_answered_at: '2026-12-28T12:00:00Z' }, 0, L.addNotes({}, [ndr({ event_date: '2026-12-29', remark: 'Consignee refused to accept' })], now).NP1), 'customer', 'refused the next day');
+  assert.deepEqual(Object.keys(L.addNotes({ old: { t: '2026-08-01' }, NP2: { t: '2026-12-01' } }, [], now)), ['NP2'], 'dropped after 120 days');
+});
+
+test('a failure to note never stops the NDR job', async () => {
+  assert.equal(await L.noteNdrs([{ awb: 'NP1' }], { store: { get: async () => { throw new Error('kv down'); } } }), null);
 });

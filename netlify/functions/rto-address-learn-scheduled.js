@@ -6,14 +6,12 @@
  * no order changes, nobody is messaged, nothing is sent to a courier.
  *
  * Owner over HTTP: GET = dry run (counts, no courier lookups, nothing saved);
- *   GET ?history=<awb,awb> (up to 25 NimbusPost AWBs) = their raw scans, to
- *   see how a courier words a failed attempt;
- *   POST { xb?: 0-100, np?: 0-400 } = run now with that many lookups.
+ *   POST { xb?: 0-100 } = run now with that many XpressBees lookups.
  */
 const { createClient } = require('@supabase/supabase-js');
 const { requireAdmin } = require('./utils/admin-auth');
 const learn = require('./utils/returned-address');
-const { courierFor, npTrackMany } = require('./utils/rto-refund');
+const { courierFor } = require('./utils/rto-refund');
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -32,15 +30,13 @@ exports.handler = async (event = {}) => {
   try { body = JSON.parse(event.body || '{}') || {}; } catch { return json(400, { error: 'Invalid JSON' }); }
   const dryRun = !fromCron && event.httpMethod !== 'POST';
   try {
-    const ask = !fromCron && String((event.queryStringParameters || {}).history || '').split(',').map((a) => a.trim()).filter((a) => /^[A-Za-z0-9]{6,30}$/.test(a)).slice(0, 25);
-    if (ask && ask.length) return json(200, { histories: Object.fromEntries([...(await npTrackMany(ask))].map(([a, r]) => [a, r.history || []])) });
     const out = await learn.run({
       db: createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY),
       store: require('@netlify/blobs').getStore(learn.STORE),
       xbTrack: (awb) => require('./utils/xpressbees').track(awb),
-      npTrackMany, courierFor,
+      courierFor,
       sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
-    }, { dryRun, xbMax: upTo(body.xb, 100, learn.XB_PER_RUN), npMax: upTo(body.np, 400, learn.NP_PER_RUN) });
+    }, { dryRun, xbMax: upTo(body.xb, 100, learn.XB_PER_RUN) });
     console.log(`[rto-address-learn] ${JSON.stringify(out)}`);
     return json(200, { dry_run: dryRun, ...out });
   } catch (e) {
