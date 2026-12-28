@@ -25,7 +25,8 @@ test('whose fault: the courier only when nobody really tried', () => {
   assert.equal(v(hist(OUT, ev('2026-12-10 20:00', 'EX', 'Door step delivery not attempted'))), 'courier');
   assert.equal(v(hist(OUT, ev('2026-12-10 20:00', 'EX', 'Long Pincode'))), 'courier');
   assert.equal(v(hist(OUT, ev('2026-12-10 20:00', 'EX', 'Door step delivery not attempted'), ev('2026-12-11 13:00', 'EX', 'Customer Refused To Accept'))), 'customer');
-  assert.equal(v(hist()), 'courier', 'turned back without going out once');
+  assert.equal(v(hist(), { tracking_id: '143449611111111' }), 'courier', 'turned back without going out once');
+  assert.equal(v(hist(), { tracking_id: '7D100000001' }), 'unknown', 'another courier: maybe a wording we do not know');
   assert.equal(v(hist(OUT, ev('2026-12-10 10:04', 'EX', 'Customer not available'))), 'courier', 'marked failed four minutes after leaving');
   assert.equal(v([]), 'unknown');
 });

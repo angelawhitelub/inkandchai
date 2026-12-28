@@ -122,6 +122,7 @@ const istText = (iso) => (Date.parse(iso) ? new Date(Date.parse(iso) + 330 * 600
 /** Pure: whose fault was this return? 'courier' | 'customer' | 'unknown'. */
 function verdict(order, facts) {
   const o = order || {};
+  const xb = /^1434[45]/.test(String(o.tracking_id || '').trim());
   if (o.delivery_failed_choice === 'cancel') return 'customer';
   // "Nobody came" stands unless they refused a parcel brought after that answer.
   if (o.delivery_failed_reason === 'nobody_came') {
@@ -129,7 +130,9 @@ function verdict(order, facts) {
   }
   if (!facts) return 'unknown';
   if (facts.r || facts.a) return 'customer';
-  if (!facts.o && !facts.n) return 'courier';      // turned back without going out once
+  // No attempt and never out: turned back unseen (XpressBees). Elsewhere it more
+  // likely means a wording we do not know, so it excuses nobody.
+  if (!facts.o && !facts.n) return xb ? 'courier' : 'unknown';
   if (facts.c || facts.q) return 'courier';
   return 'customer';
 }
