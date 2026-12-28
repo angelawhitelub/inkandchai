@@ -7,7 +7,7 @@
  * government's open licence, all from Wikimedia Commons, each with its credit
  * line (the licences require it). They are cropped to the face, which the
  * credit says. No photo without a licence and a named photographer: that is
- * why e.g. Umera Ahmad, Joe Dispenza and Mel Robbins have none yet.
+ * why e.g. Joe Dispenza and Mel Robbins have none yet.
  *
  * The Worker (withQtySelector) puts the photo into the page's author text, or
  * adds the block with `bio` where the page has none. Combos by several authors
@@ -281,6 +281,21 @@ const AUTHORS = {
       'fractured-communities',
     ],
   },
+  'umera-ahmed': {
+    // The owner sent this picture (29 Dec 2026); Commons has the same one, 200 px,
+    // uploaded in 2020 as the uploader's own work. Take it down if anyone objects.
+    name: 'Umera Ahmed', by: 'Hadiya A Jabbar', licence: 'CC BY-SA 4.0',
+    source: 'https://commons.wikimedia.org/wiki/File:Umera_Ahmed.jpg',
+    bio: 'Umera Ahmed is a Pakistani novelist and screenwriter who writes in Urdu, best known for Peer-e-Kamil and its sequel Aab-e-Hayat.',
+    books: [
+      'peer-e-kamil-in-roman-english-by-umera-ahmad',
+      'aab-e-hayat-novel-in-roman-urdu-roman-english-by-umera-ahmad',
+      'peer-e-kamil-aab-e-hayat-by-umera-ahmed-roman-urdu-roman-english-edition-combo-o',
+      'amarbail-by-umera-ahmed-roman-english-edition',
+      'urdu-peer-e-kamil-58301',
+      'urdu-aab-e-hayat-81661',
+    ],
+  },
   'yuval-noah-harari': {
     name: 'Yuval Noah Harari', by: 'Martin Kraft', licence: 'CC BY-SA 4.0',
     source: 'https://commons.wikimedia.org/wiki/File:MKr364751_Yuval_Noah_Harari_(Frankfurter_Buchmesse_2024).jpg',
@@ -316,7 +331,7 @@ function photoHtml(slug) {
 function creditHtml(slug) {
   const a = authorFor(slug);
   if (!a) return '';
-  const link = (href, text) => `<a href="${esc(href)}" target="_blank" rel="noopener nofollow" style="color:inherit;text-decoration:underline;">${esc(text)}</a>`;
+  const link = (href, text) => `<a href="${esc(href)}" target="_blank" rel="noopener nofollow" style="color:inherit;font-size:inherit !important;text-decoration:underline;">${esc(text)}</a>`;
   return `<small class="ic-author-credit" style="display:block;clear:both;padding-top:4px;font-size:11.5px !important;line-height:1.5;opacity:.7;">Photo: ${esc(a.by)} / ${link(a.source, 'Wikimedia Commons')}, ${link(LICENCE_URL[a.licence], a.licence)}, cropped</small>`;
 }
 
