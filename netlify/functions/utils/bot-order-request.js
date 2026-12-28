@@ -22,6 +22,7 @@
 const { siteSaleDiscount } = require('./site-sale');
 const { listedBooks, plainName } = require('./book-lookup');
 const { freeDeliveryFor, freeByAmount } = require('./free-delivery');
+const { codRulesFor } = require('./cod-rules');
 
 const DRAFT = 'awaiting_confirmation';
 const DISCARDED = 'draft_discarded';
@@ -320,6 +321,16 @@ async function priceChatOrder(deps, books, paymentMode, now = new Date()) {
  * The submit_order_request tool. Never places an order.
  * deps: { db, priceBooksList, now? }
  */
+/** Listed titles in this order the admin has switched Cash on Delivery off for (utils/cod-rules). [] on a read error. */
+async function codOffTitles(deps, pricing) {
+  const items = ((pricing && pricing.items) || []).filter((i) => i && i.slug);
+  if (!items.length) return [];
+  try {
+    const rules = await (deps.codRulesFor || codRulesFor)(deps.db, items.map((i) => i.slug));
+    return [...new Set(items.filter((i) => rules[String(i.slug).toLowerCase()]).map((i) => plainName(i.matchedTitle || i.title)))];
+  } catch (e) { console.error('codOffTitles:', e.message); return []; }
+}
+
 async function draftOrderRequest(deps, phone, args) {
   const v = validateOrderFields(args);
   if (v.error) return { ok: false, error: v.error };
@@ -428,6 +439,20 @@ async function draftOrderRequest(deps, phone, args) {
         + 'If they already said which language, or their earlier order was one of these editions, suggest that one but still ask. '
         + 'Then call submit_order_request again with the exact listed title they chose. Only if they said none of these is right, call it with their own words plus the language and none_of_the_listed: true.',
     };
+  }
+  // Cash on Delivery switched off for a book: chat follows the checkout (29 Dec 2026).
+  if (f.paymentMode === 'cod') {
+    const noCod = await codOffTitles(deps, pricing);
+    if (noCod.length) {
+      return {
+        ok: false,
+        error: 'cod_not_available',
+        no_cod_for: noCod,
+        message: `NOT saved. Cash on Delivery is not available for ${noCod.map((t) => `"${t}"`).join(', ')}. `
+          + 'Tell the customer this politely, do NOT give or guess a reason, and offer to place it with online payment (UPI, card or net-banking): we send a payment link here. '
+          + 'If they agree, call submit_order_request again with payment_mode "prepaid". Never offer to make an exception.',
+      };
+    }
   }
   const unlisted = unlistedTitles(pricing);
   const draft = rows.find((r) => r.status === DRAFT && nowMs - new Date(r.created_at).getTime() < DRAFT_TTL_MS);
@@ -642,6 +667,11 @@ async function confirmDraftOrder(deps, phone, decision) {
       if (gate && gate.blocked) hold = gate.code === 'cod_blocked_rto'
         ? `this number refused a COD parcel before (${gate.rtoCount} RTO) — ask for prepaid`
         : 'this number is on the COD blocklist — ask for prepaid';
+    }
+    // Switched off between the draft and the YES.
+    if (!hold) {
+      const noCod = await codOffTitles(deps, listed);
+      if (noCod.length) hold = `Cash on Delivery is off for ${noCod.join(', ')} — ask for prepaid`;
     }
     if (hold) pushNote = `⚠️ Not pushed automatically: ${hold}. Check it, then Book Requests → Push to Orders.`;
     else {

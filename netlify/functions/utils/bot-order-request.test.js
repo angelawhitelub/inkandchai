@@ -568,3 +568,37 @@ test('a draft from before the question is held for a person, not pushed', () => 
   assert.match(autoPushHold({ items: [{ title: 'Aabe Hayat', choices: TWO }], unmatched: [] }), /ask which one/);
   assert.match(autoPushHold({ items: [], unmatched: [], soldOut: ['Ikigai'] }), /sold out/);
 });
+
+// Owner, 29 Dec 2026: Cash on Delivery off for a book holds in chat too.
+const jaun = async () => ({ items: [{ title: 'Jaun', matchedTitle: 'Jaun Elia', matched: true, sure: true, slug: 'Jaun-Elia', qty: 1, unitPrice: 199, price: 199 }], copies: 1, subtotalRs: 199, shippingRs: 40, totalRs: 239, totalPaise: 23900, unmatched: [] });
+const codOff = async () => ({ 'jaun-elia': 'No COD for this one.' });
+
+test('a book with Cash on Delivery switched off: chat refuses COD and offers online payment', async () => {
+  const db = fakeDb();
+  const { d } = deps(db, { priceBooksList: jaun, codRulesFor: codOff });
+  const out = await draftOrderRequest(d, PHONE, { ...ARGS, books: 'Jaun' });
+  assert.equal(out.error, 'cod_not_available');
+  assert.deepEqual(out.no_cod_for, ['Jaun Elia']);
+  assert.match(out.message, /NOT saved.*"Jaun Elia".*online payment/);
+  assert.equal(db.table.length, 0);
+  const paid = await draftOrderRequest(d, PHONE, { ...ARGS, books: 'Jaun', payment_mode: 'prepaid' });
+  assert.equal(paid.needs_confirmation, true);
+  assert.equal(db.table.length, 1);
+});
+
+test('Cash on Delivery switched off after the draft: the YES is not pushed as COD', async () => {
+  const db = fakeDb();
+  let rules = {}; let pushes = 0;
+  const { d, sent } = deps(db, { priceBooksList: jaun, codRulesFor: async () => rules, codGate: async () => ({ blocked: false }), pushOrder: async () => { pushes++; return { ok: true, order_id: 'X' }; } });
+  assert.equal((await draftOrderRequest(d, PHONE, { ...ARGS, books: 'Jaun' })).needs_confirmation, true);
+  rules = await codOff();
+  await confirmDraftOrder(d, PHONE, 'yes');
+  assert.equal(pushes, 0);
+  assert.match(sent.join('\n'), /Cash on Delivery is off for Jaun Elia/);
+});
+
+test('the COD switch cannot be read: chat COD still works', async () => {
+  const db = fakeDb();
+  const { d } = deps(db, { priceBooksList: jaun, codRulesFor: async () => { throw new Error('down'); } });
+  assert.equal((await draftOrderRequest(d, PHONE, { ...ARGS, books: 'Jaun' })).needs_confirmation, true);
+});
