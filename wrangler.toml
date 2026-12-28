@@ -136,13 +136,19 @@ CASHFREE_CHECKOUT = "on"
 # pincode problem (utils/ndr-address-ask). Off until the owner approves the text.
 NDR_ADDRESS_ASK = "off"
 
-# Automatic prepaid RTO refunds (rto-auto-refund-scheduled): paid minus both
-# shipping legs, issued only after the courier's own tracking shows the parcel
-# delivered back to us. "off" stops every automatic refund; the admin tab's
-# buttons keep working either way. At most RTO_AUTO_REFUND_MAX_PER_RUN a run.
-# Owner, 5 Dec 2026: "refunds wait for my OK" -- off; pay from admin RTO Refunds.
-RTO_AUTO_REFUND = "off"
+# Automatic prepaid RTO refunds (rto-auto-refund-scheduled): paid minus Rs 154
+# (one book, up to 500 g), only after the courier's own tracking shows the parcel
+# delivered back to us AND the customer chose the refund, or was asked on WhatsApp
+# and email and said nothing for 48 h (utils/rto-reship). "off" stops every
+# automatic refund; the admin tab's buttons keep working either way. At most
+# RTO_AUTO_REFUND_MAX_PER_RUN a run. Off 5-29 Dec 2026, on again 29 Dec (owner).
+RTO_AUTO_REFUND = "on"
 RTO_AUTO_REFUND_MAX_PER_RUN = "25"
+
+# Customer returns paid online: full refund on the courier's "delivered back"
+# scan (utils/return-auto-refund). Owner, 29 Dec 2026. Anything but "1" = the
+# refund waits for the button in admin Returns, as it did from 5 to 29 Dec.
+RETURN_AUTO_REFUND = "1"
 
 # Cancel of XpressBees panel queue rows for orders another courier already
 # carries or that were cancelled here: daily full run (xpressbees-queue-cleanup-

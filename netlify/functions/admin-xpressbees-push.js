@@ -76,7 +76,7 @@ async function loadCandidates(supabase, orderIds) {
   // the question it exists to stop being asked.
   return (data || [])
     .filter((o) => !isPaymentPending(o.status))
-    .filter((o) => feedAdmits(o));
+    .filter((o) => feedAdmits(o) && !require('./utils/avoid-courier').avoidedBy(o).includes('xpressbees'));
 }
 
 exports.handler = async (event) => {
@@ -144,7 +144,8 @@ exports.handler = async (event) => {
         orderNumber: id, action: 'refused',
         reason: 'not an unshipped order the feed will carry '
               + '(WOO_FEED_PREPAID decides whether prepaid and replacement orders are admitted; '
-              + 'otherwise book them through xpressbees-ship or ithink-order-push)',
+              + 'otherwise book them through xpressbees-ship or ithink-order-push), '
+              + 'or a parcel XpressBees already returned once, which goes with another courier',
       });
     }
   }

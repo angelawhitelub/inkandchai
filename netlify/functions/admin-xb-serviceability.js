@@ -15,6 +15,8 @@
  * Held orders (pre-order, or extra handling time not yet over) carry `held`
  * and are counted under counts.held, not serviceable / not_serviceable: the
  * NimbusPost push holds them back, so counting them as ready overstated it.
+ * A re-shipment of a parcel XpressBees already returned counts as "XpressBees
+ * cannot": it must go through NimbusPost with another courier.
  * Booked rows carry awb / courier / last scan so the dialog can list them.
  */
 const { createClient } = require('@supabase/supabase-js');
@@ -25,6 +27,7 @@ const { classifyShipmentMoney } = require('./utils/shipment-money');
 const { isReplacementOrder } = require('./utils/replacement-order');
 const { classifyXbError } = require('./utils/xpressbees-errors');
 const { preorderChecker } = require('./utils/preorder-hold');
+const { avoidedBy, reasonFor } = require('./utils/avoid-courier');
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -113,6 +116,8 @@ exports.handler = async (event) => {
       const h = holdFor(o);
       if (h) held = { kind: h.kind, release: h.release, titles: h.titles || [] };
     } catch { /* treat as not held */ }
+    const avoided = avoidedBy(o);
+    if (avoided.includes('xpressbees')) { orders.push({ order: id, serviceable: false, reason: reasonFor(avoided), ...(held && { held }) }); continue; }
     const pincode = parseAddress(o.customer_address || '').pincode;
     if (!/^\d{6}$/.test(String(pincode || ''))) { orders.push({ order: id, serviceable: null, reason: 'no readable pincode', ...(held && { held }) }); continue; }
     let payment = 'prepaid'; let amount = Number(o.amount_paise || 0) / 100;
@@ -156,6 +161,8 @@ exports.handler = async (event) => {
  * null = could not tell (no pincode, sign-in or network failure). Read-only.
  */
 async function orderServiceability(order) {
+  const avoided = avoidedBy(order);
+  if (avoided.includes('xpressbees')) return { serviceable: false, reason: reasonFor(avoided), pincode: '', payment: 'prepaid' };
   let origin;
   try { origin = xb.pickupFromEnv().pincode; } catch (e) { return { serviceable: null, reason: `XpressBees pickup not configured: ${e.message}` }; }
   const pincode = parseAddress((order && order.customer_address) || '').pincode;

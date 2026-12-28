@@ -21,10 +21,12 @@ const envPaise = (name, fallback) => Math.max(0, parseInt(process.env[name], 10)
 
 /** Courier legs in paise, per parcel tier. See rto-refund-candidates for the reasoning. */
 function defaultRates() {
-  // ₹74 per 0.5 kg slab for the round trip: a single book is one slab (₹74),
-  // a bundle two (₹148). Split evenly across the legs.
-  const fwd = envPaise('RTO_FORWARD_SHIPPING_PAISE', 3700);
-  const ret = envPaise('RTO_RETURN_SHIPPING_PAISE', 3700);
+  // ₹154 for the round trip of a parcel up to 500 g, i.e. one book (owner,
+  // 29 Dec 2026; was ₹74). He gave no figure for anything heavier, so a bundle
+  // is only SHOWN at two slabs (₹308) in the RTO Refunds tab, for him to accept
+  // or change: rto-auto-refund-scheduled never pays one by itself.
+  const fwd = envPaise('RTO_FORWARD_SHIPPING_PAISE', 7700);
+  const ret = envPaise('RTO_RETURN_SHIPPING_PAISE', 7700);
   const hfwd = envPaise('RTO_HEAVY_FORWARD_SHIPPING_PAISE', fwd * 2);
   const hret = envPaise('RTO_HEAVY_RETURN_SHIPPING_PAISE', ret * 2);
   return { fwd, ret, hfwd, hret, standard: fwd + ret, heavy: hfwd + hret };
@@ -148,5 +150,5 @@ async function npTrackMany(awbs, { fetchImpl = globalThis.fetch } = {}) {
 
 module.exports = {
   defaultRates, gatewayFor, rtoRefundFor, courierFor,
-  xbReturnedToOrigin, npReturnedToOrigin, npTrackMany, RTO_DELIVERED_TEXT,
+  xbReturnedToOrigin, npReturnedToOrigin, npTrackMany, RTO_DELIVERED_TEXT, envPaise,
 };

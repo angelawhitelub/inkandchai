@@ -3044,6 +3044,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
         <p>Customer return requests. Approve/reject, auto-book a NimbusPost reverse pickup, or enter your own tracking ID + courier — the customer is notified to hand over the books at each step.</p>
       </div>
       <div class="mini-actions">
+        <button class="btn-outline owner-only" id="returnsRefundAll" style="display:none;" onclick="refundAllReceived(this)"></button>
         <button class="btn-outline" onclick="fetchReturnRequests()">↻ Refresh</button>
         <button class="btn-outline" onclick="refreshReturnTracking(this)" title="Ask the couriers now: pick up AWBs NimbusPost assigned to returns pushed without one, save every return's latest scan and flag the ones delivered back to us. Also runs by itself every hour.">📍 Update Tracking</button>
         <button class="btn-green" onclick="pushReturnsToNimbusNoAwb(this)" title="Push all approved returns into the NimbusPost panel WITHOUT choosing a courier or generating an AWB. Assign the reverse AWB later inside NimbusPost.">Push Returns to NimbusPost (No AWB)</button>
@@ -3466,7 +3467,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
     <div class="abandoned-head">
       <div>
         <h2>↩️ Prepaid RTO — partial refunds</h2>
-        <p>Prepaid orders that came back undelivered. The customer is refunded what they paid <strong>minus the two courier legs</strong>, as stated in the refund policy. A single book bills in the base slab; a bundle (<em>“A + B”</em>, <em>set of</em>, <em>combo of</em>) is heavier and costs more each way, so it is deducted at the heavier rate — the reason is shown on every row. <strong>Automatic:</strong> every hour from 1–6 PM IST the calculated refund is sent by itself — but only once the courier's own tracking shows the parcel <em>delivered back to us</em> (our RTO status alone is never enough). Parcels still on their way back wait here. You can also refund any row now, one at a time or ticked in bulk, and edit the amount first. COD orders never appear — there is no money of theirs to return.</p>
+        <p>Orders paid online that came back undelivered. <strong>Automatic:</strong> as soon as the courier marks a parcel as returning, the customer is asked on <strong>WhatsApp and email</strong>: send it again, or cancel and refund? <strong>Send it again</strong> makes a new free order that is never booked with the courier that returned it. <strong>Refund</strong>, or no answer 48 hours after the question and the parcel's return, pays back what they paid <strong>minus ₹154</strong> (hourly, 1–6 PM IST), once the courier's own tracking shows the parcel <em>delivered back to us</em>. ₹154 is for one book, up to 500 g: parcels with 2 or more books wait here for you to set the amount. You can also refund any row now, one at a time or ticked in bulk. COD orders never appear — there is no money of theirs to return.</p>
       </div>
       <div class="mini-actions">
         <label class="hint" style="display:flex;align-items:center;gap:.35rem;">Window
@@ -3486,17 +3487,18 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
         oninput="renderRtoRefunds()" autocomplete="off"
         style="flex:1 1 280px;min-width:220px;padding:.45rem .6rem;background:var(--bg2);border:1px solid var(--border);color:var(--cream);font-family:'Manrope',sans-serif;font-size:.62rem;outline:none;border-radius:6px;"/>
       <label class="hint" style="display:flex;align-items:center;gap:.3rem;margin:0;" title="Deducted from a single-book RTO: one 0.5 kg slab, both ways.">Single ₹ deduction
-        <input id="rtoRateStd" type="number" min="0" value="74" onchange="loadRtoRefunds()"
+        <input id="rtoRateStd" type="number" min="0" value="154" onchange="loadRtoRefunds()"
           style="width:62px;padding:.3rem;background:var(--bg2);border:1px solid var(--border);color:var(--cream);text-align:center;font-size:.62rem;"/>
       </label>
       <label class="hint" style="display:flex;align-items:center;gap:.3rem;margin:0;" title="Applied to bundles: “A + B”, set of, combo of, or several books in one parcel. Two 0.5 kg slabs.">Bundle ₹ deduction
-        <input id="rtoRateHeavy" type="number" min="0" value="148" onchange="loadRtoRefunds()"
+        <input id="rtoRateHeavy" type="number" min="0" value="308" onchange="loadRtoRefunds()"
           style="width:62px;padding:.3rem;background:var(--bg2);border:1px solid var(--border);color:var(--cream);text-align:center;font-size:.62rem;"/>
       </label>
-      <span class="hint" style="margin:0;opacity:.75;">₹74 per 0.5 kg slab. The automatic refund always uses ₹74 / ₹148; these only change this view.</span>
+      <span class="hint" style="margin:0;opacity:.75;">The automatic refund always uses ₹154, for one book only; these only change this view. ₹308 for bundles is a suggestion.</span>
     </div>
 
     <div class="hint" id="rtoRefundMeta" style="margin-bottom:.8rem;">Loading…</div>
+    <div id="rtoOnHold" class="owner-only" style="display:none;margin-bottom:.9rem;padding:.7rem .9rem;border:1px solid var(--border);border-radius:6px;"></div>
     <div id="rtoRefundTotals" style="display:none;flex-wrap:wrap;gap:.7rem;margin-bottom:.9rem;"></div>
 
     <div class="owner-only" style="display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin-bottom:.8rem;">
@@ -21435,7 +21437,7 @@ async function dlRunPush(includeShiprocket, expected) {
 // cancelled order. XpressBees itself refuses an order number it already holds,
 // which is what stops an order imported into the panel being booked twice.
 let xbbState = null;
-const XBB_GROUP_ORDER = ['wallet', 'auth', 'network', 'in_panel', 'no_service', 'pincode', 'address', 'phone', 'other'];
+const XBB_GROUP_ORDER = ['wallet', 'auth', 'network', 'in_panel', 'no_service', 'pincode', 'returned_courier', 'address', 'phone', 'other'];
 
 function xbbModal(html) {
   let m = document.getElementById('xbBookModal');
@@ -24612,7 +24614,7 @@ function switchTab(tab, pushState = true) {
 
 // ═══════════════ RTO PARTIAL REFUNDS ═══════════════
 // Prepaid orders that came back undelivered. The customer gets what they paid
-// minus shipping (₹74 a 0.5 kg slab: ₹74 single, ₹148 bundle). Our RTO status comes from courier
+// minus ₹154 (one book, up to 500 g); a bundle waits for the owner's amount. Our RTO status comes from courier
 // webhooks, and a webhook that fires wrongly must never move money on its own,
 // so the automatic job (rto-auto-refund-scheduled) re-asks the courier and pays
 // only once the parcel is delivered back to us. Here the owner can pay a row
@@ -24655,10 +24657,31 @@ async function loadRtoRefunds() {
       badge.style.display = data.payable_count ? '' : 'none';
       badge.textContent = data.payable_count || '';
     }
+    renderRtoOnHold(data.on_hold || 0);
     renderRtoRefunds();
   } catch (err) {
     meta.textContent = 'Could not load: ' + err.message;
   }
+}
+
+// Returns from before the customer question existed: nobody is asked or paid
+// until the owner says so here.
+function renderRtoOnHold(n) {
+  const box = document.getElementById('rtoOnHold');
+  if (!box) return;
+  box.style.display = n ? '' : 'none';
+  if (n) box.innerHTML = `⏸ <strong>${n} older returns are on hold</strong> (they came back before customers were asked automatically). Nobody has been asked or refunded. `
+    + `<button class="btn-outline" style="margin-left:.4rem;" onclick="releaseRtoOnHold(this, ${n})">Ask these customers now</button>`;
+}
+async function releaseRtoOnHold(btn, n) {
+  if (!confirm(`Ask the customers of ${n} older returns now?\n\nEach gets the question on WhatsApp and email between 9 AM and 9 PM, up to 30 an hour. Those who choose a refund, or do not answer in 48 hours, are then refunded automatically minus ₹154 once the parcel is back.\n\nCustomers who already said cancel when the delivery failed are refunded without being asked.`)) return;
+  btn.disabled = true;
+  try {
+    const res = await adminFetch('/.netlify/functions/rto-reship-offer-scheduled', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'release_backlog' }) });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(d.error || ('HTTP ' + res.status));
+    loadRtoRefunds();
+  } catch (err) { alert('Not released: ' + err.message); btn.disabled = false; }
 }
 
 // Free-text match across everything on the row the owner might search by.
@@ -24692,7 +24715,9 @@ function renderRtoRefunds() {
     // Three reasons a row cannot be paid from here, each said plainly rather
     // than leaving a dead button.
     let action;
-    if (row.nothing_to_refund) {
+    if (row.sent_again_as) {
+      action = `<span class="hint" style="margin:0;">No refund: sent again</span>`;
+    } else if (row.nothing_to_refund) {
       action = `<span class="hint" style="margin:0;" title="₹${money(row.amount_paise / 100)} paid is not more than the ₹${money(row.deduction_paise / 100)} shipping cost.">Nothing left after shipping</span>`;
     } else if (row.refund_started) {
       action = `<span class="hint" style="margin:0;">Refund already started${row.refund_state ? ' · ' + esc(row.refund_state) : ''}</span>`;
@@ -24711,19 +24736,19 @@ function renderRtoRefunds() {
     // Editable, because the tier is a guess from the title and the owner knows
     // what the courier actually charged. Capped at what was paid so the field
     // cannot be used to over-refund; the server enforces the same limit.
-    const amountCell = (row.nothing_to_refund || row.refund_started)
+    const amountCell = (row.nothing_to_refund || row.refund_started || row.sent_again_as)
       ? `<strong>₹${money(row.refund_paise / 100)}</strong>`
       : `<input type="number" class="rto-amt" data-rto-amt="${esc(row.order_id)}" oninput="rtoUpdateBulk()"
            value="${(row.refund_paise / 100).toFixed(2)}" min="0.01" max="${(row.amount_paise / 100).toFixed(2)}" step="0.01"
            title="Editable. Cannot exceed the ₹${money(row.amount_paise / 100)} the customer paid."
            style="width:96px;padding:.3rem;background:var(--bg2);border:1px solid var(--border);color:var(--cream);text-align:right;font-size:.62rem;"/>`;
-    const payable = !row.nothing_to_refund && !row.refund_started;
+    const payable = !row.nothing_to_refund && !row.refund_started && !row.sent_again_as;
     const pick = payable
       ? `<input type="checkbox" class="rto-pick owner-only" data-rto-pick="${esc(row.order_id)}" onchange="rtoUpdateBulk()">`
       : '';
     return `<tr data-rto-order="${esc(row.order_id)}">
       <td>${pick}</td>
-      <td><strong>${esc(row.order_id)}</strong>${books}</td>
+      <td><strong>${esc(row.order_id)}</strong>${books}${row.ask && !row.refund_started ? `<div class="hint" style="margin:.15rem 0 0;color:var(--gold-dim);">💬 ${esc(row.ask)}</div>` : ''}</td>
       <td>${esc(row.customer_name)}<div class="hint" style="margin:.15rem 0 0;">${esc(row.customer_phone)}</div></td>
       <td>${when}</td>
       <td>${parcel}</td>
@@ -24882,8 +24907,9 @@ async function previewRtoAutoRefund() {
       + ((d.would_refund || []).length ? ` <button class="btn-gold owner-only" style="padding:.3rem .6rem;font-size:.58rem;margin-left:.4rem;" onclick="rtoSelectVerified()">☑ Tick these ${(d.would_refund || []).length} to refund now</button>` : '')
       + `</div>`
       + `<ul style="margin:.3rem 0 .6rem 1.1rem;">${(d.would_refund || []).map(r => li(r, r.scan)).join('') || '<li>none</li>'}</ul>`
-      + `<details><summary>${(d.waiting || []).length} still on the way back · ${(d.skipped || []).length} skipped</summary>`
-      + `<ul style="margin:.3rem 0 0 1.1rem;">${[...(d.waiting || []), ...(d.skipped || [])].map(r => li(r, r.reason)).join('')}</ul></details>`;
+      + ((d.for_owner || []).length ? `<div><strong>${d.for_owner.length}</strong> back with us, for you to refund:</div><ul style="margin:.3rem 0 .6rem 1.1rem;">${d.for_owner.map(r => li(r, r.reason)).join('')}</ul>` : '')
+      + `<details><summary>${(d.waiting || []).length} on the way back or waiting for an answer · ${(d.on_hold || []).length} older ones on hold · ${(d.skipped || []).length} skipped</summary>`
+      + `<ul style="margin:.3rem 0 0 1.1rem;">${[...(d.waiting || []), ...(d.on_hold || []), ...(d.skipped || [])].map(r => li(r, r.reason)).join('')}</ul></details>`;
   } catch (err) {
     box.textContent = 'Preview failed: ' + err.message;
   }
@@ -25795,6 +25821,7 @@ async function fetchReturnRequests() {
     }
     // renderReturns() owns this line now — it has to account for the search.
     renderReturns();
+    renderRefundAllReceived();
   } catch (e) {
     if (meta) meta.textContent = 'Error: ' + e.message;
   }
@@ -26086,9 +26113,51 @@ function returnRefundInfo(r) {
     Refund: ${method} ${rupees ? '· ' + rupees : ''} · <span style="color:${stranded ? '#e05050' : stColor};">${stranded ? 'STRANDED — no auto-refund runs for a manual payout' : st}</span>
     ${refundOrder && refundOrder.refund_utr ? ` · UTR <b style="color:var(--gold);user-select:all;" title="Bank reference for this refund: the customer can quote it to their bank">${esc(refundOrder.refund_utr)}</b>` : ''}
     ${r.refund_status === 'manual_refund_pending' && r.refund_method === 'original' && r.payment_type === 'prepaid' && r.return_delivered_at && !orderAlreadyRefunded ? `<button onclick="refundReturnPhonePe('${r.id}',${Number(r.refund_amount_paise) || 0},'${esc(r.order_display_id || '')}',this)" title="The return is back with you: check the books, then send the money back to the customer's original payment" style="margin-left:0.4rem;font-size:0.58rem;padding:0.25rem 0.6rem;background:rgba(232,160,48,0.14);border:1px solid rgba(232,160,48,0.6);color:#e8a030;cursor:pointer;border-radius:4px;">💸 Refund ${rupees || ''} (needs your OK)</button>` : ''}
+    ${r.refund_method === 'original' && r.payment_type === 'prepaid' && r.refund_status === 'awaiting_return_delivery' && ['approved','pushed_to_nimbus','pickup_scheduled'].includes(String(r.status || '').toLowerCase()) && !orderAlreadyRefunded ? `<button onclick="markReturnReceived('${r.id}',${Number(r.refund_amount_paise) || 0},'${esc(r.order_display_id || '')}',this)" title="The returned books are with you: refund the customer now. For returns with no courier tracking (India Post, posted by the customer); courier returns are refunded by themselves on the delivered-back scan." style="margin-left:0.4rem;font-size:0.58rem;padding:0.25rem 0.6rem;background:rgba(232,160,48,0.14);border:1px solid rgba(232,160,48,0.6);color:#e8a030;cursor:pointer;border-radius:4px;">📦 Received — refund ${rupees || ''}</button>` : ''}
     ${r.refund_method === 'wallet' && r.refund_status === 'awaiting_return_delivery' && !['rejected','cancelled'].includes(String(r.status || '').toLowerCase()) ? `<button onclick="issueReturnCredit('${r.id}',${Number(r.refund_amount_paise) || 0},'${esc(r.order_display_id || '')}',this)" title="The returned book has reached you: create the store credit and email the code to the customer. For returns with no courier tracking (India Post); courier returns get it automatically at pickup." style="margin-left:0.4rem;font-size:0.58rem;padding:0.25rem 0.6rem;background:rgba(201,168,76,0.12);border:1px solid rgba(201,168,76,0.5);color:var(--gold);border-radius:4px;cursor:pointer;">🎟️ Received — issue store credit</button>` : ''}
     ${(needsManual || stranded) ? `<button onclick="markReturnRefunded('${r.id}',this)" title="Mark this refund as paid (after you've sent the UPI/manual refund)" style="margin-left:0.4rem;font-size:0.58rem;padding:0.25rem 0.6rem;background:rgba(109,191,109,0.12);border:1px solid rgba(109,191,109,0.5);color:#6dbf6d;cursor:pointer;border-radius:4px;">✓ Mark refund paid</button>` : ''}
   </div>`;
+}
+
+async function markReturnReceived(id, paise, orderId, btn) {
+  const rs = '₹' + (paise / 100).toLocaleString('en-IN');
+  if (!confirm(`Have the books of ${orderId} reached you?\n\n${rs} goes back to the customer's original payment now and cannot be pulled back. The customer is told.`)) return;
+  const label = btn ? btn.textContent : '';
+  try {
+    const d = await _returnCall({ return_request_id: id, action: 'mark_received' }, btn);
+    alert(d.refunded ? `✅ ${rs} refunded for ${orderId}\nReference: ${d.refund_ref || '—'}` : `Marked received, not refunded yet: ${d.reason || 'automatic refunds are off'}.\nCheck it, then press 💸 Refund.`);
+  } catch (e) {
+    alert(e.message);
+    if (btn) btn.textContent = label;
+  }
+  if (typeof fetchReturnRequests === 'function') fetchReturnRequests();
+}
+
+// Returns already back with us from before automatic refunds: paid one after
+// another, each with the same double-payment checks as the automatic refund.
+const receivedUnpaid = () => allReturns().filter(r => r.refund_status === 'manual_refund_pending' && r.refund_method === 'original'
+  && r.payment_type === 'prepaid' && r.return_delivered_at && !['rejected', 'cancelled'].includes(String(r.status || '').toLowerCase()));
+function renderRefundAllReceived() {
+  const btn = document.getElementById('returnsRefundAll');
+  if (!btn || btn.dataset.busy) return;
+  const rows = receivedUnpaid();
+  btn.style.display = rows.length ? '' : 'none';
+  btn.textContent = `💸 Refund all received (${rows.length} · ₹${money(rows.reduce((n, r) => n + (Number(r.refund_amount_paise) || 0), 0) / 100)})`;
+}
+async function refundAllReceived(btn) {
+  const rows = receivedUnpaid();
+  const total = rows.reduce((n, r) => n + (Number(r.refund_amount_paise) || 0), 0);
+  if (!rows.length || !confirm(`Refund ${rows.length} returns whose books are back with you, ₹${money(total / 100)} in total?\n\nThe money goes back to each customer's original payment and cannot be pulled back. Any order that already had a refund, a replacement or store credit is left for you.`)) return;
+  btn.dataset.busy = '1'; btn.disabled = true;
+  let paid = 0, paise = 0; const left = [];
+  for (const r of rows) {
+    btn.textContent = `Refunding ${paid + left.length + 1} of ${rows.length}…`;
+    try { await _returnCall({ return_request_id: r.id, action: 'refund_phonepe', checked: true }); paid++; paise += Number(r.refund_amount_paise) || 0; }
+    catch (e) { left.push(`${r.order_display_id || r.id}: ${e.message}`); }
+  }
+  delete btn.dataset.busy; btn.disabled = false;
+  alert(`${paid} refunded, ₹${money(paise / 100)}.` + (left.length ? `\n\nNot refunded:\n${left.join('\n')}` : ''));
+  fetchReturnRequests();
 }
 
 async function refundReturnPhonePe(id, paise, orderId, btn) {

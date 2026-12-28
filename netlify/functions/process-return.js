@@ -410,6 +410,13 @@ exports.handler = async (event) => {
       if (!ret.return_delivered_at) {
         return { statusCode: 400, headers: CORS, body: JSON.stringify({ error: 'The returned parcel has not been tracked back to us yet.' }) };
       }
+      // "Refund all received" pays many at once, so it takes the same
+      // double-payment checks as the automatic refund.
+      if (body.checked === true) {
+        const { data: o } = await supabase.from('orders').select('*').eq('id', ret.order_id).maybeSingle();
+        const blocker = await require('./utils/return-auto-refund').autoPayBlocker(supabase, ret, o);
+        if (blocker) return { statusCode: 409, headers: CORS, body: JSON.stringify({ error: `Left for you to check: ${blocker}.` }) };
+      }
       const claim = await supabase.from('return_requests').update({ refund_status: 'refunding' })
         .eq('id', ret.id).eq('refund_status', 'manual_refund_pending').select('id');
       if (claim.error || !claim.data || !claim.data.length) {
@@ -436,6 +443,26 @@ exports.handler = async (event) => {
       console.log(`[process-return] refund_phonepe ${ret.order_display_id || ret.id}: ${out.ok ? 'paid ' + out.refundRef : 'refused: ' + out.error}`);
       if (!out.ok) return { statusCode: 502, headers: CORS, body: JSON.stringify({ error: out.error }) };
       return { statusCode: 200, headers: CORS, body: JSON.stringify({ success: true, refund_status: 'refunded', refund_ref: out.refundRef, state: out.state }) };
+    }
+
+    // The books of an online-paid return are here, but no courier scan will ever
+    // say so (India Post, or the customer posted them): the same automatic refund
+    // as a scan gives, with the same double-payment checks. Owner, 29 Dec 2026.
+    if (action === 'mark_received') {
+      if (!(ret.refund_method === 'original' && ret.payment_type === 'prepaid')) {
+        return { statusCode: 400, headers: CORS, body: JSON.stringify({ error: 'Only an online-paid return refunded to the original payment can be marked received here.' }) };
+      }
+      if (!['approved', 'pushed_to_nimbus', 'pickup_scheduled'].includes(String(ret.status || '').toLowerCase())) {
+        return { statusCode: 400, headers: CORS, body: JSON.stringify({ error: `This return is "${ret.status}". Approve it first.` }) };
+      }
+      if (ret.refund_status !== 'awaiting_return_delivery') {
+        return { statusCode: 400, headers: CORS, body: JSON.stringify({ error: `Refund is "${ret.refund_status || 'not set'}", not waiting for the return.` }) };
+      }
+      const out = await require('./utils/return-auto-refund').settleReceivedReturn(supabase, ret);
+      if (out.claimed === false) return { statusCode: 409, headers: CORS, body: JSON.stringify({ error: 'This refund is already being handled.' }) };
+      console.log(`[process-return] mark_received ${ret.order_display_id || ret.id}: ${out.refunded ? 'paid ' + out.refundId : out.reason || out.error || 'held'}`);
+      if (out.error) return { statusCode: 502, headers: CORS, body: JSON.stringify({ error: `Marked received, but the refund did not go through: ${out.error}` }) };
+      return { statusCode: 200, headers: CORS, body: JSON.stringify({ success: true, refunded: !!out.refunded, refund_status: out.refunded ? 'refunded' : 'manual_refund_pending', refund_ref: out.refundId || null, reason: out.reason || null }) };
     }
 
     // Owner confirms a store-credit return has reached us and issues the credit.

@@ -40,6 +40,7 @@ const ROUTES = {
   'cancel-unpicked-order':           ['Cancel button in My Orders', C],
   'cancel-prepaid-order':            ['Cancel button in My Orders', C],
   'order-help':                      ['Order help page (link in our message)', C],
+  'rto-answer':                      ['Returned parcel page (link in our email)', C],
   'whatsapp-bot':                    ['WhatsApp chat', C],
   'wrong-cod-refund':                ['Refund button on the tracking page', C],
   'admin-issue-store-credit':        ['Store credit button in the admin'],

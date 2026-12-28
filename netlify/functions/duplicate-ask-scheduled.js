@@ -103,4 +103,5 @@ exports.handler = async (event = {}) => {
   }
 };
 
+exports.sendButtons = sendButtons;
 exports.__test = { daytimeIST };

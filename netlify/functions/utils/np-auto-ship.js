@@ -18,7 +18,8 @@
  *          {amount} (the panel's own "Recharge from COD remittance" call; our
  *          API key is accepted). Never retried once started.
  *   book   POST /v2/shipments/book {order_id, courier_id} in that order of
- *          couriers, the next one only when one refuses. The AWB is saved on
+ *          couriers, the next one only when one refuses. A courier that already
+ *          returned this customer's parcel is left out (utils/avoid-courier). The AWB is saved on
  *          our order (status shipped) and the customer gets the shipped
  *          WhatsApp + email, like every booking path.
  *
@@ -26,6 +27,7 @@
  */
 const v2 = require('./nimbuspost-v2');
 const { baseNumber } = require('./nimbuspost-order-cancel');
+const { avoidedBy, isAvoided, reasonFor } = require('./avoid-courier');
 
 const PREFERRED = [
   { key: 'dt', id: '6a0d96ef27ad772d357b22cc', code: 'delhivery-218', name: 'Delhivery Surface DT' },
@@ -64,15 +66,22 @@ const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : null; 
 const errText = (out) => String((out && out.data && out.data.error && (out.data.error.detail || out.data.error.title || out.data.error.code))
   || (out && out.data && out.data.message) || (out && out.raw) || '').slice(0, 200);
 
-/** Pure: the preferred couriers this quote offers, in the owner's order. */
-function rankCouriers(available, { amazon = false } = {}) {
+/** Pure: the preferred couriers this quote offers, in the owner's order. `avoid`: couriers that already returned it. */
+function rankCouriers(available, { amazon = false, avoid = [] } = {}) {
   const out = [];
   for (const p of PREFERRED) {
     if (amazon && AMAZON_NEVER.has(p.key)) continue;
+    if (isAvoided(avoid, p.name)) continue;
     const c = (available || []).find((x) => x && (x.courierId === p.id || x.courierCode === p.code || x.courierName === p.name));
     if (c) out.push({ key: p.key, id: c.courierId || p.id, name: c.courierName || p.name, paise: num(c.result && c.result.totalPaise) });
   }
   return out;
+}
+
+/** Pure: the row, with the couriers that already returned this customer's parcel (utils/avoid-courier). */
+function withAvoid(row, order) {
+  const avoid = avoidedBy(order);
+  return avoid.length ? { ...row, avoid } : row;
 }
 
 /** Pure: grams from a NimbusPost package weight (kg under 30, else grams). */
@@ -163,7 +172,7 @@ async function listShippable({ call, supabase }, deps = {}) {
     if (!o) { skipped.not_ready.push(s.number); continue; }
     const block = guard(o);
     if (block) { skipped.blocked.push(`${s.number}: ${block.reason || block.kind}`); continue; }
-    list.push(s);
+    list.push(withAvoid(s, o));
   }
   list.push(...amazon.values());
   return { new_in_np: fresh.length, list, skipped, amazon: amazon.size };
@@ -181,7 +190,7 @@ async function quoteChunk(call, rows, { pickup }, deps = {}) {
     const d = q.data && q.data.data;
     if (q.httpStatus !== 200 || !d) out.push({ ...r, error: errText(q) || `HTTP ${q.httpStatus}` });
     else {
-      const couriers = (deps.rank || rankCouriers)(d.available, { amazon: !!r.amazon });
+      const couriers = (deps.rank || rankCouriers)(d.available, { amazon: !!r.amazon, avoid: r.avoid || [] });
       out.push(couriers.length ? { ...r, couriers } : { ...r, none: true });
     }
     await wait(GAP_MS);
@@ -261,6 +270,7 @@ async function bookChunk({ call, supabase }, rows, deps = {}) {
     let done = null;
     for (const c of r.couriers || []) {
       if (r.amazon && AMAZON_NEVER.has(c.key)) continue;   // never, even from an old saved quote
+      if (isAvoided(r.avoid, c.name)) { tried.push(`${c.name}: ${reasonFor(r.avoid)}`); continue; }
       const out = await call('/v2/shipments/book', { method: 'POST', body: { order_id: r.np_id, courier_id: c.id }, ms: 45000 });
       await wait(GAP_MS);
       const d = out.data && out.data.data;
@@ -345,11 +355,15 @@ async function shipNamed({ call, supabase }, ids, deps = {}) {
   const missing = want.filter((id) => !byNumber.has(id) && !booked_already.some((b) => b.order_id === id));
   const list = [...byNumber.values()];
   if (!list.length) return { booked: [], failed: [], missing, booked_already, stop: '' };
+  // Which of them must not go back to the courier that returned them.
+  const { data: ours, error: oursErr } = await supabase.from('orders').select('razorpay_order_id, cart_items').in('razorpay_order_id', list.map((r) => r.order_id));
+  if (oursErr) throw new Error(`orders lookup failed: ${oursErr.message}`);
+  const byId = new Map((ours || []).map((o) => [String(o.razorpay_order_id).toUpperCase(), o]));
   const pickup = await (deps.pickupPincode || pickupPincode)(call);
-  const quoted = await quoteChunk(call, list, { pickup }, deps);
+  const quoted = await quoteChunk(call, list.map((r) => withAvoid(r, byId.get(r.order_id))), { pickup }, deps);
   const failed = quoted.filter((r) => !r.couriers).map((r) => ({
     order_id: r.order_id, np_id: r.np_id, kind: r.none ? 'no_service' : 'quote',
-    error: r.none ? `none of ${PREFERRED.map((c) => c.name).join(', ')} serves pincode ${r.pin}` : r.error,
+    error: r.none ? `none of ${PREFERRED.filter((c) => !isAvoided(r.avoid, c.name)).map((c) => c.name).join(', ')} serves pincode ${r.pin}${r.avoid ? ` (${reasonFor(r.avoid)})` : ''}` : r.error,
   }));
   const res = await bookChunk({ call, supabase }, quoted.filter((r) => r.couriers), deps);
   return { booked: res.booked, failed: [...failed, ...res.failed], missing, booked_already, stop: res.stop };

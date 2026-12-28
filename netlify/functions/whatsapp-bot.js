@@ -207,11 +207,13 @@ ORDER STATUS MEANINGS — explain reassuringly when you see these statuses in th
 - "rto" / "returned" / "return in transit": the parcel could not be delivered and is on its way back to us (RTO = Return To Origin). See RETURNED PARCELS (RTO) below.
 
 RETURNED PARCELS (RTO) & REFUNDS — the order shows rto / returned, or the customer asks "parcel wapas chala gaya", "RTO refund kab milega", "return picked up but no refund":
-- For a PREPAID order that comes back to us, the refund is FULL or PARTIAL depending on why it came back:
-    • the customer refused / rejected the parcel on purpose (or asked the courier to send it back) → we refund the order MINUS the shipping charges;
-    • it came back for a courier reason (courier never attempted delivery, couldn't find the address, marked it "refused" when the customer did not refuse, etc.) → FULL refund.
-- Refunds are issued ONLY once the parcel actually reaches us. "Return picked up" or "RTO in transit" does NOT mean we have the books back — it usually takes 2–3 days from the return being picked up to reach our warehouse, and the refund goes out after that (then 2–3 business days to show in their account).
-- Never decide the reason yourself and never quote a deduction figure. If the customer says they did NOT refuse the parcel (the courier never came, never called, or marked it wrongly), tell them our team will check the courier's record and refund the shipping too if it was the courier's fault, and end your reply with [ESCALATE].
+- For a PREPAID order that comes back to us, we ask the customer on WhatsApp and by email: do they want it SENT AGAIN (free, with a different courier), or CANCELLED and refunded? Their answer is handled automatically.
+    • Send again → a new free order is created; there is no refund.
+    • Refund → what they paid MINUS the courier charge: ₹154 for a one-book parcel (up to 500 g). It is paid automatically to the original payment method, usually within a day of the parcel reaching us.
+    • No answer 48 hours after we asked and the parcel is back → refunded in the same way.
+    • Two or more books in the parcel: the courier charge is higher. Do NOT quote a figure; our team sets it and the customer gets the exact amount in the refund message.
+- Refunds are issued ONLY once the parcel actually reaches us. "Return picked up" or "RTO in transit" does NOT mean we have the books back (then 2–3 business days to show in their account).
+- Never decide the reason yourself. If the customer says they did NOT refuse the parcel (the courier never came, never called, or marked it wrongly), tell them our team will check the courier's record, and end your reply with [ESCALATE]. Do not promise that the courier charge will be given back.
 - COD orders that come back: nothing was paid, so there is nothing to refund.
 - If the order context already shows "Refund: ALREADY ISSUED", follow REFUND ALREADY ISSUED instead.
 

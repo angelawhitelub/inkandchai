@@ -193,6 +193,77 @@ test('on receipt: a prepaid return waits for the owner\'s OK (5 Dec 2026); store
   assert.equal(state.scratch_cards.length, 1);
 });
 
+test('automatic return refunds never pay twice: earlier refund, replacement, too much, or a refused payment', async () => {
+  const row = (extra = {}) => ({ id: 'a', order_id: ORDER_ID, awb: 'AWB1', status: 'pickup_scheduled', refund_method: 'original', payment_type: 'prepaid', refund_status: 'awaiting_return_delivery', refund_amount_paise: 20000, ...extra });
+  const replacement = (status) => ({ id: 'r', source: 'replacement', status, razorpay_order_id: 'IC-R-1', cart_items: [{ _replacement: { original_order_id: 'IC-20261020-ABCDE' } }] });
+  process.env.RETURN_AUTO_REFUND = '1';
+  try {
+    for (const [orders, why, r] of [
+      [[order({ status: 'partially_refunded' })], /already has a refund/],
+      [[order({ refund_id: 'rfnd_old', refund_state: 'PROCESSED' })], /already has a refund/],
+      [[order({ razorpay_payment_id: 'OM1', refund_id: 'REFUND-x-A0', refund_state: 'COMPLETED' })], /already has a refund/],
+      [[order(), replacement('delivered')], /replacement was already sent \(IC-R-1\)/],
+      [[order()], /more than the customer paid/, row({ refund_amount_paise: 64001 })],
+    ]) {
+      state = { orders, return_requests: [r || row()] };
+      const out = await handleReturnAwbDelivered(fakeDb(state), 'AWB1');
+      assert.equal(out.held, true); assert.match(out.reason, why);
+      assert.equal(state.return_requests[0].refund_status, 'manual_refund_pending');
+      assert.equal(state.return_requests[0].refund_ref, undefined, 'nothing paid');
+      assert.ok(state.return_requests[0].return_delivered_at);
+    }
+    // A cancelled replacement or a refund that FAILED does not stop it.
+    for (const orders of [[order(), replacement('cancelled')], [order({ refund_id: 'rfnd_old', refund_state: 'FAILED' })]]) {
+      state = { orders, return_requests: [row()] };
+      assert.equal((await handleReturnAwbDelivered(fakeDb(state), 'AWB1')).refunded, true);
+      assert.equal(state.return_requests[0].refund_ref, 'rfnd_20000');
+    }
+    // Razorpay says no: refund due with the button, not stuck as "awaiting".
+    const rzp = require('./razorpay-refund'); const ok = rzp.issueRazorpayRefund;
+    delete require.cache[require.resolve('./return-auto-refund')];
+    rzp.issueRazorpayRefund = async () => { throw new Error('insufficient balance'); };
+    try {
+      state = { orders: [order()], return_requests: [row()] };
+      const out = await require('./return-auto-refund').handleReturnAwbDelivered(fakeDb(state), 'AWB1');
+      assert.equal(out.refunded, false); assert.equal(out.manual, true);
+      assert.equal(state.return_requests[0].refund_status, 'manual_refund_pending');
+      assert.ok(state.return_requests[0].return_delivered_at);
+    } finally { rzp.issueRazorpayRefund = ok; }
+  } finally { delete process.env.RETURN_AUTO_REFUND; }
+});
+
+test('"Received" pays an untracked return once; "Refund all received" leaves anything already settled', async () => {
+  delete require.cache[require.resolve('./return-auto-refund')];   // the test above left a refusing gateway in it
+  const proc = require('../process-return');
+  const press = async (body) => { const r = await proc.handler({ httpMethod: 'POST', headers: { 'x-admin-key': 'admin' }, body: JSON.stringify({ return_request_id: 'a', ...body }) }); return { code: r.statusCode, ...JSON.parse(r.body) }; };
+  const row = (extra = {}) => ({ id: 'a', order_id: ORDER_ID, order_display_id: 'IC-20261020-ABCDE', status: 'approved', refund_method: 'original', payment_type: 'prepaid', refund_status: 'awaiting_return_delivery', refund_amount_paise: 20000, ...extra });
+  process.env.RETURN_AUTO_REFUND = '1';
+  try {
+    state = { orders: [order()], return_requests: [row()] };
+    const paid = await press({ action: 'mark_received' });
+    assert.deepEqual([paid.code, paid.refunded, paid.refund_ref], [200, true, 'rfnd_20000'], JSON.stringify(paid));
+    assert.ok(state.return_requests[0].return_delivered_at);
+    assert.equal((await press({ action: 'mark_received' })).code, 400, 'pressed twice: nothing more is paid');
+
+    for (const bad of [{ status: 'pending' }, { status: 'cancelled' }, { payment_type: 'cod' }, { refund_method: 'wallet' }]) {
+      state = { orders: [order()], return_requests: [row(bad)] };
+      assert.equal((await press({ action: 'mark_received' })).code, 400, JSON.stringify(bad));
+      assert.equal(state.return_requests[0].refund_status, 'awaiting_return_delivery');
+    }
+
+    state = { orders: [order({ status: 'partially_refunded' })], return_requests: [row()] };
+    const held = await press({ action: 'mark_received' });
+    assert.deepEqual([held.code, held.refunded], [200, false]);
+    assert.match(held.reason, /already has a refund/);
+
+    state = { orders: [order({ status: 'partially_refunded' })], return_requests: [row({ refund_status: 'manual_refund_pending', return_delivered_at: 'x' })] };
+    const bulk = await press({ action: 'refund_phonepe', checked: true });
+    assert.equal(bulk.code, 409);
+    assert.match(bulk.error, /already has a refund/);
+    assert.equal(state.return_requests[0].refund_status, 'manual_refund_pending');
+  } finally { delete process.env.RETURN_AUTO_REFUND; }
+});
+
 test('the ₹50 store-credit bonus ended on 30 Oct 2026: a COD return now gets exactly what was paid', async () => {
   const { walletBonusRupees } = require('./return-refund');
   assert.equal(walletBonusRupees('2026-10-29T18:00:00Z'), 50, 'promised before it ended');

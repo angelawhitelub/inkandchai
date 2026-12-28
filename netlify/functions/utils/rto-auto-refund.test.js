@@ -3,7 +3,15 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const rto = require('./rto-refund');
-const { runAutoRefund, CLAIM } = require('../rto-auto-refund-scheduled');
+const job = require('../rto-auto-refund-scheduled');
+const { CLAIM } = job;
+
+// The rto-ask KV store: both messages on record for every order, nothing on hold.
+const asked = (rec = { email_at: 'x', wa_at: 'x' }, backlog = []) => {
+  const m = new Map([['_backlog', { ids: backlog }]]);
+  return { m, get: async (k) => (m.has(k) ? m.get(k) : rec), setJSON: async (k, v) => { m.set(k, v); } };
+};
+const runAutoRefund = (deps, opts) => job.runAutoRefund({ askStore: asked(), settledElsewhere: async () => '', ...deps }, opts);
 
 // ── fixtures ────────────────────────────────────────────────────────────────
 
@@ -23,6 +31,9 @@ function order(over = {}) {
     courier_name: 'Xpressbees',
     refund_id: null,
     refund_state: null,
+    // Asked, and chose the refund: the plain case. Silence and the rest are tested below.
+    rto_offer_sent_at: '2026-10-20T10:00:00Z',
+    rto_offer_state: 'refund',
     ...over,
   };
 }
@@ -216,68 +227,73 @@ test('manual refund endpoints refuse an order the job has claimed', async () => 
   assert.equal((src.match(/order\.refund_state === 'AUTO_CLAIMED' && body\.auto_rto !== true/g) || []).length, 2);
 });
 
-test('a big bundle is left for the owner to price', async () => {
-  const big = order({ cart_items: Array.from({ length: 14 }, (_, i) => book('Book ' + i)) });
-  const supabase = fakeSupabase([big]);
-  const refund = refundSpy();
-  const s = await runAutoRefund({ supabase, refund, ownerAlert: noAlert, xbTrack: async () => XB_BACK, npTrackMany: async () => new Map() }, {});
+test('₹154 is for one book; two or more wait for the owner, who is told once', async () => {
+  assert.equal(rto.rtoRefundFor(order()).refund, 49900 - 15400);
+  const supabase = fakeSupabase([order({ cart_items: [book('A'), book('B')] })]);
+  const refund = refundSpy(); const alerts = []; const askStore = asked();
+  const deps = { supabase, refund, askStore, ownerAlert: async (t) => alerts.push(t), xbTrack: async () => XB_BACK, npTrackMany: async () => new Map() };
+  const s = await runAutoRefund(deps, {});
   assert.equal(refund.calls.length, 0);
-  assert.match(s.skipped[0].reason, /14-book parcel/);
+  assert.match(s.for_owner[0].reason, /2 books, over 500 g/);
+  await runAutoRefund(deps, {});
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0], /IC-1/);
 });
 
-// ── the RTO re-ship offer hold (utils/rto-reship.js) ────────────────────────
+// ── asked first (utils/rto-reship.js, utils/rto-ask.js) ─────────────────────
 
-test('re-ship offer unanswered: waits 48 h from first seeing it back, then refunds', async () => {
-  const offered = { rto_offer_sent_at: '2026-10-20T10:00:00Z', rto_offer_state: 'sent' };
-  const supabase = fakeSupabase([order(offered)]);
+test('nobody is refunded without being asked, except someone who already said cancel', async () => {
+  const none = { rto_offer_sent_at: null, rto_offer_state: null };
+  const supabase = fakeSupabase([order(none), order({ ...none, razorpay_order_id: 'IC-2', id: 'u2', delivery_failed_choice: 'cancel' })]);
+  const refund = refundSpy();
+  const s = await runAutoRefund({ supabase, refund, askStore: asked(null), ownerAlert: noAlert, xbTrack: async () => XB_BACK, npTrackMany: async () => new Map() }, {});
+  assert.deepEqual(refund.calls.map((c) => c.id), ['IC-2']);
+  assert.match(s.waiting[0].reason, /not been asked/);
+  assert.match(s.refunded[0].why, /said cancel/);
+});
+
+test('no answer: waits 48 h from first seeing it back, then refunds paid less ₹154', async () => {
+  const supabase = fakeSupabase([order({ rto_offer_sent_at: '2026-10-20T10:00:00Z', rto_offer_state: 'sent' })]);
   const refund = refundSpy();
   const deps = (t) => ({ supabase, refund, ownerAlert: noAlert, xbTrack: async () => XB_BACK, npTrackMany: async () => new Map(), now: () => t });
   const t0 = Date.parse('2026-10-25T08:00:00Z');
 
   const s1 = await runAutoRefund(deps(t0), {});
   assert.equal(refund.calls.length, 0);
-  assert.match(s1.waiting[0].reason, /re-ship offer/);
+  assert.match(s1.waiting[0].reason, /waiting 48 h/);
   assert.equal(supabase.rows[0].rto_back_at, new Date(t0).toISOString());
 
   const s2 = await runAutoRefund(deps(t0 + 47 * 3600000), {});
   assert.equal(refund.calls.length, 0);
   assert.match(s2.waiting[0].reason, /until 2026-10-27T08:00/);
 
+  await runAutoRefund({ ...deps(t0 + 48 * 3600000), askStore: asked({ email_at: 'x' }) }, {});
+  assert.equal(refund.calls.length, 0, 'asked by email only');
+
   await runAutoRefund(deps(t0 + 48 * 3600000), {});
-  assert.equal(refund.calls.length, 1);
+  assert.deepEqual(refund.calls, [{ gateway: 'phonepe', id: 'IC-1', paise: 34500 }]);
 });
 
-test('re-ship offer answered NO: refunds at once; a dry run never stamps rto_back_at', async () => {
-  const supabase = fakeSupabase([order({ rto_offer_sent_at: '2026-10-20T10:00:00Z', rto_offer_state: 'refund' })]);
+test('the customer wants it again: never refunded; a preview never stamps rto_back_at', async () => {
   const refund = refundSpy();
-  await runAutoRefund({ supabase, refund, ownerAlert: noAlert, xbTrack: async () => XB_BACK, npTrackMany: async () => new Map() }, {});
-  assert.equal(refund.calls.length, 1);
-
-  const open = fakeSupabase([order({ rto_offer_sent_at: '2026-10-20T10:00:00Z', rto_offer_state: 'confirm_address' })]);
+  for (const state of ['confirm_address', 'reshipping', 'reship']) {
+    const db = fakeSupabase([order({ rto_offer_state: state, rto_back_at: '2026-10-01T00:00:00Z' })]);
+    await runAutoRefund({ supabase: db, refund, ownerAlert: noAlert, xbTrack: async () => XB_BACK, npTrackMany: async () => new Map() }, {});
+  }
+  assert.equal(refund.calls.length, 0);
+  const open = fakeSupabase([order({ rto_offer_state: 'sent' })]);
   await runAutoRefund({ supabase: open, refund, ownerAlert: noAlert, xbTrack: async () => XB_BACK, npTrackMany: async () => new Map() }, { dryRun: true });
   assert.equal(open.rows[0].rto_back_at, undefined);
 });
 
-test('before the re-ship SQL is run, the job reads the old columns and refunds as before', async () => {
-  const inner = fakeSupabase([order()]);
-  let first = true;
-  const supabase = { ...inner, from(t) {
-    const b = inner.from(t);
-    const sel = b.select;
-    b.select = (cols) => {
-      if (first && /rto_offer_state/.test(cols || '')) {
-        first = false;
-        const err = { data: null, error: { message: 'column orders.rto_offer_sent_at does not exist' } };
-        const chain = { eq: () => chain, is: () => chain, gte: () => chain, order: () => chain, range: () => chain,
-          then: (res, rej) => Promise.resolve(err).then(res, rej) };
-        return chain;
-      }
-      return sel(cols);
-    };
-    return b;
-  } };
+test('older returns on hold, a linked order or store credit, part paid, cancelled after pickup: not paid', async () => {
   const refund = refundSpy();
-  const s = await runAutoRefund({ supabase, refund, ownerAlert: noAlert, xbTrack: async () => XB_BACK, npTrackMany: async () => new Map() }, {});
-  assert.equal(first, false);
-  assert.equal(s.refunded.length, 1);
+  const go = (o, extra = {}) => runAutoRefund({ supabase: fakeSupabase([o]), refund, ownerAlert: noAlert, xbTrack: async () => XB_BACK, npTrackMany: async () => new Map(), ...extra }, {});
+  assert.equal((await go(order(), { askStore: asked(undefined, ['IC-1']) })).on_hold.length, 1);
+  assert.match((await go(order(), { settledElsewhere: async () => 'store credit X was already given for it' })).for_owner[0].reason, /store credit/);
+  assert.match((await go(order(), { settledElsewhere: async () => { throw new Error('db down'); } })).for_owner[0].reason, /could not check/);
+  assert.match((await go(order({ cart_items: [{ title: 'X', _payment: { mode: 'partial_cod' } }] }))).skipped[0].reason, /part paid/);
+  assert.match((await go(order({ late_cancel_at: 'x' }))).skipped[0].reason, /after pickup/);
+  await assert.rejects(go(order(), { askStore: { get: async () => { throw new Error('kv down'); } } }), /kv down/);
+  assert.equal(refund.calls.length, 0);
 });

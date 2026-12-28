@@ -91,6 +91,7 @@ const { isReplacementOrder } = require('./utils/replacement-order');
 const { classifyShipmentMoney, parseCartItems } = require('./utils/shipment-money');
 const { buildTrackingUrl } = require('./utils/tracking-url');
 const { sendShippedNotification } = require('./utils/shipped-notification');
+const { avoidedBy } = require('./utils/avoid-courier');
 
 const UNSHIPPED_STATUSES = [
   'paid', 'confirmed', 'cod_pending', 'partial_cod_pending', 'replacement_pending',
@@ -1057,6 +1058,8 @@ exports.handler = async (event) => {
   for (const row of feedOrder(rows, q.order)) {
     // COD-only channel, unless WOO_FEED_PREPAID admits this order. See feedAdmits.
     if (!feedAdmits(row, policy)) { withheld.push(row.razorpay_order_id || row.id); continue; }
+    // A courier's own import never sees a parcel that courier already returned.
+    if (avoidedBy(row).includes(auth.client)) { console.log(`[woo-channel] ${row.razorpay_order_id || row.id} kept from ${auth.client}: it returned this parcel before`); continue; }
     try { const w = await toWooOrder(row); entered.set(w, enteredAt(row)); built.push(w); }
     catch (e) { skipped.push({ order: row.razorpay_order_id || row.id, reason: e.message }); }
   }

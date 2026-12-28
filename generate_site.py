@@ -12797,7 +12797,7 @@ else:
 # fallback), and pages opened from a customer's personal link — order-help,
 # refund-upi, review, support, copyright — whose URLs carry order ids or
 # signed tokens that a pixel would send to Meta.
-_NO_PIXEL_DIRS = {"admin", "offline", "order-help", "refund-upi", "review", "support", "copyright"}
+_NO_PIXEL_DIRS = {"admin", "offline", "order-help", "rto-answer", "refund-upi", "review", "support", "copyright"}
 _public = Path(__file__).parent / "public"
 _pixeled = 0
 for _page in sorted(_public.rglob("*.html")):

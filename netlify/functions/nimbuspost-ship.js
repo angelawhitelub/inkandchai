@@ -36,6 +36,7 @@ const npAuto = require('./utils/np-auto-ship');
 const { buildTrackingUrl } = require('./utils/tracking-url');
 const { ensureOrderAddress } = require('./utils/address-fixer');
 const { isReplacementOrder } = require('./utils/replacement-order');
+const { avoidedBy, isAvoided, reasonFor } = require('./utils/avoid-courier');
 const { booksToShip } = require('./utils/prior-refund');
 const { sendShippedNotification } = require('./utils/shipped-notification');
 
@@ -315,6 +316,10 @@ async function shipOrder(supabase, token, warehouseId, order, forceCourierId, gu
   // "Delhivery Surface DT 500gm" but not "Delhivery Air".
   // Override the ladder without a deploy via env NIMBUS_COURIER_PRIORITY
   // (comma-separated preference names).
+  // A courier that already returned this customer's parcel is never used again
+  // (utils/avoid-courier); a courier given only by number cannot be checked.
+  const avoided = avoidedBy(order);
+  if (avoided.length && forceCourierId) throw new Error(`${reasonFor(avoided)}: book it without naming a courier`);
   let courierId   = forceCourierId;
   let courierName = '';
 
@@ -332,7 +337,7 @@ async function shipOrder(supabase, token, warehouseId, order, forceCourierId, gu
     });
     if (!couriers.length) throw new Error(`No couriers serviceable for pincode ${pincode}`);
 
-    const available = couriers.filter(c => c.is_active !== false && c.is_available !== false);
+    const available = couriers.filter(c => c.is_active !== false && c.is_available !== false && !isAvoided(avoided, c.name || c.courier_name));
     const nameOf = (c) => String(c.name || c.courier_name || '').toLowerCase();
 
     let best = null, matchedPref = '';

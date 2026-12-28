@@ -245,6 +245,20 @@ test('the check lists every service with its price, and no customer data', async
   assert.equal(t.log.some((x) => /^(cancel:|push|book)/.test(x)), false);
 });
 
+test('a parcel that came back once: the courier that returned it is not offered', async () => {
+  const back = (key) => paid({ cart_items: [{ title: 'Test Book', qty: 1, price: 0, _replacement: { avoid_couriers: [key] } }] });
+  const t = setup(back('xpressbees'));
+  Object.assign(t.deps, nimbus(t.log, { offers: [EKART, DT] }), { ...xpressbees(t.log), checkPickups: nimbus(t.log).checkPickups,
+    bookingGuard: async () => () => ({ kind: 'returned_courier', reason: 'x' }) });
+  const p = await t.call({});
+  assert.equal(p.ok, true);
+  assert.deepEqual(p.options.map((o) => o.key).sort(), [`np:${DT.id}`, `np:${EKART.id}`].sort());
+  assert.match(p.notes.join(' '), /XpressBees already returned/);
+  const d = setup(back('delhivery'));
+  Object.assign(d.deps, nimbus(d.log, { offers: [EKART, DT] }), { ...xpressbees(d.log), checkPickups: nimbus(d.log).checkPickups });
+  assert.deepEqual((await d.call({})).options.map((o) => o.key), ['xb:1', `np:${EKART.id}`]);
+});
+
 test('one side that can not take it does not hide the other', async () => {
   const t = setup(paid());
   Object.assign(t.deps, xpressbees(t.log, { wallet: 10 }));

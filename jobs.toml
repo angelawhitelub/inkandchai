@@ -169,18 +169,18 @@
 [functions."phonepe-retry-refunds-scheduled"]
   schedule = "30 7-12 * * *"
 
-# Prepaid RTO refunds (paid minus both shipping legs), only once the courier's
-# live tracking shows the parcel delivered back to us. Same afternoon slot as
+# Prepaid RTO refunds (paid minus Rs 154), only once the courier's live tracking
+# shows the parcel delivered back to us and the customer was asked first. Same afternoon slot as
 # the retries, when PhonePe has the day's takings to refund from. Switched by
 # RTO_AUTO_REFUND in wrangler.toml [vars].
 [functions."rto-auto-refund-scheduled"]
   schedule = "30 7-12 * * *"
 
-# RTO re-ship offer: WhatsApps prepaid customers whose order the courier has
-# just marked RTO, once, asking if they want it again free or a refund. Hourly
-# on the shared trigger; the handler only sends 09:00-21:00 IST. Sends nothing
-# until WHATSAPP_RTO_RESHIP_TEMPLATE is set. Replies are handled by the bot;
-# the refund above waits 48 h for them.
+# RTO question: asks prepaid customers whose order the courier has just marked
+# RTO, once, on WhatsApp and by email, if they want it again free or a refund.
+# Hourly on the shared trigger; the handler only sends 09:00-21:00 IST. WhatsApp
+# needs WHATSAPP_RTO_RESHIP_TEMPLATE. Answers come through the bot or
+# /rto-answer/; the refund above waits 48 h for them.
 [functions."rto-reship-offer-scheduled"]
   schedule = "0 * * * *"
 

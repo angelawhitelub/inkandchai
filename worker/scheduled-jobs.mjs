@@ -67,7 +67,7 @@ export const ENABLED_JOBS = new Set([
   'bot-order-followup-background',
   'whatsapp-broadcast-scheduled',
   'whatsapp-broadcast-oneoff',
-  'rto-reship-offer-scheduled',     // silent until WHATSAPP_RTO_RESHIP_TEMPLATE is set
+  'rto-reship-offer-scheduled',     // WhatsApp part needs WHATSAPP_RTO_RESHIP_TEMPLATE
   'delivery-failed-ask-scheduled',
   'duplicate-ask-scheduled',       // every 15 min, 09-21 IST: which of the same-book orders to keep (COD cancelled on answer)
   'ndr-manager',                   // hourly: XpressBees NDR list + AI read; sends actions only behind owner switch (default OFF)

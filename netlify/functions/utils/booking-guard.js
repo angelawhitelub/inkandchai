@@ -28,12 +28,17 @@
  *      within 72 h; utils/duplicate-orders)         -> refuse until admin
  *      cancels it or marks it "Not a duplicate". Orders paid online are never
  *      held; a COD copy of one is. Fails OPEN on a read error.
+ *   7. a re-shipment after an RTO, asked of the courier that returned it, or of
+ *      an aggregator that would choose the courier itself (utils/avoid-courier)
+ *                                                    -> refuse; NimbusPost
+ *      leaves that courier out of its own list (np-auto-ship)
  *
  * Usage, like preorderChecker:
  *   const guard = await bookingGuard({ courier: 'ekart' });
  *   const block = guard(order);   // null = safe; else { kind, reason }
  */
 const xb = require('./xpressbees');
+const avoid = require('./avoid-courier');
 
 const PAGE_LIMIT = 200;
 const MAX_PAGES = 25;
@@ -110,6 +115,9 @@ async function xbPanelIndex({ deps = {} } = {}) {
 /** Forget the cached panel read (after a booking changes it, and in tests). */
 function resetPanelCache() { _cache = null; _cacheAt = 0; }
 
+// These choose the courier after we hand the order over.
+const PICKS_ITSELF = new Set(['ithink', 'shiprocket']);
+
 /** Shiprocket stamps only count while Shiprocket is in use. */
 const shiprocketActive = () => String(process.env.SHIPROCKET_ACTIVE || '') === '1';
 
@@ -140,6 +148,10 @@ function blockReason(order, courier, panelRow, released, { rebookingAwb = null }
       kind: 'xb_panel_booked',
       reason: `XpressBees panel already has ${id} booked${panelRow.awb ? ` (AWB ${panelRow.awb})` : ''}; its AWB never reached our records. Sync it, do not book again`,
     };
+  }
+  const avoided = avoid.avoidedBy(order);
+  if (avoided.length && (avoided.includes(courier) || PICKS_ITSELF.has(courier))) {
+    return { kind: 'returned_courier', reason: avoid.reasonFor(avoided) };
   }
   const isReleased = released && released.has(id.toUpperCase());
   if (order.nimbus_pushed_at && courier !== 'nimbuspost' && !isReleased) {

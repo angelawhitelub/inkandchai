@@ -70,7 +70,8 @@ const DAYS = 7;                       // owner, 30 Nov: only orders of the last 
 const CHUNK = { preview: 30, book: 12, np: 25, npq: 20, npb: 12 };   // npq/npb: NimbusPost allows 60 calls a minute
 // Not XpressBees' to ship: on to NimbusPost. 'capacity' (24 Dec): it refuses the
 // same areas night after night, and those orders sat unshipped for weeks.
-const UNSERVICEABLE = new Set(['pincode', 'no_service', 'capacity']);
+// 'returned_courier' (29 Dec): XpressBees already brought this parcel back once.
+const UNSERVICEABLE = new Set(['pincode', 'no_service', 'capacity', 'returned_courier']);
 const VERIFY_DELAY = 3 * 60 * 1000;   // XpressBees showed late AWBs within minutes
 const NP_WAIT = 2 * 60 * 1000;        // pushed orders reach NimbusPost's New tab
 
@@ -386,7 +387,7 @@ async function npStep(j, io, deps) {
     case 'np_quote': {
       const rows = (j.npq || []).slice(j.nqcursor, j.nqcursor + CHUNK.npq);
       const q = await np.quoteChunk(cx.call, rows, { pickup: j.np_pickup });
-      j.npr = [...(j.npr || []), ...q.map((x) => ({ np_id: x.np_id, order_id: x.order_id, couriers: x.couriers, none: x.none, error: x.error, ...(x.amazon ? { amazon: true } : {}) }))];
+      j.npr = [...(j.npr || []), ...q.map((x) => ({ np_id: x.np_id, order_id: x.order_id, couriers: x.couriers, none: x.none, error: x.error, ...(x.amazon ? { amazon: true } : {}), ...(x.avoid ? { avoid: x.avoid } : {}) }))];
       j.nqcursor += rows.length;
       if (j.nqcursor < (j.npq || []).length) return { job: j };
       const ok = j.npr.filter((x) => x.couriers && x.couriers.length);
@@ -446,7 +447,8 @@ const RED = (s) => `<b style="color:#b42318">${s}</b>`;
 function failReasons(failed) {
   const groups = new Map();
   for (const f of failed || []) {
-    const key = UNSERVICEABLE.has(f.kind) ? (f.kind === 'capacity' ? 'XpressBees is full there today (→ NimbusPost)' : 'XpressBees does not deliver there (→ NimbusPost)')
+    const key = f.kind === 'returned_courier' ? 'XpressBees returned it before (→ NimbusPost, another courier)'
+      : UNSERVICEABLE.has(f.kind) ? (f.kind === 'capacity' ? 'XpressBees is full there today (→ NimbusPost)' : 'XpressBees does not deliver there (→ NimbusPost)')
       : f.kind === 'other' ? String(f.error || 'unknown').replace(/^XpressBees (panel Ship|booking) failed:\s*/i, '').slice(0, 80)
       : (f.title || f.kind || 'unknown');
     groups.set(key, (groups.get(key) || 0) + 1);

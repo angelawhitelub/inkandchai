@@ -8,9 +8,10 @@
  * WHY A PARTIAL, AND WHY MANUAL
  * -----------------------------
  * When a prepaid parcel comes back undelivered we are out both legs of the
- * courier cost, so the customer is refunded what they paid minus ₹74 per
- * 0.5 kg slab: ₹74 for a single book, ₹148 for a bundle. The refund policy
- * states this.
+ * courier cost, so the customer is refunded what they paid minus ₹154 for a
+ * parcel up to 500 g, one book (owner, 29 Dec 2026). A bundle is shown at twice
+ * that and is never paid by itself: the owner sets the figure here. The refund
+ * policy states the deduction.
  *
  * This endpoint deliberately CANNOT move money. It only produces the list and
  * the arithmetic; issuing goes through the existing phonepe-refund /
@@ -40,8 +41,8 @@ const CORS = {
 /**
  * Shipping legs, in paise, per parcel tier.
  *
- * A single paperback (~250 g) is one 0.5 kg slab: Rs 74 for the round trip,
- * held here as Rs 37 a leg.
+ * A single paperback (~250 g) is one 0.5 kg slab: Rs 154 for the round trip,
+ * held as Rs 77 a leg in utils/rto-refund defaultRates().
  * A bundle -- "A + B", "Set of 5", a combo -- crosses ~500 g into the next slab
  * and costs more in BOTH directions, so refunding it at the base rate hands
  * back money we were actually charged. utils/parcel-tier decides which is which.
@@ -50,12 +51,11 @@ const CORS = {
  * card: set RTO_HEAVY_FORWARD_SHIPPING_PAISE / RTO_HEAVY_RETURN_SHIPPING_PAISE
  * to the real NimbusPost slab price, or override per-scan from the admin panel.
  */
-const envPaise = (name, fallback) => Math.max(0, parseInt(process.env[name], 10) || fallback);
-const FORWARD_SHIPPING_PAISE = envPaise('RTO_FORWARD_SHIPPING_PAISE', 3700);
-const RETURN_SHIPPING_PAISE  = envPaise('RTO_RETURN_SHIPPING_PAISE', 3700);
-const HEAVY_FORWARD_PAISE = envPaise('RTO_HEAVY_FORWARD_SHIPPING_PAISE', FORWARD_SHIPPING_PAISE * 2);
-const HEAVY_RETURN_PAISE  = envPaise('RTO_HEAVY_RETURN_SHIPPING_PAISE', RETURN_SHIPPING_PAISE * 2);
-const DEDUCTION_PAISE = FORWARD_SHIPPING_PAISE + RETURN_SHIPPING_PAISE;
+// Shared with rto-auto-refund-scheduled, so both agree on the figure and on who holds the money.
+const { gatewayFor, defaultRates } = require('./utils/rto-refund');
+const reship = require('./utils/rto-reship');
+const rtoAsk = require('./utils/rto-ask');
+const { fwd: FORWARD_SHIPPING_PAISE, ret: RETURN_SHIPPING_PAISE, hfwd: HEAVY_FORWARD_PAISE, hret: HEAVY_RETURN_PAISE } = defaultRates();
 
 // A rate supplied on the query string, so the admin can try their real slab
 // prices without a redeploy. Clamped hard: a negative or absurd rate would
@@ -69,9 +69,6 @@ function rateParam(params, key, fallback) {
 }
 
 const PAGE = 1000;
-
-// Shared with rto-auto-refund-scheduled, so both agree on who holds the money.
-const { gatewayFor } = require('./utils/rto-refund');
 
 exports.handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: CORS, body: '' };
@@ -104,7 +101,7 @@ exports.handler = async (event) => {
         .select('razorpay_order_id, razorpay_payment_id, amount_paise, status, created_at, '
               + 'customer_name, customer_phone, customer_email, cart_items, '
               + 'shipment_payment_type, tracking_id, courier_name, refund_id, refund_state, '
-              + 'refund_updated_at, last_nimbuspost_status')
+              + `refund_updated_at, last_nimbuspost_status, delivery_failed_choice, ${reship.OFFER_COLUMNS}`)
         .eq('status', 'rto')
         .gte('created_at', sinceIso)
         .order('created_at', { ascending: false })
@@ -113,6 +110,10 @@ exports.handler = async (event) => {
       rows.push(...data);
       if (data.length < PAGE) break;
     }
+
+    // Older returns waiting for the owner's go-ahead. Only shown, so a failed read shows none.
+    let onHold = new Set();
+    try { onHold = await rtoAsk.heldBacklog(supabase, { dryRun: true }); } catch (e) { console.warn('[rto-refund-candidates] older returns:', e.message); }
 
     let codSkipped = 0;
     const candidates = [];
@@ -153,10 +154,14 @@ exports.handler = async (event) => {
         refund_started: Boolean(order.refund_id) || order.refund_state === 'AUTO_CLAIMED',
         refund_state: order.refund_state || null,
         refund_updated_at: order.refund_updated_at || null,
+        // What the customer said, or has not said yet (utils/rto-reship).
+        ask: reship.askSummary(order, { onHold: onHold.has(String(order.razorpay_order_id || '').toUpperCase()) }),
+        // They asked for the books again and got a new order: no refund is due.
+        sent_again_as: order.rto_offer_state === 'reship' ? (order.rto_reship_order_id || 'a new order') : null,
       });
     }
 
-    const payable = candidates.filter(c => !c.nothing_to_refund && !c.refund_started);
+    const payable = candidates.filter(c => !c.nothing_to_refund && !c.refund_started && !c.sent_again_as);
     return {
       statusCode: 200,
       headers: { ...CORS, 'Cache-Control': 'no-store' },
@@ -173,6 +178,7 @@ exports.handler = async (event) => {
         heavy_count: candidates.filter(c => c.parcel_tier === 'heavy').length,
         rto_scanned: rows.length,
         cod_skipped: codSkipped,
+        on_hold: candidates.filter(c => !c.refund_started && onHold.has(String(c.order_id || '').toUpperCase())).length,
         total: candidates.length,
         payable_count: payable.length,
         payable_paise: payable.reduce((sum, c) => sum + c.refund_paise, 0),

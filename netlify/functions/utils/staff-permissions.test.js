@@ -44,7 +44,7 @@ test('refunds off closes every way to send money back', () => {
   const off = { refunds: false };
   for (const [name, body] of [['phonepe-refund'], ['razorpay-refund'], ['phonepe-retry-refunds-background'], ['admin-not-picked-up-cancel'], ['cancel-replacement'],
     ['courier-void-stuck'], ['mark-refund-upi-paid'], ['request-refund-upi'], ['process-return', { action: 'refund_phonepe' }],
-    ['process-return', { action: 'mark_refunded' }], ['process-return', { action: 'issue_wallet' }], ['update-order-status', { status: 'refunded' }]]) {
+    ['process-return', { action: 'mark_refunded' }], ['process-return', { action: 'mark_received' }], ['process-return', { action: 'issue_wallet' }], ['update-order-status', { status: 'refunded' }]]) {
     assert.equal(code(name, body, off), 403, `${name} ${JSON.stringify(body || {})}`);
   }
   assert.equal(code('process-return', { action: 'approve' }, off), 200);

@@ -94,7 +94,7 @@ const NEEDS = {
   'mark-refund-upi-paid': all('refunds'),
   'submit-refund-upi': all('refunds'),
   'process-return': (b) => {
-    if (b.action === 'refund_phonepe' || b.action === 'mark_refunded') return [['returns'], ['refunds']];
+    if (['refund_phonepe', 'mark_refunded', 'mark_received'].includes(b.action)) return [['returns'], ['refunds']];
     if (b.action === 'issue_wallet') return [['returns'], ['refunds', 'store_credit']];
     return [['returns']];
   },

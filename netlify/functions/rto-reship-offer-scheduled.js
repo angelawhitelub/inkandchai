@@ -1,20 +1,25 @@
 /**
  * Scheduled: rto-reship-offer-scheduled
  *
- * Hourly, sending only 09:00-21:00 IST (jobs.toml): WhatsApps each prepaid
- * customer whose order the courier has just marked RTO, once, asking whether
- * they still want the books (free re-shipment) or a refund. Their reply is
- * handled in code by the WhatsApp bot, and the RTO refund job holds the refund
- * for 48 h after the parcel is back unless they answer. Rules and states:
- * utils/rto-reship.js.
+ * Hourly, sending only 09:00-21:00 IST (jobs.toml): asks each prepaid customer
+ * whose order the courier has marked RTO, once, on WhatsApp and by email,
+ * whether they want the books sent again (free, with another courier) or a
+ * refund. The WhatsApp bot and /rto-answer/ take the answer, and the RTO refund
+ * job pays only after a refund answer or 48 h of silence. Rules and states:
+ * utils/rto-reship.js; what was sent, and older returns on hold: utils/rto-ask.js.
  *
- * Sends nothing until WHATSAPP_RTO_RESHIP_TEMPLATE names an approved template.
- * Over HTTP (owner only) it is always a preview of who would be messaged.
+ * WhatsApp needs WHATSAPP_RTO_RESHIP_TEMPLATE (an approved template); without it
+ * only customers who wrote to us in the last 23 h get it there.
+ *
+ * Over HTTP (owner only): GET is a preview of who would be messaged; POST
+ * { action: 'release_backlog' } takes the older returns off hold, so the next
+ * runs ask them too. Neither sends anything itself.
  */
 
 const { createClient } = require('@supabase/supabase-js');
 const { requireAdmin } = require('./utils/admin-auth');
 const reship = require('./utils/rto-reship');
+const rtoAsk = require('./utils/rto-ask');
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -36,19 +41,43 @@ exports.handler = async (event = {}) => {
     if (blocked) return blocked;
   }
   const dryRun = !fromCron;
-  if (!dryRun && !reship.offerTemplate()) {
-    console.log('[rto-reship-offer] skipped: WHATSAPP_RTO_RESHIP_TEMPLATE is not set');
-    return json(200, { ok: true, enabled: false });
-  }
   if (!dryRun && !daytimeIST()) return json(200, { ok: true, skipped: 'outside 09:00-21:00 IST' });
   try {
+    if (!fromCron && event.httpMethod === 'POST') {
+      let body = {};
+      try { body = JSON.parse(event.body || '{}'); } catch { return json(400, { ok: false, error: 'Invalid JSON' }); }
+      if (body.action !== 'release_backlog') return json(400, { ok: false, error: 'Unknown action' });
+      return json(200, { ok: true, ...(await rtoAsk.releaseBacklog()) });
+    }
     const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY, {
       auth: { autoRefreshToken: false, persistSession: false },
     });
-    const { sendWhatsApp } = require('./utils/whatsapp');
+    const { sendWhatsApp, normalizePhone, sendText } = require('./utils/whatsapp');
     const { isOptedOut } = require('./utils/bot-optout');
-    const summary = await reship.sendOffers({ supabase, send: sendWhatsApp, isOptedOut }, { dryRun });
-    console.log(`[rto-reship-offer] ${dryRun ? 'preview' : 'run'} sent=${summary.sent.length} would_send=${summary.would_send.length} failed=${summary.failed.length} skipped=${summary.skipped.length}${summary.error ? ` error=${summary.error}` : ''}`);
+    const summary = await reship.sendOffers({
+      supabase,
+      // The template may have been made as English (en) or English US (en_US):
+      // Meta answers 132001 for the wrong one, so try the other before failing.
+      send: async (m) => {
+        const first = process.env.WHATSAPP_RTO_RESHIP_TEMPLATE_LANG || 'en';
+        const res = await sendWhatsApp({ ...m, lang: first });
+        if (res && !res.ok && res.data && res.data.error && res.data.error.code === 132001) {
+          return sendWhatsApp({ ...m, lang: first === 'en' ? 'en_US' : 'en' });
+        }
+        return res;
+      },
+      sendButtons: require('./duplicate-ask-scheduled').sendButtons,
+      sendEmail: require('./utils/email').sendEmail,
+      lastInboundAt: require('./utils/duplicate-ask').lastInboundAt,
+      isOptedOut: (db, phone) => isOptedOut(db, normalizePhone(phone)),
+      logMessage: async (phone, message) => {
+        await supabase.from('bot_messages').insert({ customer_phone: normalizePhone(phone), role: 'bot', message, created_at: new Date().toISOString() });
+      },
+      ownerAlert: async (text) => {
+        if (process.env.STORE_OWNER_PHONE) await sendText(process.env.STORE_OWNER_PHONE, text).catch(() => {});
+      },
+    }, { dryRun });
+    console.log(`[rto-reship-offer] ${dryRun ? 'preview' : 'run'} sent=${summary.sent.length} would_send=${summary.would_send.length} reshipped=${summary.reshipped.length} on_hold=${summary.on_hold.length} failed=${summary.failed.length} skipped=${summary.skipped.length}`);
     return json(200, { ok: true, ...summary });
   } catch (e) {
     console.error('[rto-reship-offer]', e);

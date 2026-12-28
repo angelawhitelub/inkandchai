@@ -31,6 +31,7 @@
  */
 
 const { reshipOrder, unshippedStatus, prevAwbs, prevAwbsText } = require('./courier-reship');
+const { avoidedBy, isAvoided, reasonFor } = require('./avoid-courier');
 
 const OPEN = ['shipped', 'paid', 'confirmed', 'cod_pending', 'partial_cod_pending', 'replacement_pending'];
 const NP_SUFFIXES = ['-C', '-C2', '-C3', '-C1'];
@@ -249,9 +250,13 @@ async function plan(sb, order, deps = {}, { courier = '', all = false } = {}) {
   const sides = all ? ['xpressbees', 'nimbuspost'] : [courier ? (courier.startsWith('xb:') ? 'xpressbees' : 'nimbuspost') : via];
   const quotes = await Promise.all(sides.map((side) => read(QUOTE[side], from)));
   const block = (await guarded)(order, { rebookingAwb: awb });
-  if (block) return no(`It would not be booked again: ${block.reason}.`);
-  const options = quotes.flatMap((q) => (q.ok ? q.options.map((o) => ({ ...o, wallet: q.wallet, short: q.wallet != null && o.price != null && q.wallet < o.price })) : []));
+  // A courier that already returned this customer's parcel is not offered
+  // (utils/avoid-courier); being booked with it now is no reason to stop.
+  if (block && block.kind !== 'returned_courier') return no(`It would not be booked again: ${block.reason}.`);
+  const avoided = avoidedBy(order);
+  const options = quotes.flatMap((q) => (q.ok ? q.options.filter((x) => !isAvoided(avoided, String(x.key || '').startsWith('xb:') ? 'XpressBees' : x.courier)).map((o) => ({ ...o, wallet: q.wallet, short: q.wallet != null && o.price != null && q.wallet < o.price })) : []));
   const notes = quotes.filter((q) => !q.ok).map((q) => q.reason);
+  if (avoided.length) notes.push(`${reasonFor(avoided)}.`);
   const o = options.find((x) => (courier ? x.key === courier : x.same));
 
   const base = {

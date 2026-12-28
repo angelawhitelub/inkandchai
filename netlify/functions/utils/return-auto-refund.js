@@ -11,10 +11,13 @@
  * minted and emailed as soon as the courier picks the books up (owner, 16 Nov
  * 2026; was on receipt). Money back to a payment method still waits for receipt.
  *
- * Since 5 Dec 2026 (owner: "refunds wait for my OK") money back is NOT paid
- * here: the return is marked received and refund due (manual_refund_pending),
- * the owner gets a WhatsApp, and pays from admin → Returns. Store credit is
- * unchanged. RETURN_AUTO_REFUND=1 restores automatic payment.
+ * RETURN_AUTO_REFUND=1 (wrangler.toml [vars]; owner, 29 Dec 2026: "auto issue
+ * refund once returns are received back at warehouse or return is marked as
+ * delivered") pays the money back in full on the courier's delivered-back scan,
+ * or when the admin marks an untracked return received (process-return
+ * mark_received). Without it, as from 5 to 29 Dec 2026, the return is only
+ * marked received and refund due (manual_refund_pending) and the owner pays from
+ * admin → Returns. Store credit is the same either way.
  *
  * Safety:
  *   • Only acts on return_requests rows in refund_status 'awaiting_return_delivery'
@@ -26,6 +29,9 @@
  *     PhonePe uses the attempt-numbered refund id (utils/refund-id), reserved on
  *     the order before the call, and an earlier attempt on the same return is
  *     asked about first, so the same return is never paid twice.
+ *   • An order that already had a refund or store credit, or was already sent a
+ *     free replacement, is never paid automatically (autoPayBlocker): it waits
+ *     for the owner as refund due.
  *   • Anything else, or any refusal, goes to manual_refund_pending with an owner
  *     alert; the admin Returns tab can then retry it with one button.
  */
@@ -34,14 +40,42 @@ const { issueRazorpayRefund } = require('./razorpay-refund');
 const refundLog = require('./refund-log');
 const { issuePhonePeRefund } = require('./phonepe-refund-core');
 const { getRefundStatus, refundUtrFrom } = require('./phonepe-core');
+const { hasPriorRefund } = require('./prior-refund');
 const { sendRefundInitiated } = require('./refund-notifications');
 const { mintWalletCredit, walletBonusRupees } = require('./return-refund');
 const { creditsFor } = require('./store-credit-guard');
 const { sendEmail } = require('./email');
 const { sendText }  = require('./whatsapp');
 
-/** Pay received returns without the owner's OK? Off since 5 Dec 2026 (owner). */
+/** Pay received returns without the owner's OK? Off 5-29 Dec 2026, then on (owner). */
 const autoPayReturns = () => process.env.RETURN_AUTO_REFUND === '1';
+
+/**
+ * Why this return must not be paid by itself, or '' when it may be. Covers every
+ * gateway: Razorpay would accept a second refund as long as the payment still
+ * has balance left, and no gateway knows about a free replacement or a store
+ * credit. A failed lookup blocks too.
+ */
+async function autoPayBlocker(supabase, ret, order) {
+  if (!order) return 'the order was not found';
+  const status = String(order.status || '').toLowerCase();
+  if (hasPriorRefund(order) || ['refunded', 'partially_refunded', 'refund_pending'].includes(status)) {
+    return 'this order already has a refund';
+  }
+  const amountPaise = Number(ret.refund_amount_paise) || Number(order.amount_paise) || 0;
+  if (amountPaise > (Number(order.amount_paise) || 0)) return 'the refund is more than the customer paid';
+  const { data, error } = await supabase.from('orders').select('razorpay_order_id, status')
+    .eq('source', 'replacement')
+    .eq('cart_items->0->_replacement->>original_order_id', order.razorpay_order_id);
+  if (error) return `could not check for a replacement (${error.message})`;
+  const sent = (data || []).filter((r) => r.status !== 'cancelled');
+  if (sent.length) return `a free replacement was already sent (${sent.map((r) => r.razorpay_order_id).join(', ')})`;
+  try {
+    const had = await creditsFor(supabase, order);
+    if (had.length) return `store credit was already given (${had.map((c) => c.code).join(', ')})`;
+  } catch (e) { return `could not check for store credit (${e.message})`; }
+  return '';
+}
 
 async function ownerAlert(text) {
   const phone = process.env.STORE_OWNER_PHONE;
@@ -131,6 +165,15 @@ async function handleReturnAwbDelivered(supabase, awb, { on = 'delivered' } = {}
   if (!ret.awb || String(ret.awb).trim() !== tracking) return { matched: false };
   if (['rejected', 'cancelled'].includes(String(ret.status || '').toLowerCase())) return { matched: false };
 
+  return settleReceivedReturn(supabase, ret, { atPickup });
+}
+
+/**
+ * The books of this return are back with us (the courier's scan above, or the
+ * admin's "Received" for a return with no tracking): claim it, then pay it.
+ */
+async function settleReceivedReturn(supabase, ret, { atPickup = false } = {}) {
+  const wallet = ret.refund_method === 'wallet';
   // Atomic claim — only one webhook delivery wins.
   const claim = await supabase
     .from('return_requests')
@@ -150,17 +193,29 @@ async function handleReturnAwbDelivered(supabase, awb, { on = 'delivered' } = {}
 
   if (wallet) return issueReturnWallet(supabase, ret, order, { atPickup });
 
-  // Owner, 5 Dec 2026: "refunds wait for my OK". A received return now stops
-  // at "refund due" and the owner pays it from the Returns tab (💸 Refund).
-  // RETURN_AUTO_REFUND=1 brings back paying on the courier's scan.
-  if (!autoPayReturns()) {
+  // Hold for the owner (admin → Returns → 💸 Refund) when automatic payment is
+  // off, or when this one could pay the customer twice.
+  const autoPay = autoPayReturns();
+  const blocker = autoPay ? await autoPayBlocker(supabase, ret, order) : '';
+  if (!autoPay || blocker) {
     await supabase.from('return_requests').update({
       refund_status: 'manual_refund_pending',
       return_delivered_at: ret.return_delivered_at || new Date().toISOString(),
     }).eq('id', ret.id).eq('refund_status', 'refunding');
-    await ownerAlert(`📦 Return received — refund waiting for your OK\nOrder: ${oid}\nRefund due: ₹${amountRs.toLocaleString('en-IN')} (${require('./cashfree').gatewayLabel(paymentId)})\nCheck the books, then press 💸 Refund in admin → Returns. Nothing has been paid.`);
-    return { matched: true, refunded: false, held: true };
+    await ownerAlert(`📦 Return received — refund waiting for your OK\nOrder: ${oid}\nRefund due: ₹${amountRs.toLocaleString('en-IN')} (${require('./cashfree').gatewayLabel(paymentId)})\n${blocker ? `Not paid automatically: ${blocker}.\n` : ''}Check the books, then press 💸 Refund in admin → Returns. Nothing has been paid.`);
+    return { matched: true, refunded: false, held: true, ...(blocker ? { reason: blocker } : {}) };
   }
+  // Received, whichever way the payment goes: the 💸 button needs this stamp.
+  await supabase.from('return_requests').update({ return_delivered_at: ret.return_delivered_at || new Date().toISOString() }).eq('id', ret.id);
+  return refundLog.scope({ how: 'The returned books reached us', reason: ret.reason || '' }, () => payReceivedReturn(supabase, ret, order));
+}
+
+/** Pay a return claimed and checked above. */
+async function payReceivedReturn(supabase, ret, order) {
+  const oid = ret.order_display_id || ret.order_id;
+  const paymentId = String(order?.razorpay_payment_id || '');
+  const amountPaise = Number(ret.refund_amount_paise) || Number(order?.amount_paise) || 0;
+  const amountRs = Math.round(amountPaise / 100);
 
   // Razorpay → auto-refund via API.
   if (paymentId.startsWith('pay_')) {
@@ -190,10 +245,11 @@ async function handleReturnAwbDelivered(supabase, awb, { on = 'delivered' } = {}
       await ownerAlert(`✅ Auto-refund issued\nOrder: ${oid}\nReturn received → ₹${amountRs} refunded to customer (Razorpay ${r?.id || ''}).`);
       return { matched: true, refunded: true, provider: 'razorpay', refundId: r?.id || null };
     } catch (e) {
-      // Revert so it can be retried / handled by hand; never leave it stuck.
-      await supabase.from('return_requests').update({ refund_status: 'awaiting_return_delivery' }).eq('id', ret.id);
-      await ownerAlert(`⚠️ Auto-refund FAILED for return ${oid}: ${e.message}\nReturn is received — please refund ₹${amountRs} manually from the admin.`);
-      return { matched: true, refunded: false, error: e.message };
+      // Refund due, so the 💸 button shows. Back to "awaiting" would leave it
+      // stuck: the hourly job does not re-read a return that has come back.
+      await supabase.from('return_requests').update({ refund_status: 'manual_refund_pending' }).eq('id', ret.id);
+      await ownerAlert(`⚠️ Auto-refund FAILED for return ${oid}: ${e.message}\nReturn is received — press 💸 Refund (₹${amountRs}) in admin → Returns to try again.`);
+      return { matched: true, refunded: false, manual: true, error: e.message };
     }
   }
 
@@ -402,4 +458,4 @@ async function syncReturnRefunds(supabase, deps = {}) {
   return out;
 }
 
-module.exports = { autoPayReturns, handleReturnAwbDelivered, issueReturnWallet, payReturnByPhonePe, settleReturnRefundEvent, syncReturnRefunds, returnRefundCompleted };
+module.exports = { autoPayReturns, autoPayBlocker, handleReturnAwbDelivered, settleReceivedReturn, issueReturnWallet, payReturnByPhonePe, settleReturnRefundEvent, syncReturnRefunds, returnRefundCompleted };

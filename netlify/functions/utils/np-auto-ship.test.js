@@ -231,6 +231,10 @@ test('saving an AWB marks the shipped message as sent, and unmarks it when nothi
   assert.equal((await run({ whatsapp: { ok: true } }, { shipped_notified_at: '2026-12-01T00:00:00Z' })).sends, 1);
 });
 
+// Our own rows, as shipNamed reads them.
+const ourOrders = (rows) => ({ from: () => ({ select: () => ({ in: async (c, ids) => ({ data: rows.filter((r) => ids.includes(r[c])), error: null }) }) }) });
+const resend = (id, ...avoid) => ({ razorpay_order_id: id, cart_items: [{ title: 'X', _replacement: { avoid_couriers: avoid } }] });
+
 test('shipNamed: books only the named New rows (DT first, DTDC on refusal), reports booked/missing, never recharges', async () => {
   const row = (num, pin, extra = {}) => ({ order_id: 'np-' + num, order_number: num, status_tab: 'new', payment_mode: 'COD', total_amount: 579, shipping_address: { pincode: pin }, package: { weight: 0.5 }, ...extra });
   const listed = [];
@@ -243,7 +247,7 @@ test('shipNamed: books only the named New rows (DT first, DTDC on refusal), repo
     'POST /finance/api/v1/remittance/recharge': () => { throw new Error('must never recharge'); },
   });
   const saved = [];
-  const out = await np.shipNamed({ call: f.call, supabase: null }, ['ic-20261208-aaaaa', 'IC-20261208-BBBBB', 'IC-20261208-CCCCC', 'IC-20261208-DDDDD', 'IC-20261208-EEEEE'], {
+  const out = await np.shipNamed({ call: f.call, supabase: ourOrders([]) }, ['ic-20261208-aaaaa', 'IC-20261208-BBBBB', 'IC-20261208-CCCCC', 'IC-20261208-DDDDD', 'IC-20261208-EEEEE'], {
     sleep: async () => {},
     listOrders: async (call, params) => { listed.push(params.order_number); return [
       row('IC-20261208-AAAAA', '400008'), row('IC-20261208-BBBBB', '700046'), row('IC-20261208-CCCCC', '999999'),
@@ -258,4 +262,40 @@ test('shipNamed: books only the named New rows (DT first, DTDC on refusal), repo
   assert.deepEqual(out.missing, ['IC-20261208-DDDDD']);                              // not in New: never booked blind
   assert.deepEqual(out.booked_already, [{ order_id: 'IC-20261208-EEEEE', awb: 'OLD1' }]);
   assert.equal(f.calls.filter((c) => c.path.includes('recharge')).length, 0);
+});
+
+// ── A parcel that came back goes with another courier (owner, 29 Dec 2026) ──
+test('the courier that returned it is left out, under every one of its services', () => {
+  const all = avail(DT, DTDC, EKART, SFX, DTS);
+  const names = (avoid) => np.rankCouriers(all, { avoid }).map((c) => c.id);
+  assert.deepEqual(names([]), [DT.id, DTDC.id, EKART.id, SFX.id, DTS.id]);
+  assert.deepEqual(names(['delhivery']), [DTDC.id, EKART.id, SFX.id], 'Surface DT and DT Stressed are both Delhivery');
+  assert.deepEqual(names(['dtdc', 'xpressbees']), [DT.id, EKART.id, SFX.id, DTS.id]);
+});
+
+test('shipNamed never books it with the courier that returned it, and says so when nobody else can', async () => {
+  const row = (num, pin) => ({ order_id: 'np-' + num, order_number: num, status_tab: 'new', payment_mode: 'prepaid', total_amount: 499, shipping_address: { pincode: pin }, package: { weight: 0.5 } });
+  const f = fakeCall({
+    'GET /v2/warehouses': ok({ items: [{ is_primary: true, address: { pincode: '110002' } }] }),
+    'POST /v2/serviceability': (o) => ok({ available: o.body.deliveryPincode === '700046' ? avail(DT, DTS) : avail(DT, DTDC) }),
+    'POST /v2/shipments/book': (o) => ok({ awb: 'AWB-' + o.body.order_id, courier_name: o.body.courier_id === DTDC.id ? 'DTDC Surface' : 'Delhivery Surface DT' }),
+  });
+  const out = await np.shipNamed({ call: f.call, supabase: ourOrders([resend('IC-R-20261229-AAAAA', 'delhivery'), resend('IC-R-20261229-BBBBB', 'delhivery')]) },
+    ['IC-R-20261229-AAAAA', 'IC-R-20261229-BBBBB'], {
+      sleep: async () => {}, saveAwb: async () => ({ ok: true, notified: true }),
+      listOrders: async () => [row('IC-R-20261229-AAAAA', '400008'), row('IC-R-20261229-BBBBB', '700046')],
+    });
+  assert.deepEqual(out.booked.map((b) => [b.order_id, b.key]), [['IC-R-20261229-AAAAA', 'dtdc']]);
+  assert.deepEqual(f.calls.filter((c) => c.path.includes('book')).length, 1);
+  assert.equal(out.failed[0].order_id, 'IC-R-20261229-BBBBB');
+  assert.match(out.failed[0].error, /Delhivery already returned/);
+});
+
+test('shipNamed books nothing when our orders cannot be read', async () => {
+  const f = fakeCall({ 'GET /v2/warehouses': ok({ items: [{ is_primary: true, address: { pincode: '110002' } }] }) });
+  const down = { from: () => ({ select: () => ({ in: async () => ({ data: null, error: { message: 'timeout' } }) }) }) };
+  await assert.rejects(np.shipNamed({ call: f.call, supabase: down }, ['IC-R-20261229-AAAAA'], {
+    sleep: async () => {},
+    listOrders: async () => [{ order_id: 'np-1', order_number: 'IC-R-20261229-AAAAA', status_tab: 'new', payment_mode: 'prepaid', total_amount: 499, shipping_address: { pincode: '400008' }, package: { weight: 0.5 } }],
+  }), /orders lookup failed/);
 });

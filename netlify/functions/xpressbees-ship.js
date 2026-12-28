@@ -419,6 +419,11 @@ async function processOrders(ids, opts = {}) {
     // cancel_existing is a re-book by definition, so it implies force.
     const force = !!opts.force || !!opts.cancel_existing;
     const block = guard(order, { rebookingAwb: opts.cancel_existing ? order.tracking_id : null });
+    if (block && block.kind === 'returned_courier') {
+      // Failed, not skipped: auto-ship sends a failed kind on to NimbusPost.
+      failed.push({ order_id: orderId, kind: block.kind, title: 'XpressBees returned it before: use another courier', action: 'Use Ship via NimbusPost, which leaves XpressBees out, or leave it for the 9 PM run.', error: block.reason });
+      return;
+    }
     if (block) {
       skipped.push({ order_id: orderId, kind: block.kind, reason: block.reason });
       return;
