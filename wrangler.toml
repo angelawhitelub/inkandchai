@@ -260,3 +260,13 @@ class_name = "VisitorLog"
 [[migrations]]
 tag = "v7-visitor-log"
 new_sqlite_classes = ["VisitorLog"]
+
+# Who refunded and who cancelled each order, when and how (worker/refund-log.js,
+# utils/refund-log.js). One instance.
+[[durable_objects.bindings]]
+name = "REFUND_LOG"
+class_name = "RefundLog"
+
+[[migrations]]
+tag = "v8-refund-log"
+new_sqlite_classes = ["RefundLog"]

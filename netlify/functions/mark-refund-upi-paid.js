@@ -29,6 +29,7 @@
  */
 
 const { createClient } = require('@supabase/supabase-js');
+const refundLog = require('./utils/refund-log');
 const { requireAdmin } = require('./utils/admin-auth');
 const { replacementMeta, isMissingBookReplacement, refundSplitPaise } = require('./utils/missing-books');
 const { cancelNimbusShipment, cancelNimbusOrder } = require('./utils/nimbuspost-cancel');
@@ -104,6 +105,11 @@ exports.handler = async (event) => {
 
     const { error: upErr } = await sb.from('orders').update({ cart_items: cart }).eq('id', repl.id);
     if (upErr) throw upErr;
+
+    if (!undo) {
+      await refundLog.note({ kind: 'refund', order: original || { razorpay_order_id: originalId || repl.razorpay_order_id }, amount: refundSplitPaise(repl, original).upiPaise,
+        gateway: 'UPI, by hand', refund_id: ref, state: 'marked', how: `Missing book refunded by UPI (replacement ${repl.razorpay_order_id})` });
+    }
 
     // Everything past this point is best-effort follow-up. The payout is
     // already recorded, so a courier API or a mail server having a bad minute

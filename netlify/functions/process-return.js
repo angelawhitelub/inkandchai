@@ -20,6 +20,7 @@
  */
 
 const { createClient } = require('@supabase/supabase-js');
+const refundLog = require('./utils/refund-log');
 const { sendWhatsApp } = require('./utils/whatsapp');
 const { sendEmail } = require('./utils/email');
 const { requireAdmin } = require('./utils/admin-auth');
@@ -377,6 +378,8 @@ exports.handler = async (event) => {
       return { statusCode: 200, headers: CORS, body: JSON.stringify({ success: true, status: 'approved', notified: n.sent }) };
     }
 
+    refundLog.tag({ how: 'Refund for a returned order', reason: ret.reason });   // utils/refund-log.js
+
     // Owner marks a MANUAL refund (COD-UPI payout, or a PhonePe/other refund done
     // by hand) as paid — closes out the return. Only valid for a manual state.
     if (action === 'mark_refunded') {
@@ -388,6 +391,8 @@ exports.handler = async (event) => {
         refund_status: 'refunded',
         refunded_at:   new Date().toISOString(),
       }).eq('id', return_request_id);
+      await refundLog.note({ kind: 'refund', order: { id: ret.order_id, razorpay_order_id: ret.order_display_id }, amount: ret.refund_amount_paise,
+        gateway: ret.refund_status === 'manual_payout_pending' ? 'UPI, by hand' : 'By hand', state: 'marked', how: 'Refund for a returned order, marked as paid by hand' });
       return { statusCode: 200, headers: CORS, body: JSON.stringify({ success: true, refund_status: 'refunded' }) };
     }
 

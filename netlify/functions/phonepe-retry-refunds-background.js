@@ -30,6 +30,7 @@
  */
 
 const { createClient } = require('@supabase/supabase-js');
+const refundLog = require('./utils/refund-log');
 const { sendEmail } = require('./utils/email');
 const { requireAdmin } = require('./utils/admin-auth');
 const { sendRefundInitiated } = require('./utils/refund-notifications');
@@ -194,7 +195,9 @@ async function processOrder(supabase, order, force = false, reconcileOnly = fals
   const merchantRefundId = refundIdForAttempt(displayId, attempts);
   let res;
   try {
-    res = await issueRefund({ merchantRefundId, originalMerchantOrderId: await refundOrderId(displayId, { db: supabase }), amountPaise });
+    const was = refundLog.explainOld(order);
+    res = await refundLog.scope({ how: `Refund that was still due, sent ${attempts ? 'again' : 'now'}${was.how ? `. ${was.how}` : ''}`, reason: was.reason },
+      async () => issueRefund({ merchantRefundId, originalMerchantOrderId: await refundOrderId(displayId, { db: supabase }), amountPaise }));
   } catch (e) {
     await supabase.from('orders').update({
       status: 'refund_failed', refund_state: 'FAILED', refund_id: merchantRefundId,

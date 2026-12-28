@@ -62,7 +62,18 @@ function stateLabel(state) {
   return state ? String(state) : 'Accepted by gateway';
 }
 
-function ownerRefundEmailHtml(order, amtPaise, { provider, refundId, state, items } = {}) {
+const escHtml = (v) => String(v || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+/** Who issued it and how (owner, 28 Dec 2026), from utils/refund-log.js. */
+function whoRowsHtml(by) {
+  if (!by) return '';
+  const row = (k, v) => (v ? `<tr><td style="color:#a09080;padding-right:16px;vertical-align:top;">${k}</td><td>${escHtml(v)}</td></tr>` : '');
+  return row('Issued by', by.via ? `${by.who} · ${by.via}` : by.who)
+    + (by.cancelledBy && by.cancelledBy !== by.who ? row('Cancelled by', by.cancelVia ? `${by.cancelledBy} · ${by.cancelVia}` : by.cancelledBy) : '')
+    + row('How', by.how) + row('Reason', by.reason);
+}
+
+function ownerRefundEmailHtml(order, amtPaise, { provider, refundId, state, items, by } = {}) {
   const amt = `₹${rupees(amtPaise)}`;
   const oid = order.razorpay_order_id || order.id || '';
   const covers = refundItemsLine(items);
@@ -78,6 +89,7 @@ function ownerRefundEmailHtml(order, amtPaise, { provider, refundId, state, item
       ${refundId ? `<tr><td style="color:#a09080;padding-right:16px;">Refund ref</td><td style="font-family:Menlo,Consolas,monospace;">${refundId}</td></tr>` : ''}
       ${covers ? `<tr><td style="color:#a09080;padding-right:16px;">Covers</td><td>${covers}</td></tr>` : ''}
       <tr><td style="color:#a09080;padding-right:16px;">Status</td><td>${stateLabel(state)}</td></tr>
+      ${whoRowsHtml(by)}
     </table>
     <p style="color:#a09080;font-size:12px;line-height:1.7;margin-top:16px;">The customer has been notified by email + WhatsApp. Normal-speed refunds settle in 2–7 business days.</p>
     <hr style="border:none;border-top:1px solid #2a2a2a;margin:28px 0;"/>
@@ -95,10 +107,11 @@ async function notifyOwnerRefund(order, amountPaise, meta = {}) {
   const oid = order.razorpay_order_id || order.id || '';
   const amt = `₹${rupees(amountPaise)}`;
   try {
+    const by = meta.by || await require('./refund-log').lastRefund(order);
     const r = await sendEmail({
       to: ownerEmail,
       subject: `💸 Refund issued ${oid} — ${amt}`,
-      html: ownerRefundEmailHtml(order, amountPaise, meta),
+      html: ownerRefundEmailHtml(order, amountPaise, { ...meta, by }),
     });
     return { sent: !!r?.ok };
   } catch (e) {
@@ -382,6 +395,7 @@ module.exports = {
   refundInitiatedEmailHtml,
   refundPartialEmailHtml,
   notifyOwnerRefund,
+  ownerRefundEmailHtml,
   cleanRefundItems,
   refundItemsLine,
   resolveRefundRef,

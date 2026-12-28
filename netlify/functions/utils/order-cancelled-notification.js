@@ -418,6 +418,15 @@ async function notifyRefundIssued(order, amountPaise, refundId, meta = {}) {
   }
 }
 
+const esc = (v) => String(v || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+/** Who and by which route, from the run we are in (utils/refund-log.js). */
+function cancelledBy() {
+  const log = require('./refund-log');
+  const me = log.current();
+  return [log.whoText(me.by), log.routeLabel(me.via), me.how].filter(Boolean).join(' · ');
+}
+
 function ownerCancelledEmailHtml(order, reason, refundResult) {
   const items = Array.isArray(order.cart_items) ? order.cart_items : [];
   const rows = items.map(i => `
@@ -444,7 +453,7 @@ function ownerCancelledEmailHtml(order, reason, refundResult) {
       <h2 style="color:#e87070;font-size:20px;font-weight:400;">Order Cancelled</h2>
       <p style="color:#a09080;font-size:13px;">Order ID: <strong style="color:#c9a84c;">${orderId(order)}</strong></p>
       <div style="background:#1c1916;border-left:3px solid #e87070;padding:14px 18px;margin:16px 0;">
-        <p style="color:#f0e8d8;margin:0;font-size:14px;">${reason || 'No reason provided'}</p>
+        <p style="color:#f0e8d8;margin:0;font-size:14px;">${esc(reason) || 'No reason provided'}</p>
       </div>
       <table style="font-size:14px;line-height:1.8;color:#f0e8d8;">
         <tr><td style="color:#a09080;padding-right:16px;">Name</td><td>${order.customer_name || '—'}</td></tr>
@@ -452,6 +461,7 @@ function ownerCancelledEmailHtml(order, reason, refundResult) {
         <tr><td style="color:#a09080;padding-right:16px;">Email</td><td>${order.customer_email || '—'}</td></tr>
         <tr><td style="color:#a09080;padding-right:16px;">Address</td><td>${order.customer_address || '—'}</td></tr>
         <tr><td style="color:#a09080;padding-right:16px;">Paid via</td><td>${paidVia}</td></tr>
+        <tr><td style="color:#a09080;padding-right:16px;vertical-align:top;">Cancelled by</td><td>${esc(cancelledBy())}</td></tr>
         ${total ? `<tr><td style="color:#a09080;padding-right:16px;">Total</td><td><strong style="color:#c9a84c;">${total}</strong></td></tr>` : ''}
       </table>
       ${rows ? `<table style="width:100%;border-collapse:collapse;margin:16px 0;font-size:14px;">

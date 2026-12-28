@@ -529,6 +529,7 @@
           <button class="btn ghost block" style="margin-top:12px;height:42px;font-size:0.86rem" data-copy="${esc(row.customer_address)}">${ICON.copy.replace('<svg', '<svg width="16" height="16"')}Copy address</button>` : ''}
       </div>
       <div data-wa></div>
+      <div data-rl></div>
 
       ${row.tracking_id ? `<div class="section-title">Shipment</div>
       <div class="card"><dl class="kv">
@@ -556,8 +557,18 @@
     box.innerHTML = `<div class="section-title">WhatsApp messages</div><div class="card"><dl class="kv">${list.slice().reverse().map((m) =>
       `<dt>${esc(m.label)}</dt><dd${m.state === 'failed' ? ' style="color:var(--red)"' : ''}>${word[m.state] || esc(m.state)}${m.reason ? ': ' + esc(m.reason) : ''}<div class="small muted">${esc(fmtDateTime(new Date(m.done_at || m.at).toISOString()))}</div></dd>`).join('')}</dl></div>`;
   }
+  // When, how and by whom the order was cancelled or refunded (owner only).
+  async function showRefundLog(box, row) {
+    if (!box || (state.session?.role && state.session.role !== 'owner') || (!/cancel|refund/.test(String(row.status || '')) && !row.refund_id && !row.cancelled_at)) return;
+    const data = await api('admin-refund-log', { query: { order: row.id } }).catch(() => null);
+    if (!data || !data.rows || !data.rows.length) return;
+    const word = { done: 'Refunded', sent: 'Refund sent, with the bank', waiting: 'Refund not sent yet', failed: 'Refund failed', marked: 'Marked as refunded' };
+    box.innerHTML = `<div class="section-title">Refund and cancel history</div><div class="card"><dl class="kv">${data.rows.map((r) =>
+      `<dt>${r.kind === 'cancel' ? 'Cancelled' : word[r.state] || 'Refund'}</dt><dd>${r.amount ? rupees(r.amount) + (r.gateway ? ' · ' + esc(r.gateway) : '') + '<br>' : ''}${esc(r.who)}${r.via ? ' · ' + esc(r.via) : ''}<div class="small muted">${esc(fmtDateTime(r.at))}${r.how ? '<br>' + esc(r.how) : ''}${r.reason ? '<br>Reason: ' + esc(r.reason) : ''}</div></dd>`).join('')}</dl></div>`;
+  }
   function wireOrder(body, row) {
     showWhatsApp(body.querySelector('[data-wa]'), row);
+    showRefundLog(body.querySelector('[data-rl]'), row);
     const copy = body.querySelector('[data-copy]');
     if (copy) copy.onclick = async () => {
       try { await navigator.clipboard.writeText(copy.dataset.copy); toast('Address copied'); } catch { toast('Could not copy', true); }

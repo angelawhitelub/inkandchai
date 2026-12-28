@@ -16,6 +16,7 @@
  */
 
 const { createClient } = require('@supabase/supabase-js');
+const { readCustomerReason } = require('./utils/customer-cancel-reasons');
 const { sendEmail } = require('./utils/email');
 const { sendText } = require('./utils/whatsapp');
 const sd = require('./utils/stock-delay');
@@ -106,7 +107,9 @@ exports.handler = async (event = {}) => {
 
     let note;
     if (input.action === 'cancel_order') {
-      note = 'Out-of-stock delay: customer asks to CANCEL THE WHOLE ORDER.';
+      const why = readCustomerReason(input);
+      if (why.error) return json(400, { error: why.error });
+      note = `Out-of-stock delay: customer asks to CANCEL THE WHOLE ORDER. Reason: ${why.text}`;
     } else if (input.action === 'remove_book') {
       const books = sd.booksOf(order);
       const b = books.find((x) => x.index === Number(input.book));

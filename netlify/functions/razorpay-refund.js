@@ -19,6 +19,7 @@
  */
 
 const { createClient } = require('@supabase/supabase-js');
+const refundLog = require('./utils/refund-log');
 const { issueRazorpayRefund } = require('./utils/razorpay-refund');
 const { sendRefundInitiated, cleanRefundItems, rupees } = require('./utils/refund-notifications');
 const { requireAdmin } = require('./utils/admin-auth');
@@ -97,6 +98,7 @@ exports.handler = async (event) => {
     const isFullRefund = amountPaise >= orderAmount;
     // Which books the admin ticked; only meaningful on a partial.
     const refundItems = isFullRefund ? [] : cleanRefundItems(body.refund_items);
+    refundLog.tag({ how: refundLog.paidBack({ full: isFullRefund, items: refundItems, amountPaise, totalPaise: orderAmount, rto: body.auto_rto === true || String(order.status || '').toLowerCase().startsWith('rto') }) });
 
     const stillShips = !isFullRefund && keepStatusOnPartial(order);
     // Refused: an order still to ship carries on (utils/prior-refund).

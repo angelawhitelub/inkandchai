@@ -35,6 +35,7 @@
  * than the few rupees at risk from a waived COD. `remittanceKnown` below lets a
  * later remittance import tighten this without touching the bot.
  */
+const refundLog = require('./refund-log');
 
 const REFUND_BLOCKING_STATUSES = ['refunded', 'partially_refunded', 'refund_pending', 'refund_failed'];
 
@@ -224,7 +225,12 @@ function ownerUpiEmail({ order, amountPaise, upi }) {
  *
  * @returns {{ok:boolean, verdict:string, amountPaise:number, ref?:string, error?:string}}
  */
-async function performWrongCodRefund({ supabase, order, source = 'unknown', deps = {} }) {
+async function performWrongCodRefund(args) {
+  const asked = args.source === 'track-page' || args.source === 'whatsapp-bot';
+  return refundLog.scope({ customer: asked, reason: '',
+    how: `Customer had paid online and was charged again in cash at the door; ${asked ? 'the customer asked for it back' : 'sent back after delivery'}` }, () => payWrongCod(args));
+}
+async function payWrongCod({ supabase, order, source = 'unknown', deps = {} }) {
   const {
     issueRazorpayRefund = require('./razorpay-refund').issueRazorpayRefund,
     issuePhonePeRefund = require('./phonepe-refund-core').issuePhonePeRefund,

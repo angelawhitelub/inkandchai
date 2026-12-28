@@ -21,6 +21,7 @@
  */
 
 const { createClient } = require('@supabase/supabase-js');
+const refundLog = require('./utils/refund-log');
 const { requireAdmin, getAdminPayload } = require('./utils/admin-auth');
 const staffPermissions = require('./utils/staff-permissions');
 const guard = require('./utils/store-credit-guard');
@@ -142,6 +143,7 @@ async function issueStoreCredit(supabase, body = {}, deps = {}) {
     throw e;
   }
   const valueRs = rupees(minted.value_paise);
+  await refundLog.note({ kind: 'refund', order, amount: minted.value_paise, gateway: 'Store credit', refund_id: minted.code, how: 'Store credit given', reason });
   let emailed = false;
   if (preview.email) {
     try {

@@ -25,6 +25,8 @@
 const { createClient } = require('@supabase/supabase-js');
 const { signAdminToken } = require('./utils/admin-auth');
 const { quoteUnpickedCancel, UNPICKED_DAYS } = require('./utils/unpicked-cancel');
+const { readCustomerReason } = require('./utils/customer-cancel-reasons');
+const refundLog = require('./utils/refund-log');
 const { handleOne } = require('./admin-not-picked-up-cancel');
 const { sendEmail } = require('./utils/email');
 const { sendText } = require('./utils/whatsapp');
@@ -63,6 +65,17 @@ async function alertOwner(order, line, { early = false, pickupPending = false, s
     }).catch(() => {}));
   }
   await Promise.all(jobs);
+}
+
+const flat = (s) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+
+/** How the customer could cancel, for the owner's record (utils/refund-log.js). */
+function howText(order, q) {
+  const age = refundLog.ageText(order, new Date()) || 'after ordering';
+  if (q.stockNotice) return `Customer cancelled after our out-of-stock message, ${age}`;
+  if (q.pickupPending) return `Customer cancelled before the courier picked it up, ${age}`;
+  if (q.early) return `Customer cancelled before it was shipped, ${age}`;
+  return `Customer cancelled because the courier had still not picked it up ${age} (allowed after ${UNPICKED_DAYS} days)`;
 }
 
 /** Runs handleOne with owner rights for this one call (it cancels through update-order-status). */
@@ -117,9 +130,13 @@ async function cancelUnpickedOrder(supabase, order, deps = {}) {
   }
 
   // Claim: one cancel per order, whatever happens next.
+  // The reason goes AFTER the fixed words: My Orders recognises this cancel by
+  // how the note starts.
   const at = new Date().toISOString();
+  const why = flat(deps.reason);
+  const base = q.pickupPending ? PICKUP_NOTE : q.stockNotice ? STOCK_NOTE : q.early ? EARLY_NOTE : NOTE;
   const { data: claimed, error: claimErr } = await supabase.from('orders')
-    .update({ cancellation_requested_at: at, cancellation_request_note: q.pickupPending ? PICKUP_NOTE : q.stockNotice ? STOCK_NOTE : q.early ? EARLY_NOTE : NOTE })
+    .update({ cancellation_requested_at: at, cancellation_request_note: (why ? `${base} Reason: ${why}` : base).slice(0, 500) })
     .eq('id', order.id).is('cancellation_requested_at', null).select('id');
   if (claimErr) {
     console.error('[cancel-unpicked-order] claim:', claimErr.message);
@@ -132,7 +149,8 @@ async function cancelUnpickedOrder(supabase, order, deps = {}) {
   const id = order.razorpay_order_id || order.id;
   let r;
   try {
-    r = await (deps.handleOne || handleOne)(internalEvent(), supabase, { ...target, cancellation_requested_at: at }, { dryRun: false, confirmManual: false, cancelReason: 'customer_request' });
+    r = await refundLog.scope({ customer: true, how: howText(order, q), reason: why }, () => (deps.handleOne || handleOne)(internalEvent(), supabase, { ...target, cancellation_requested_at: at },
+      { dryRun: false, confirmManual: false, cancelReason: 'customer_request', cancelNote: why, byCustomer: true }));
   } catch (e) {
     console.error('[cancel-unpicked-order]', id, e);
     r = { outcome: 'failed', reason: e.message };
@@ -159,7 +177,7 @@ async function cancelUnpickedOrder(supabase, order, deps = {}) {
   }
 
   // Could not stop the parcel on our own: the owner finishes it.
-  await (deps.alertOwner || alertOwner)(order, `${r.outcome}: ${r.reason || 'no reason given'}`, { early: !!q.early, pickupPending: !!q.pickupPending, stockNotice: !!q.stockNotice });
+  await (deps.alertOwner || alertOwner)(order, `${r.outcome}: ${r.reason || 'no reason given'}${why ? `\nCustomer's reason: ${why}` : ''}`, { early: !!q.early, pickupPending: !!q.pickupPending, stockNotice: !!q.stockNotice });
   return out(202, {
     success: true, outcome: 'requested',
     message: q.refundPaise > 0
@@ -190,6 +208,8 @@ exports.handler = async (event = {}, context, deps = {}) => {
   let body;
   try { body = JSON.parse(event.body || '{}') || {}; } catch { return json(400, { error: 'Invalid JSON' }); }
   if (!body.order_id) return json(400, { error: 'Missing order_id' });
+  const why = readCustomerReason(body);
+  if (why.error) return json(400, { error: why.error });
 
   const { data: order, error } = await supabase.from('orders').select('*').eq('id', body.order_id).maybeSingle();
   if (error || !order) return json(404, { error: 'Order not found' });
@@ -198,7 +218,7 @@ exports.handler = async (event = {}, context, deps = {}) => {
   }
 
   // anyPayment: a booked COD order not picked up 7+ days is cancellable too (28 Nov 2026).
-  const out = await cancelUnpickedOrder(supabase, order, { anyPayment: true, ...deps });
+  const out = await cancelUnpickedOrder(supabase, order, { anyPayment: true, reason: why.text, ...deps });
   return json(out.status, out.body);
 };
 

@@ -21,6 +21,7 @@
 const { createClient } = require('@supabase/supabase-js');
 const { requireAdmin } = require('./utils/admin-auth');
 const { sendRefundInitiated } = require('./utils/refund-notifications');
+const refundLog = require('./utils/refund-log');
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -101,6 +102,10 @@ async function handle(event, deps = {}) {
   if (dryRun) return json(200, { ok: true, dry_run: true, would_send: preview });
 
   const res = await (deps.send || sendRefundInitiated)(order, amountPaise, { supabase: db, refundRef: refundRef || undefined });
+  if (res && res.sent) {
+    await refundLog.note({ kind: 'refund', order, amount: amountPaise, refund_id: refundRef, state: 'marked',
+      gateway: refundRef ? 'Razorpay, on its own website' : 'By hand', how: 'Refunded outside this website; the customer was told from the admin' });
+  }
   if (!res || !res.sent) return json(409, { error: `Not sent (${(res && res.skipped) || 'unknown'})` });
   // Keep the order's own refund record in step with what the customer was told.
   const fill = {};

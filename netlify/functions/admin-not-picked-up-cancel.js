@@ -142,6 +142,8 @@ async function handleOne(event, sb, order, opts) {
   const r = await callFunction(event, 'update-order-status', {
     id: order.id, status: 'cancelled', tracking_id: '', courier_name: '',
     ...(opts.cancelReason ? { cancel_reason: opts.cancelReason } : {}),
+    ...(opts.cancelNote ? { cancel_note: opts.cancelNote } : {}),
+    ...(opts.byCustomer ? { cancelled_by: 'customer' } : {}),
   });
   if (r.statusCode !== 200) return { ...base, outcome: 'failed', reason: `courier stopped (${stop}) but the order was not cancelled: ${r.data.error || r.statusCode}` };
   const { data: after } = await sb.from('orders').select('status, refund_id, refund_utr').eq('id', order.id).maybeSingle();

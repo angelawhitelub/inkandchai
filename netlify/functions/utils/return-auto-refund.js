@@ -31,6 +31,7 @@
  */
 
 const { issueRazorpayRefund } = require('./razorpay-refund');
+const refundLog = require('./refund-log');
 const { issuePhonePeRefund } = require('./phonepe-refund-core');
 const { getRefundStatus, refundUtrFrom } = require('./phonepe-core');
 const { sendRefundInitiated } = require('./refund-notifications');
@@ -75,6 +76,8 @@ async function issueReturnWallet(supabase, ret, order, { atPickup = false } = {}
     }
     const minted = await mintWalletCredit(supabase, { order: order || ret, valuePaise: due - given, already: had.length });
     const creditRs = Math.round(minted.value_paise / 100);
+    await refundLog.note({ kind: 'refund', order: order || { id: ret.order_id, razorpay_order_id: ret.order_display_id }, amount: minted.value_paise, gateway: 'Store credit',
+      refund_id: minted.code, how: `Store credit for a returned order, given when the return was ${atPickup ? 'picked up' : 'received'}`, reason: ret.reason });
     await supabase.from('return_requests').update({
       refund_status: 'wallet_issued', wallet_code: minted.code, refunded_at: new Date().toISOString(),
     }).eq('id', ret.id);

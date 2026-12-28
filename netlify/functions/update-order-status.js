@@ -25,6 +25,7 @@ const { clearXbQueueRows } = require('./utils/xb-queue-clear');
 const { buildTrackingUrl } = require('./utils/tracking-url');
 const { notifyOrderCancelled } = require('./utils/order-cancelled-notification');
 const { readCancelReason } = require('./utils/cancel-reasons');
+const refundLog = require('./utils/refund-log');
 const { issueRazorpayRefund } = require('./utils/razorpay-refund');
 const { sendRefundInitiated } = require('./utils/refund-notifications');
 
@@ -112,6 +113,13 @@ exports.handler = async (event) => {
     ? { kind: cancelReason.kind, note: cancelReason.note, reasonLabel: cancelReason.label }
     : {};
 
+  const byCustomer = body.cancelled_by === 'customer';
+  // A customer's own words stand alone; the admin's note follows the chosen reason.
+  const reasonText = !cancelReason ? '' : !cancelReason.note ? cancelReason.label : byCustomer ? cancelReason.note : `${cancelReason.label}: ${cancelReason.note}`;
+  // For the owner's refund and cancel record (utils/refund-log.js). Always set,
+  // so one order's reason never carries over to the next in the same run.
+  refundLog.tag({ reason: reasonText });
+
   try {
     const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
     const { data: previousOrder, error: fetchErr } = await supabase
@@ -150,10 +158,16 @@ exports.handler = async (event) => {
     if (cancelReason && previousOrder.status !== 'cancelled') {
       const { error: rErr } = await supabase.from('orders').update({
         cancelled_at: new Date().toISOString(),
-        cancellation_reason: cancelReason.note ? `${cancelReason.label}: ${cancelReason.note}` : cancelReason.label,
-        cancellation_source: 'admin',
+        cancellation_reason: reasonText,
+        cancellation_source: byCustomer ? 'customer' : 'admin',
       }).eq('id', id);
       if (rErr) console.warn('[update-order-status] cancellation reason not saved:', rErr.message);
+    }
+
+    // "Refunded" picked by hand sends no money, so nothing else would record it.
+    if (status === 'refunded' && previousOrder.status !== 'refunded') {
+      await refundLog.note({ kind: 'refund', order: previousOrder, gateway: 'By hand', state: 'marked',
+        how: 'Marked as refunded by hand; the website sent no money' });
     }
 
     let trackingUrl = '';

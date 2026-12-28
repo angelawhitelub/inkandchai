@@ -79,6 +79,8 @@ function isMoved(o) {
 function oosCancel(o) {
   const s = String(o.status || '').toLowerCase();
   if (!CANCELLED.has(s) || isMoved(o)) return false;
+  // The customer's own cancel, in the customer's own words (utils/customer-cancel-reasons).
+  if (/^customer/.test(String(o.cancellation_source || ''))) return false;
   return OOS_REASON.test(String(o.cancellation_reason || '')) || OOS_SOURCE.test(String(o.cancellation_source || ''));
 }
 

@@ -27,6 +27,7 @@ const AI = require('./utils/support-ticket-ai');
 const A = require('./utils/support-ticket-actions');
 const D = require('./utils/support-ticket-deps');
 const TC = require('./utils/ticket-cod-cancel');
+const refundLog = require('./utils/refund-log');
 const Silence = require('./utils/ticket-silence');
 const Books = require('./utils/ticket-book-request');
 
@@ -113,7 +114,8 @@ async function run(deps, { dryRun }) {
     const e = TC.eligible({ ticket: t, order, intent, text: TC.customerText(t, events) });
     if (!e.ok) { out.cod_cancel_skipped.push({ ticket: t.ticket_no, why: e.why }); return false; }
     if (dryRun) { out.would_cod_cancel.push({ ticket: t.ticket_no, order: order.razorpay_order_id }); closedIds.add(t.id); return true; }
-    const c = await (deps.codCancel || TC.cancelCod)(deps, order);
+    const c = await refundLog.scope({ customer: true, how: 'Customer asked to cancel in a support ticket; Cash on Delivery, not shipped yet', reason: `Ticket ${t.ticket_no}` },
+      () => (deps.codCancel || TC.cancelCod)(deps, order));
     if (!c.ok) { out.failed.push({ ticket: t.ticket_no, error: `cancel: ${c.why}` }); return false; }
     const res = await A.staffClose(deps, { id: t.id, resolution: TC.closeText(order) });
     if (res.status !== 200) out.failed.push({ ticket: t.ticket_no, error: `cancelled ${order.razorpay_order_id} but close failed: ${res.body && res.body.error}` });

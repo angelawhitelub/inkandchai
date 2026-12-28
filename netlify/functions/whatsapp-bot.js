@@ -45,6 +45,8 @@ const {
 } = require('./utils/order-detail-recovery');
 const { pushToNimbusOnce } = require('./utils/nimbus-push-once');
 const { activeSiteSale } = require('./utils/site-sale');
+const { BOT_REASON_PARAMS, botReasonText } = require('./utils/customer-cancel-reasons');
+const refundLog = require('./utils/refund-log');
 const { assess: assessWrongCod, botContext: wrongCodBotContext, ownerUpiEmail, performWrongCodRefund } = require('./utils/wrong-cod-refund');
 const { normalizeUpiId } = require('./utils/upi-id');
 const { isDefinitelyCod } = require('./utils/order-payment-kind');
@@ -1051,7 +1053,10 @@ async function handleCodConfirm(from, decision, senderPhoneId) {
     if (!order) return false;
 
     if (decision === 'cancel') {
+      const how = 'Customer pressed Cancel on our Cash on Delivery confirmation message';
+      refundLog.tag({ how, reason: '' });
       await db.from('orders').update({ status: 'cancelled' }).eq('id', order.id);
+      await db.from('orders').update({ cancelled_at: new Date().toISOString(), cancellation_source: 'customer', cancellation_reason: how }).eq('id', order.id).then(() => {}, () => {});
       await notifyOrderCancelled({ ...order, status: 'cancelled' }, {
         kind: 'customer',   // the customer asked the bot to cancel
         reason: 'Your order has been cancelled as requested.',
@@ -1197,8 +1202,9 @@ const OPENAI_TOOLS = [{
         order_id: { type: 'string', description: 'The specific Order ID (IC-…) to cancel, IF the customer gave one. Omit to cancel their most recent still-cancellable order.' },
         accept_deduction: { type: 'boolean', description: 'true ONLY when the tool already told this customer the shipping deduction and refund amount (error "needs-deduction-consent") and they replied YES to those terms. Omit otherwise.' },
         still_cancel: { type: 'boolean', description: 'true ONLY when this customer was already told the courier-pickup delay notice for this order (from the "Pickup:" line of ORDER CONTEXT, or the tool\'s error "pickup-delay-notice") and replied that they still want to cancel. Omit otherwise.' },
+        ...BOT_REASON_PARAMS,
       },
-      required: [],
+      required: ['reason'],
     },
   },
 }, {
@@ -1863,7 +1869,8 @@ async function cancelOrderViaBot(phone, args = {}) {
     }
 
     // Cancels on WhatsApp are off (16 Nov) except 7+ days not picked up (28 Nov).
-    if (!botMayCancelOrRefund()) return await unpicked7ViaBot(supabase, target);
+    const why = botReasonText(args);
+    if (!botMayCancelOrRefund()) return await unpicked7ViaBot(supabase, target, { reason: why });
 
     const st = String(target.status || '').toLowerCase();
 
@@ -1880,7 +1887,7 @@ async function cancelOrderViaBot(phone, args = {}) {
         return { ok: false, error: 'pickup-delay-notice', order_id: oid,
                  message: `Order ${oid}: ${notice} Would you still like to cancel it? Reply YES to cancel.` };
       }
-      const r = await cancelUnpickedOrder(supabase, target, { pickupPending: true });
+      const r = await cancelUnpickedOrder(supabase, target, { pickupPending: true, reason: why });
       const b = r.body || {};
       const paidOnline = !!String(target.razorpay_payment_id || '').trim();
       return b.success
@@ -1903,7 +1910,7 @@ async function cancelOrderViaBot(phone, args = {}) {
     try { untilShipped = await require('./utils/cancel-window').untilShippedOpen(); } catch { untilShipped = false; }
     if (quoteUnpickedCancel(target, Date.now(), { untilShipped }).eligible) {
       const oid = target.razorpay_order_id;
-      const r = await cancelUnpickedOrder(supabase, target);
+      const r = await cancelUnpickedOrder(supabase, target, { reason: why });
       const b = r.body || {};
       return b.success
         ? { ok: true, order_id: oid, was_prepaid: true, outcome: b.outcome, message: `Order ${oid}: ${b.message}` }
@@ -1925,7 +1932,7 @@ async function cancelOrderViaBot(phone, args = {}) {
           message: `Order ${oid} has already been picked up by the courier, so if you cancel now the shipping charge of ₹${late.deductionPaise / 100} (${late.slabKg} kg) is kept and ₹${late.refundPaise / 100} is refunded to your original payment method. We'll ask the courier to bring it back, and the refund is sent once the courier confirms it is returning. Reply YES to cancel on these terms.`,
         };
       }
-      const r = await executeLateCancel(supabase, target);
+      const r = await executeLateCancel(supabase, target, { reason: why });
       return r.ok
         ? { ok: true, order_id: oid, was_prepaid: true, outcome: r.outcome, message: `Done — ${r.message} We've sent the details to your email too. 💛` }
         : { ok: false, error: r.reason || 'late-cancel-failed', message: r.message };
@@ -1984,6 +1991,7 @@ async function cancelOrderViaBot(phone, args = {}) {
       await recordCourierCancel(supabase, target.id, xbStop.result);
     }
 
+    refundLog.tag({ reason: why, how: `Customer cancelled before the courier picked it up, ${refundLog.ageText(target, new Date()) || 'after ordering'}` });
     // Cancel + auto-refund (notifyOrderCancelled → maybeAutoRefund for prepaid).
     let cancelQuery = supabase
       .from('orders')
@@ -1999,6 +2007,8 @@ async function cancelOrderViaBot(phone, args = {}) {
       }
       return { ok: false, error: 'status-changed', message: `The shipping status of order ${target.razorpay_order_id} changed while I was cancelling it. Please ask me to check its latest status before trying again.` };
     }
+
+    await supabase.from('orders').update({ cancelled_at: new Date().toISOString(), cancellation_source: 'customer', cancellation_reason: why }).eq('id', target.id).then(() => {}, () => {});
 
     // The bot previously stopped after updating Supabase. Auto-pushed COD and
     // Partial COD orders therefore remained as live "new" rows in NimbusPost
@@ -2059,7 +2069,7 @@ async function unpicked7ViaBot(supabase, target, deps = {}) {
     return { ...NO_CANCEL_REFUND_RESULT, error: 'too-soon', order_id: oid,
       message: `Order ${oid} cannot be cancelled on WhatsApp yet. Tell the customer: if the courier has still not picked it up by ${day} (${UNPICKED_DAYS} days after ordering), they can cancel it here or from My Orders. For now, the next available agent will take up their issue: say "The next available agent will take up your issue and talk to you here. 🙏" and end the reply with [ESCALATE]. Do not say it is cancelled or refunded.` };
   }
-  const r = await (deps.cancelUnpickedOrder || cancelUnpickedOrder)(supabase, target, { anyPayment: true, untilShipped: false, stockNotice: false });
+  const r = await (deps.cancelUnpickedOrder || cancelUnpickedOrder)(supabase, target, { anyPayment: true, untilShipped: false, stockNotice: false, reason: deps.reason });
   const b = r.body || {};
   return b.success
     ? { ok: true, order_id: oid, was_prepaid: q.refundPaise > 0, outcome: b.outcome, message: `Order ${oid}: ${b.message}` }
@@ -2341,10 +2351,11 @@ async function handleDuplicateReply(from, text, entry, senderPhoneId, customerNa
       db,
       cancelCod: async (order, note) => {
         const { signAdminToken } = require('./utils/admin-auth');
+        refundLog.tag({ how: 'Customer answered our question about two orders of the same books' });
         const token = signAdminToken({ sub: 'system:duplicate-ask', role: 'owner', ttlMs: 5 * 60 * 1000 });
         const res = await require('./update-order-status').handler({
           httpMethod: 'POST', headers: { 'x-admin-token': token },
-          body: JSON.stringify({ id: order.id, status: 'cancelled', cancel_reason: 'customer_request', cancel_note: note }),
+          body: JSON.stringify({ id: order.id, status: 'cancelled', cancel_reason: 'customer_request', cancel_note: note, cancelled_by: 'customer' }),
         });
         if (res.statusCode !== 200) console.error(`[DUPLICATE] cancel ${order.razorpay_order_id} -> ${res.statusCode} ${String(res.body || '').slice(0, 200)}`);
         return res.statusCode === 200;
@@ -2379,10 +2390,11 @@ async function handleAddressReply(from, text, entry, senderPhoneId, customerName
       db,
       cancelCod: async (order, note) => {
         const { signAdminToken } = require('./utils/admin-auth');
+        refundLog.tag({ how: 'Customer cancelled when we asked for the full address' });
         const token = signAdminToken({ sub: 'system:address-ask', role: 'owner', ttlMs: 5 * 60 * 1000 });
         const res = await require('./update-order-status').handler({
           httpMethod: 'POST', headers: { 'x-admin-token': token },
-          body: JSON.stringify({ id: order.id, status: 'cancelled', cancel_reason: 'customer_request', cancel_note: note }),
+          body: JSON.stringify({ id: order.id, status: 'cancelled', cancel_reason: 'customer_request', cancel_note: note, cancelled_by: 'customer' }),
         });
         if (res.statusCode !== 200) console.error(`[ADDRESS-ASK] cancel ${order.razorpay_order_id} -> ${res.statusCode} ${String(res.body || '').slice(0, 200)}`);
         return res.statusCode === 200;

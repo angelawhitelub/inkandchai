@@ -25,6 +25,7 @@
  */
 
 const { createClient } = require('@supabase/supabase-js');
+const refundLog = require('./utils/refund-log');
 
 const { sendEmail }    = require('./utils/email');
 const { sendWhatsApp } = require('./utils/whatsapp');
@@ -277,6 +278,7 @@ exports.handler = async (event) => {
         payload.last_nimbuspost_event_at = null;
       }
 
+      refundLog.tag({ reason: payload.cancellation_reason || '' });   // utils/refund-log.js
       const { data: saved, error: updateErr } = await supabase
         .from('orders')
         .update(payload)
@@ -287,6 +289,10 @@ exports.handler = async (event) => {
       if (updateErr) {
         results.push({ success: false, order_id: orderId, error: updateErr.message });
         continue;
+      }
+
+      if (status === 'refunded' && saved && order.status !== 'refunded') {
+        await refundLog.note({ kind: 'refund', order, gateway: 'By hand', state: 'marked', how: 'Marked as refunded by hand; the website sent no money' });
       }
 
       let emailSent = false;

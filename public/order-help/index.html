@@ -60,6 +60,7 @@ a{color:var(--gold-light)}
   <p class="muted" style="margin-top:28px">Questions? Message us on <a href="https://wa.me/919217175546">WhatsApp</a>.</p>
 </div>
 
+<script src="/js/cancel-reason.js"></script>
 <script>
 const qs = new URLSearchParams(location.search);
 const O = qs.get('o') || '';
@@ -112,7 +113,13 @@ async function send(action) {
     body.book = Number(pick.value);
     const b = state.books.find((x) => x.index === body.book);
     if (!confirm('Remove "' + (b ? b.title : 'this book') + '" from your order and ship the rest?')) return;
-  } else if (!confirm('Request to cancel the whole order?')) return;
+  } else {
+    const why = window.iacAskCancelReason
+      ? await window.iacAskCancelReason({ title: 'Cancel the whole order?', terms: 'This sends us a request. We confirm it with you before anything is cancelled or refunded.', action: 'Send request' })
+      : (confirm('Request to cancel the whole order?') ? {} : null);
+    if (!why) return;
+    Object.assign(body, why);
+  }
   document.querySelectorAll('#actions button').forEach((b) => { b.disabled = true; });
   try {
     const res = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });

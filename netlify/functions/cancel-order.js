@@ -19,6 +19,8 @@
  */
 
 const { createClient } = require('@supabase/supabase-js');
+const { readCustomerReason } = require('./utils/customer-cancel-reasons');
+const refundLog = require('./utils/refund-log');
 
 const { sendEmail } = require('./utils/email');
 const { notifyOrderCancelled } = require('./utils/order-cancelled-notification');
@@ -228,6 +230,8 @@ exports.handler = async (event) => {
 
   const { order_id } = body;
   if (!order_id) return { statusCode: 400, headers: CORS, body: JSON.stringify({ error: 'Missing order_id' }) };
+  const why = readCustomerReason(body);
+  if (why.error) return { statusCode: 400, headers: CORS, body: JSON.stringify({ error: why.error }) };
 
   // ── Fetch & verify ownership ─────────────────────────────────────────────
   const { data: order, error: fetchErr } = await supabase
@@ -254,6 +258,13 @@ exports.handler = async (event) => {
 
   const status = String(order.status || '').toLowerCase();
   const partialCod = isPartialCod(order);
+  // For the owner's refund and cancel record (utils/refund-log.js).
+  refundLog.tag({
+    reason: why.text,
+    how: status === 'paid'
+      ? 'Customer cancelled a paid order within 30 minutes of ordering'
+      : `Customer cancelled ${partialCod ? 'a part-paid Cash on Delivery order' : 'a Cash on Delivery order'} before the courier picked it up, ${refundLog.ageText(order, new Date()) || 'after ordering'}`,
+  });
 
   // Already in a terminal state — except an unpaid order sitting at the
   // warehouse under a freshly-minted AWB, which is not dispatched in any real
@@ -415,7 +426,7 @@ exports.handler = async (event) => {
     // can never undo a cancellation.
     {
       const { error: tErr } = await supabase.from('orders')
-        .update({ cancelled_at: new Date().toISOString(), cancellation_source: 'customer' })
+        .update({ cancelled_at: new Date().toISOString(), cancellation_source: 'customer', cancellation_reason: why.text })
         .eq('id', order_id).is('cancelled_at', null);
       if (tErr) console.warn('[cancel-order] cancel time not saved:', tErr.message);
     }
@@ -444,7 +455,7 @@ exports.handler = async (event) => {
 
     await notifyOrderCancelled({ ...order, status: 'cancelled' }, {
       kind: 'customer',   // they pressed cancel themselves
-      reason: 'Your order has been cancelled as requested.'
+      reason: `Customer cancelled it in My Orders. Reason: ${why.text}.`
         + (npResult && !npResult.ok
             ? ` (⚠️ NimbusPost auto-cancel failed: ${npResult.error} — please cancel ${npWhat} in the NimbusPost panel manually so it isn't shipped.)`
             : ''),
@@ -498,6 +509,13 @@ exports.handler = async (event) => {
     }
 
     await supabase.from('orders').update({ status: newStatus }).eq('id', order_id);
+    {
+      const { error: tErr } = await supabase.from('orders')
+        .update({ cancelled_at: new Date().toISOString(), cancellation_source: 'customer', cancellation_reason: why.text })
+        .eq('id', order_id);
+      if (tErr) console.warn('[cancel-order] cancel reason not saved:', tErr.message);
+    }
+    await refundLog.note({ kind: 'cancel', order });
 
     // Email customer
     if (order.customer_email) {
@@ -510,7 +528,7 @@ exports.handler = async (event) => {
 
     await notifyOrderCancelled({ ...order, status: newStatus }, {
       kind: 'customer',
-      reason: refundNote || 'Your order has been cancelled as requested.',
+      reason: `Customer cancelled it in My Orders within 30 minutes of ordering. Reason: ${why.text}. ${refundNote || ''}`.trim(),
       skipEmail: true,
     });
 

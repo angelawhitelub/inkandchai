@@ -24,6 +24,7 @@ export { SpendGuard } from './spend-guard.js';
 export { DocStore } from './doc-store.js';
 export { WaLog } from './wa-log.js';
 export { VisitorLog } from './visitor-log.js';
+export { RefundLog } from './refund-log.js';
 export { XbBookingJob } from './xb-booking-job.js';
 import { EDGE_HEADER, CLIENT_CC_HEADER, edgePolicy, effectiveTtl, edgeCacheKey, isStorable, staleProductKey, renderWithLastGood } from './cache-policy.mjs';
 import catalogRender from '../netlify/functions/utils/catalog-content-render.js';
@@ -37,6 +38,7 @@ import customSitemap from '../netlify/functions/utils/custom-sitemap.js';
 import newArrivals from '../netlify/functions/utils/new-arrivals.js';
 import lifetimeSales from '../netlify/functions/utils/lifetime-sales.js';
 import searchHidden from '../netlify/functions/utils/search-hidden.js';
+import refundLog from '../netlify/functions/utils/refund-log.js';
 import waBlocklist from '../netlify/functions/utils/wa-blocklist.js';
 import storeScope from '../netlify/functions/utils/store-scope.js';
 import waLog from '../netlify/functions/utils/wa-log.js';
@@ -240,7 +242,19 @@ globalThis.fetch = async function patchedFetch(input, init) {
   // paperbound.in shares this database: never read or change its orders and
   // returns (utils/store-scope.js).
   if (typeof input === 'string' && url.pathname.startsWith('/rest/v1/')) {
-    return upstreamFetch(storeScope.scope(input, (init && init.method) || 'GET'), init);
+    const act = refundLog.describe(input, init);
+    const res = await upstreamFetch(storeScope.scope(input, (init && init.method) || 'GET'), init);
+    if (act) await refundLog.record(act, res.clone());
+    return res;
+  }
+
+  // A refund on its way to a payment company: keep who sent it and the answer
+  // (utils/refund-log.js). The request itself is not touched.
+  const refund = refundLog.describe(input, init);
+  if (refund) {
+    let res = null;
+    try { res = await upstreamFetch(input, init); return res; }
+    finally { await refundLog.record(refund, res && res.clone()); }
   }
 
   if (!currentEnv) return upstreamFetch(input, init);
@@ -403,14 +417,14 @@ async function runHandler(name, request, env, ctx, staffAccess) {
   };
 
   if (isBackground(name)) {
-    ctx.waitUntil(Promise.resolve().then(() => mod.handler(event, context)).catch((err) => {
+    ctx.waitUntil(Promise.resolve().then(() => refundLog.run({ fn: name, event }, () => mod.handler(event, context))).catch((err) => {
       console.error(`[bg:${name}]`, err && err.stack || err);
     }));
     return new Response(null, { status: 202 });
   }
 
   try {
-    return toEdgeCache(toResponse(await mod.handler(event, context)), cacheKey, ctx, env);
+    return toEdgeCache(toResponse(await refundLog.run({ fn: name, event }, () => mod.handler(event, context))), cacheKey, ctx, env);
   } catch (err) {
     console.error(`[fn:${name}]`, err && err.stack || err);
     return new Response(JSON.stringify({ error: 'function_error', message: String(err && err.message || err) }), {
@@ -1623,7 +1637,7 @@ export default {
       };
       ctx.waitUntil(
         Promise.resolve()
-          .then(() => mod.handler(syntheticEvent, { functionName: name, clientContext: {} }))
+          .then(() => refundLog.run({ fn: name, cron: true }, () => mod.handler(syntheticEvent, { functionName: name, clientContext: {} })))
           .then((r) => console.log(`[cron] ${name} -> ${(r && r.statusCode) || 'ok'}`))
           .catch((err) => console.error(`[cron] ${name} failed:`, err && err.stack || err))
       );

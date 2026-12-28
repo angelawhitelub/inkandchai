@@ -21,6 +21,7 @@
  */
 
 const { createClient } = require('@supabase/supabase-js');
+const refundLog = require('./utils/refund-log');
 const { sendRefundInitiated, cleanRefundItems, rupees } = require('./utils/refund-notifications');
 const { refundUtrFrom } = require('./utils/phonepe-core');
 const { requireAdmin } = require('./utils/admin-auth');
@@ -176,6 +177,7 @@ exports.handler = async (event) => {
     // Which books the admin ticked. Only meaningful on a partial — a full
     // refund covers everything, so naming a subset would be misleading.
     const refundItems = isFullRefund ? [] : cleanRefundItems(body.refund_items);
+    refundLog.tag({ how: refundLog.paidBack({ full: isFullRefund, items: refundItems, amountPaise, totalPaise: orderAmount, rto: body.auto_rto === true || String(order.status || '').toLowerCase().startsWith('rto') }) });
 
     // Attempt-derived, never clock-derived (utils/refund-id.js). A timestamp id
     // is unreconstructible, so a refund that completed under one became

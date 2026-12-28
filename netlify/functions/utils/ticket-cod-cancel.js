@@ -87,7 +87,7 @@ async function cancelCod(deps, order) {
   if (upd.error) return { ok: false, why: upd.error.message };
   if (!upd.data) return { ok: false, why: 'the order changed meanwhile (booked or status moved)' };
   await db.from('orders')
-    .update({ cancelled_at: new Date(now).toISOString(), cancellation_source: 'customer', cancellation_reason: 'customer_request' })
+    .update({ cancelled_at: new Date(now).toISOString(), cancellation_source: 'customer', cancellation_reason: 'Asked to cancel in a support ticket' })
     .eq('id', order.id).is('cancelled_at', null)
     .then((r) => { if (r && r.error) console.warn('[ticket-cod-cancel] cancel time not saved:', r.error.message); }, () => {});
 

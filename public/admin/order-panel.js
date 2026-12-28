@@ -313,6 +313,7 @@
       + '<div class="op-dim">Ordered ' + esc(when(o.created_at)) + '</div>'
       + (window.adminPayment?.html(o, kind, esc) || '')
       + (o.cancellation_reason && ENDED.indexOf(st) >= 0 ? '<div class="op-dim">Cancelled: ' + esc(o.cancellation_reason) + '</div>' : '')
+      + (owner && window.refundLogOrder ? window.refundLogOrder.html(o) : '')
       + (hasOpenCancelRequest(o) ? '<div class="op-err">Customer asked to cancel on ' + esc(when(o.cancellation_requested_at)) + (o.cancellation_request_note ? ': “' + esc(o.cancellation_request_note) + '”' : '') + '</div>' : '')
 
       + '<section><div class="op-grid">'
@@ -357,6 +358,7 @@
       + (may('cod_block') ? btn('🚫 Block COD', "codBlockOrder('" + row + "', this)") : '')
       + btn('Show in Orders tab', "searchOrdersTable('" + num + "')")
       + '</div></details>';
+    if (owner && window.refundLogOrder) window.refundLogOrder.fill(o);
   }
 
   // ── 🔄 Reassign AWB: pick the courier (owner, 26 Dec 2026) ───────────────

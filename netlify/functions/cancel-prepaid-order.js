@@ -19,6 +19,7 @@
  */
 
 const { createClient } = require('@supabase/supabase-js');
+const { readCustomerReason } = require('./utils/customer-cancel-reasons');
 const { quoteLateCancel, executeLateCancel } = require('./utils/prepaid-late-cancel');
 
 const CORS = {
@@ -64,8 +65,11 @@ exports.handler = async (event) => {
       : { eligible: false, reason: q.reason, message: q.message });
   }
 
+  const why = readCustomerReason(body);
+  if (why.error) return json(400, { error: why.error });
+
   try {
-    const r = await executeLateCancel(supabase, order);
+    const r = await executeLateCancel(supabase, order, { reason: why.text });
     if (!r.ok) return json(r.status || 422, { error: r.message, reason: r.reason });
     return json(200, {
       success: true, outcome: r.outcome, message: r.message,

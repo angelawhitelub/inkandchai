@@ -1989,11 +1989,31 @@ window.IACClaimEvidence = {
     }, 1000);
   })();
 
+  // Every cancel button asks why, from one fixed list (/js/cancel-reason.js).
+  // null = the customer keeps the order. If the window cannot load, a plain
+  // question takes its place: it must never stop someone from cancelling.
+  async function askCancelReason(terms, action) {
+    try {
+      if (!window.iacAskCancelReason) {
+        await new Promise((ok, no) => {
+          const s = document.createElement('script');
+          s.src = '/js/cancel-reason.js';
+          s.onload = ok; s.onerror = () => no(new Error('cancel-reason.js did not load'));
+          document.head.appendChild(s);
+        });
+      }
+      return await window.iacAskCancelReason({ title: 'Cancel this order?', terms, action });
+    } catch (e) {
+      console.warn(e);
+      return confirm('Cancel this order?\n\n' + terms) ? {} : null;
+    }
+  }
+
   window.iacCancelOrder = async function (orderId, isPrepaid) {
-    const confirmMsg = isPrepaid
-      ? 'Cancel this prepaid order and request a refund? Refund takes 5–7 business days. This cannot be undone.'
-      : 'Are you sure you want to cancel this order? This cannot be undone.';
-    if (!confirm(confirmMsg)) return;
+    const why = await askCancelReason(isPrepaid
+      ? 'Your refund goes back to the way you paid and takes 5–7 business days. This cannot be undone.'
+      : 'It has not been shipped yet. This cannot be undone.', isPrepaid ? 'Cancel & refund' : 'Cancel order');
+    if (!why) return;
 
     const btn = document.getElementById(`cancel-btn-${orderId}`);
     if (btn) { btn.disabled = true; btn.textContent = 'Cancelling…'; }
@@ -2006,7 +2026,7 @@ window.IACClaimEvidence = {
       const res = await fetch('/.netlify/functions/cancel-order', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        body: JSON.stringify({ order_id: orderId }),
+        body: JSON.stringify({ order_id: orderId, ...why }),
       });
       const json = await res.json();
 
@@ -2065,9 +2085,10 @@ window.IACClaimEvidence = {
     const btn = document.getElementById(`unpicked-cancel-btn-${orderId}`);
     const refund = Number(btn?.dataset.refund || 0);
     const early = btn?.dataset.early === '1';
-    if (!confirm(refund > 0
-      ? `Cancel this order?\n\n${early ? "It hasn't been shipped yet" : "The courier hasn't picked it up yet"}, so you'll get ${inrPaise(refund)} back in full to your original payment method. This cannot be undone.`
-      : 'Cancel this order?\n\nIt is Cash on Delivery, so there is nothing to pay or refund. This cannot be undone.')) return;
+    const why = await askCancelReason(refund > 0
+      ? `${early ? "It hasn't been shipped yet" : "The courier hasn't picked it up yet"}, so you'll get ${inrPaise(refund)} back in full to your original payment method. This cannot be undone.`
+      : 'It is Cash on Delivery, so there is nothing to pay or refund. This cannot be undone.', refund > 0 ? 'Cancel & refund' : 'Cancel order');
+    if (!why) return;
     if (btn) { btn.disabled = true; btn.textContent = 'Cancelling…'; }
     try {
       const sb = getSB();
@@ -2075,7 +2096,7 @@ window.IACClaimEvidence = {
       const res = await fetch('/.netlify/functions/cancel-unpicked-order', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${session?.access_token || ''}` },
-        body: JSON.stringify({ order_id: orderId }),
+        body: JSON.stringify({ order_id: orderId, ...why }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.error || 'Cancellation failed');
@@ -2134,10 +2155,10 @@ window.IACClaimEvidence = {
     const btn = document.getElementById(`late-cancel-btn-${orderId}`);
     const refund = Number(btn?.dataset.refund || 0);
     const deduction = Number(btn?.dataset.deduction || 0);
-    const msg = deduction
-      ? `Cancel this order?\n\nThe courier has already picked up your parcel, so the shipping charge of ${inrPaise(deduction)} is kept back and ${inrPaise(refund)} is refunded to your original payment method.\n\nWe'll ask the courier to bring it back, and the refund is sent once the courier confirms it is returning. This cannot be undone.`
-      : `Cancel this order?\n\nYou'll get a full refund of ${inrPaise(refund)} to your original payment method. This cannot be undone.`;
-    if (!confirm(msg)) return;
+    const why = await askCancelReason(deduction
+      ? `The courier has already picked up your parcel, so the shipping charge of ${inrPaise(deduction)} is kept back and ${inrPaise(refund)} is refunded to your original payment method.\n\nWe'll ask the courier to bring it back, and the refund is sent once the courier confirms it is returning. This cannot be undone.`
+      : `You'll get a full refund of ${inrPaise(refund)} to your original payment method. This cannot be undone.`);
+    if (!why) return;
     if (btn) { btn.disabled = true; btn.textContent = 'Cancelling…'; }
     try {
       const sb = getSB();
@@ -2145,7 +2166,7 @@ window.IACClaimEvidence = {
       const res = await fetch('/.netlify/functions/cancel-prepaid-order', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${session?.access_token || ''}` },
-        body: JSON.stringify({ order_id: orderId }),
+        body: JSON.stringify({ order_id: orderId, ...why }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.error || 'Cancellation failed');

@@ -55,6 +55,7 @@
 'use strict';
 
 const { parcelTier } = require('./parcel-tier');
+const refundLog = require('./refund-log');
 const { interpret } = require('./xpressbees-status');
 const { pickupState } = require('./pickup-live');
 
@@ -397,6 +398,9 @@ async function notifyOwner(order, q, stop, refund, deps) {
   await deps.sendEmail({ to, subject, html }).catch((e) => console.error('[late-cancel] owner email:', e.message));
 }
 
+const LATE_HOW = 'Customer cancelled after the courier picked it up, shipping charge kept';
+const withWhy = (text, why) => (why ? `${text}. Reason: ${why}`.slice(0, 500) : text);
+
 function defaultDeps() {
   const { sendEmail } = require('./email');
   const { sendWhatsApp } = require('./whatsapp');
@@ -422,6 +426,7 @@ async function executeLateCancel(supabase, order, opts = {}, overrides = {}) {
   const deps = { ...defaultDeps(), ...overrides };
   const now = opts.now || Date.now();
   const q = quoteLateCancel(order, now);
+  refundLog.tag({ customer: true, reason: opts.reason || '', how: `${LATE_HOW}, ${refundLog.ageText(order, now) || 'after ordering'}` });
   if (!q.eligible) return { ok: false, status: 422, reason: q.reason, message: q.message };
 
   const at = new Date(now).toISOString();
@@ -434,7 +439,7 @@ async function executeLateCancel(supabase, order, opts = {}, overrides = {}) {
     cancellation_fee_paise: q.deductionPaise,
     refund_amount_paise: q.refundPaise,
     cancellation_source: 'customer_late',
-    cancellation_reason: 'Customer cancelled after pickup (shipping deducted)',
+    cancellation_reason: withWhy('Customer cancelled after pickup (shipping deducted)', opts.reason),
   };
   const { data: claimed, error } = await supabase.from('orders').update(claim)
     .eq('id', order.id).is('late_cancel_at', null).in('status', OPEN_STATUSES)
@@ -463,6 +468,7 @@ async function executeLateCancel(supabase, order, opts = {}, overrides = {}) {
 
   if (stop.outcome === 'awaiting_return') {
     await supabase.from('orders').update({ late_cancel_state: 'awaiting_return' }).eq('id', order.id);
+    await refundLog.note({ kind: 'cancel', order, how: `${refundLog.current().how}. The refund waits until the parcel is on its way back` });
     row = { ...row, late_cancel_state: 'awaiting_return' };
     await notifyCustomer(row, q, 'awaiting_return', deps);
     await notifyOwner(row, q, stop, null, deps);
@@ -479,7 +485,8 @@ async function executeLateCancel(supabase, order, opts = {}, overrides = {}) {
     await deps.recordCourierCancel(supabase, order.id, { action: 'cancelled' });
     terms = { ...q, deductionPaise: 0, refundPaise: Number(order.amount_paise) };
     Object.assign(fields, { cancellation_fee_paise: 0, refund_amount_paise: terms.refundPaise,
-                            cancellation_reason: 'Customer cancelled; courier had not picked up (full refund)' });
+                            cancellation_reason: withWhy('Customer cancelled; courier had not picked up (full refund)', opts.reason) });
+    refundLog.tag({ how: `Customer cancelled before the courier picked it up, ${refundLog.ageText(order, now) || 'after ordering'}` });
   }
   await supabase.from('orders').update(fields).eq('id', order.id);
   row = { ...row, ...fields };
@@ -539,7 +546,8 @@ async function sweepAwaitingReturn(supabase, opts = {}, overrides = {}) {
       .eq('id', o.id).eq('late_cancel_state', 'awaiting_return').select('id').maybeSingle();
     if (!mine) continue;
     try {
-      const refund = await issueLateCancelRefund(supabase, { ...o, late_cancel_state: 'refunding' }, deps);
+      const refund = await refundLog.scope({ how: `${LATE_HOW}; the parcel is now on its way back`, reason: (/ Reason: (.+)$/s.exec(o.cancellation_reason || '') || [])[1] || '' },
+        () => issueLateCancelRefund(supabase, { ...o, late_cancel_state: 'refunding' }, deps));
       out.refunded.push({ order: id, rs: o.refund_amount_paise / 100, ok: refund.ok, completed: !!refund.completed, error: refund.error });
       if (!refund.ok) {
         const q = { deductionPaise: Number(o.cancellation_fee_paise) || 0, refundPaise: Number(o.refund_amount_paise) || 0, books: '?', slabKg: '?' };
