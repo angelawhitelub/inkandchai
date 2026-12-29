@@ -218,10 +218,16 @@ exports.handler = async (event) => {
     // Reject duplicate return requests for the same order
     const { data: existing } = await supabase
       .from('return_requests')
-      .select('id, status')
+      .select('id, status, reason')
       .eq('order_id', order.id)
       .maybeSingle();
 
+    if (existing && existing.status === 'rejected') {
+      const RD = require('./utils/return-description');
+      const why = RD.noteOf(existing.reason);
+      return { statusCode: 409, headers: CORS, body: JSON.stringify({ already_submitted: true, rejected: true,
+        error: why ? `We already checked a return request for this order and could not accept it: ${why}. ${RD.REPLACE_NOTE}` : 'A return request for this order was already checked and not accepted. Please raise a support ticket if you need help.' }) };
+    }
     if (existing) {
       return {
         statusCode: 400,
@@ -231,6 +237,27 @@ exports.handler = async (event) => {
           already_submitted: true,
         }),
       };
+    }
+
+    // The customer expected another binding or language than the page states:
+    // not accepted, with the reason (utils/return-description, owner 29 Dec
+    // 2026). Before the cashback is settled, so a refused return costs nothing.
+    const RD = require('./utils/return-description');
+    const refused = await RD.check(supabase, { order, items: pick.items, reason });
+    if (refused) {
+      const row = {
+        order_id: order.id, order_display_id: order.razorpay_order_id || order.id,
+        customer_name: order.customer_name || '', customer_email: order.customer_email || '',
+        customer_phone: order.customer_phone || '', customer_address: order.customer_address || '',
+        items: pick.items, amount_paise: 0, refund_amount_paise: 0,
+        reason: RD.noteFor(reason, refused.says), status: 'rejected',
+        payment_type: resolvePaymentType(order),
+      };
+      const { error: refErr } = await supabase.from('return_requests').insert(row).select('id').single();
+      if (refErr) throw refErr;
+      console.log(`[request-return] ${row.order_display_id} not accepted: ${refused.says.join('; ')}`);
+      await RD.notifyRefused(row, refused.says, { sendEmail });
+      return { statusCode: 409, headers: CORS, body: JSON.stringify({ code: 'matches_description', rejected: true, error: `${refused.message} ${RD.REPLACE_NOTE}` }) };
     }
 
     // ── Refund method resolution ──────────────────────────────────────────────

@@ -2237,7 +2237,10 @@ window.IACClaimEvidence = {
 
     if (rstatus === 'rejected' || rstatus === 'cancelled') {
       head = badge(rstatus === 'rejected' ? '↩ Return not approved' : '↩ Return cancelled', '#e06060');
-      body = rstatus === 'rejected' ? note('Please contact support for details.') : '';
+      const why = r && r.not_accepted ? String(r.not_accepted) : '';
+      body = rstatus !== 'rejected' ? '' : note(why
+        ? `We can't accept this return: ${escHtml(why)}. If your copy is damaged, misprinted or the wrong book, ask for a free replacement below.`
+        : 'Please contact support for details.');
     } else if (rstatus === 'pending') {
       head = badge('↩ Return requested', '#e8a030');
       body = note('Our team will review it and be in touch. Keep the books ready.')
@@ -2404,7 +2407,10 @@ window.IACClaimEvidence = {
           </span>
         </div>`;
     }
-    if (status !== 'delivered' || order.return_request_status) return '';
+    // A return refused as "matches its description" still leaves the free
+    // replacement for a faulty or wrong copy open.
+    const refusedReturn = order.return_request_status === 'rejected';
+    if (status !== 'delivered' || (order.return_request_status && !refusedReturn)) return '';
     // A free replacement is itself not replaced again from here.
     if (isReplacementOrderClient(order)) return '';
 
@@ -2422,7 +2428,7 @@ window.IACClaimEvidence = {
     // Paid for on an earlier order, so this row has nothing to refund
     // (request-return refuses it): a person helps instead. Replacing works.
     const freeCopy = isFreeCopyClient(order);
-    const returnNote = freeCopy ? ' (please raise a support ticket)' : allNoRet ? ' (not available — stock clearance sale)' : closedNote;
+    const returnNote = refusedReturn ? ' (not accepted for this order)' : freeCopy ? ' (please raise a support ticket)' : allNoRet ? ' (not available — stock clearance sale)' : closedNote;
     // Books not replaced either (server: no_replacement_titles, e.g. Belonging).
     const noRepl = new Set(Array.isArray(order.no_replacement_titles) ? order.no_replacement_titles : []);
     const allNoRepl = lineItems.every(it => noRepl.has(it.title));
@@ -2434,14 +2440,14 @@ window.IACClaimEvidence = {
       <div id="miss-wrap-${escJs(order.id)}" data-cod-upi="${escHtmlAttr(missUpiFieldHtml(order) ? '1' : '')}" style="margin-top:0.9rem;padding-top:0.9rem;border-top:1px solid rgba(201,168,76,0.08);">
         <div style="font-size:0.6rem;letter-spacing:0.16em;text-transform:uppercase;color:#c9a84c;margin-bottom:0.4rem;">↩ Return or replace</div>
         <div style="font-size:0.62rem;color:#a09080;line-height:1.5;margin-bottom:0.6rem;">
-          Return any book within 7 days of delivery for a full refund — we collect it from you${freeCopy ? '. This parcel was paid for on an earlier order, so <a href="/support/?order=' + encodeURIComponent(oid) + '" style="color:#c9a84c;">raise a support ticket</a> to return a book from it' : ' (Cash on Delivery orders are refunded as store credit)'}. A defective, misprinted, wrong or missing book is replaced free of charge.
+          Return any book within 7 days of delivery for a full refund — we collect it from you${freeCopy ? '. This parcel was paid for on an earlier order, so <a href="/support/?order=' + encodeURIComponent(oid) + '" style="color:#c9a84c;">raise a support ticket</a> to return a book from it' : ' (Cash on Delivery orders are refunded as store credit)'}. We can\'t accept a return because you expected another format or language than the product page states. A defective, misprinted, wrong or missing book is replaced free of charge.
           ${win.eligible ? `<span style="color:#7a6330;">${win.daysLeft} day${win.daysLeft === 1 ? '' : 's'} left to return or replace.</span>` : ''}
         </div>
         ${noRepl.size ? `<div style="font-size:0.62rem;color:#e8a030;line-height:1.5;margin-bottom:0.6rem;">🏷️ No returns or replacements — ${escHtml([...noRepl].join(', '))}.</div>` : ''}
         ${[...noRet].some(t => !noRepl.has(t)) ? `<div style="font-size:0.62rem;color:#e8a030;line-height:1.5;margin-bottom:0.6rem;">🏷️ Stock clearance sale: no returns, only replacements — ${escHtml([...noRet].filter(t => !noRepl.has(t)).join(', '))}.</div>` : ''}
         <select class="repl-reason" onchange="iacReplReasonChanged(this)" style="${field}font-size:0.76rem;padding:0.6rem 0.7rem;margin-bottom:0.6rem;">
           <option value="">Choose what you need…</option>
-          <option value="return"${win.eligible && !allNoRet && !freeCopy ? '' : ' disabled'}>Return for a refund${returnNote}</option>
+          <option value="return"${win.eligible && !allNoRet && !freeCopy && !refusedReturn ? '' : ' disabled'}>Return for a refund${returnNote}</option>
           <option value="defective"${win.eligible && !allNoRepl ? '' : ' disabled'}>Defective book / misprint${replNote}</option>
           <option value="wrong_book"${win.eligible && !allNoRepl ? '' : ' disabled'}>Wrong book received${replNote}</option>
           <option value="missing"${allNoRepl ? ' disabled' : ''}>Book missing from the parcel${allNoRepl ? ' (not available for this book)' : ''}</option>

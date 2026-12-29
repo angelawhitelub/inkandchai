@@ -287,3 +287,36 @@ test('the ₹50 store-credit bonus ended on 30 Oct 2026: a COD return now gets e
   assert.equal((await handleReturnAwbDelivered(fakeDb(state), 'AWB9')).provider, 'wallet');
   assert.equal(state.scratch_cards[0].value_paise, 30000, 'credit = what was paid');
 });
+
+test('a return refused as "matches its description": kept with the reason, no pickup, no refund, no cashback change', async () => {
+  const realFetch = global.fetch, key = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = 'test';
+  const calls = [];
+  global.fetch = async (url) => {
+    calls.push(String(url));
+    return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: JSON.stringify({ kind: 'expected_other', topic: 'binding', wanted: 'hardcover' }) } }] }) };
+  };
+  try {
+    const o = order({ created_at: '2027-01-02T10:00:00Z' });
+    o.cart_items = o.cart_items.slice(0, 1).map((i) => ({ ...i, slug: 'blue-river' }));
+    state = { orders: [o], custom_products: [{ slug: 'blue-river', title: o.cart_items[0].title, format: 'Paperback', language: '' }],
+      scratch_cards: [{ id: 'c1', code: 'SCRATCH-CB-TEST', source_order_id: o.razorpay_order_id, status: 'scratched', value_paise: 2000 }] };
+    const body = { order_id: o.id, items: [{ title: o.cart_items[0].title, qty: 1 }], reason: 'I assumed it was a hardcover' };
+    const res = await call(body), out = JSON.parse(res.body);
+    assert.equal(res.statusCode, 409);
+    assert.equal(out.code, 'matches_description');
+    assert.match(out.error, /Format: Paperback/);
+    const row = state.return_requests[0];
+    assert.equal(row.status, 'rejected');
+    assert.equal(row.refund_amount_paise, 0);
+    assert.match(row.reason, /^I assumed it was a hardcover \[Not accepted: /);
+    assert.equal(state.scratch_cards[0].status, 'scratched');
+    assert.ok(calls.every((u) => u.includes('api.openai.com')), 'no pickup is booked');
+    assert.equal(sent.email.length, 1);
+    assert.match(sent.email[0].subject, /not accepted/);
+    const again = await call({ ...body, reason: 'Returned within 7 days' });
+    assert.equal(again.statusCode, 409);
+    assert.match(JSON.parse(again.body).error, /could not accept it: the product matches its description/);
+    assert.equal(state.return_requests.length, 1);
+  } finally { global.fetch = realFetch; if (key === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = key; }
+});

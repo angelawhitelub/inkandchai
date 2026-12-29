@@ -4,7 +4,7 @@ const { richText, plainText } = require('./utils/rich-text');
 const { applySiteTheme } = require('./utils/site-theme');
 const { withBadgeTag, selectTolerant } = require('./utils/publisher-sourced');
 const { parseReleaseDate, releaseScriptTags } = require('./utils/release-date');
-const { bookDetailRows, schemaBookDetails, SCHEMA_BOOK_FORMATS, SCHEMA_LANGUAGES } = require('./utils/book-details');
+const { bookDetailRows, bookLanguageLabel, schemaBookDetails, SCHEMA_BOOK_FORMATS, SCHEMA_LANGUAGES } = require('./utils/book-details');
 const { fetchSettings } = require('./utils/product-settings');
 const { displayTitle, knownAuthor } = require('./utils/listing-title');
 
@@ -21,7 +21,7 @@ function bookFormat(product) {
 }
 
 function bookLanguage(product) {
-  return String((product && product.language) || '').trim() || 'English';
+  return bookLanguageLabel(product);
 }
 
 // "Other details" — page count, trim size, weight, edition, publication date,

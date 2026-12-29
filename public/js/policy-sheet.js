@@ -90,6 +90,8 @@
       '<p>Return any book within <strong>7 days</strong> of delivery for a full refund: sign in, open <strong>My Orders</strong>, ' +
       'choose <strong>Return or replace</strong> → <strong>Return for a refund</strong> and pick the book(s). We collect it from you, ' +
       'and refund you when it reaches us: paid online, to your original payment method; Cash on Delivery and Partial COD, as Ink &amp; Chai store credit only.</p>' +
+      '<p>Please check the <strong>format</strong> (paperback or hardcover) and <strong>language</strong> on the product page before you order. ' +
+      'We can\u2019t accept a return because you expected something else than the page states.</p>' +
       '<p>We also replace, free of charge, any book that arrived <strong>defective or misprinted</strong>, the <strong>wrong book</strong>, ' +
       'or a book <strong>missing</strong> from the parcel — from My Orders or Track Order, within <strong>7 days</strong> of delivery.</p>' +
 

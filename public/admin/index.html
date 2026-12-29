@@ -26098,6 +26098,9 @@ function renderReturns() {
     const canCancel  = !['rejected', 'cancelled'].includes(r.status) && !r.return_delivered_at && !r.refunded_at
       && !['refunding', 'refunded', 'completed', 'wallet_issued', 'manual_refund_pending'].includes(r.refund_status);
 
+    // Not accepted because the book is what its page says (utils/return-description).
+    const canRejectDesc = canCancel && ['pending', 'approved', 'pushed_to_nimbus', 'pickup_scheduled'].includes(r.status);
+
     return `<tr>
       <td data-label="Date" style="white-space:nowrap;font-size:0.72rem;">${date}</td>
       <td data-label="Order" data-card-head style="font-size:0.75rem;color:var(--gold-dim);">${r.order_display_id||r.order_id||'—'}</td>
@@ -26117,6 +26120,7 @@ function renderReturns() {
           ${canPickup ? `<button class="btn-green" style="font-size:0.6rem;padding:0.35rem 0.8rem;" onclick="pushSingleReturnNoAwb('${r.id}',this)" title="Push ONLY this return into the NimbusPost panel as a New reverse order — no courier, no AWB. Assign the reverse AWB later inside NimbusPost by hitting Ship.">⬆ Push to NP (No AWB)</button>` : ''}
           ${canPickup ? `<button class="btn-outline" style="font-size:0.6rem;padding:0.35rem 0.8rem;" onclick="processReturn('${r.id}',this)" title="Auto-book a reverse pickup via NimbusPost">🚚 Auto Pickup (NimbusPost)</button>` : ''}
           ${canPickup ? `<button class="btn-outline" style="font-size:0.6rem;padding:0.35rem 0.8rem;" onclick="processReturnXb('${r.id}',this)" title="Book a reverse pickup directly with XpressBees (Express Reverse) — AWB + auto-pickup from the customer's address to the Delhi office">🐝 Auto Pickup (XpressBees)</button>` : ''}
+          ${canRejectDesc ? `<button class="btn-danger" style="font-size:0.6rem;padding:0.35rem 0.8rem;" onclick="rejectReturnDescription('${r.id}',this)" title="Reject this return because the book matches its product page. Shows you the message first; the customer is emailed the reason.">✗ Reject: matches description</button>` : ''}
           ${canCancel ? `<button class="btn-danger" style="font-size:0.6rem;padding:0.35rem 0.8rem;" onclick="cancelReturnAdmin('${r.id}',this)" title="Cancel this return: voids the pickup with the courier if it has not been collected, and stops the refund">✕ Cancel return</button>` : ''}
         </div>
         ${canTrack ? `<div style="display:flex;gap:0.3rem;flex-wrap:wrap;align-items:center;margin-top:0.45rem;padding-top:0.45rem;border-top:1px dashed var(--border);">
@@ -26440,6 +26444,28 @@ async function rejectReturn(returnId, btn) {
     alert('Error: ' + e.message);
     if (btn) { btn.disabled = false; btn.textContent = '✗ Reject'; }
   }
+}
+
+// Shows what the customer will be told, then rejects and emails them.
+async function rejectReturnDescription(id, btn) {
+  const label = btn ? btn.textContent : '';
+  const call = (extra) => _returnCall({ return_request_id: id, action: 'reject_description', ...extra }, btn);
+  try {
+    const p = await call({ dry_run: true });
+    const lines = ['Reject this return?', '', 'The customer is emailed:', '"' + p.message + '"', '',
+      p.fits ? 'The check agrees: the product page says ' + p.page_says.join('; ') + '.' : 'The check could NOT confirm this from the reason and the product page. Reject only if you have read the page yourself.'];
+    if (p.bought_before_rule) lines.push('', 'Bought before 30 Dec 2026, when the policy page still promised returns for any reason.');
+    lines.push('', 'No pickup, refund or store credit will be made.');
+    if (confirm(lines.join('\n'))) {
+      const d = await call({ dry_run: false }).catch((e) => {
+        if (e.canForce && confirm(e.message + '\n\nReject it on our side anyway?')) return call({ dry_run: false, force: true });
+        throw e;
+      });
+      alert('✅ Return rejected.' + (d.emailed ? ' The customer has been emailed.' : ' The email could NOT be sent: tell the customer yourself.'));
+      await fetchReturnRequests();
+    }
+  } catch (e) { alert('Not rejected: ' + e.message); }
+  if (btn) { btn.disabled = false; btn.textContent = label; }
 }
 
 // ══════════════════════════════════════════════════════════════════════════════

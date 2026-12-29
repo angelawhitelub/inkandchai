@@ -366,6 +366,34 @@ exports.handler = async (event) => {
       return { statusCode: 400, headers: CORS, body: JSON.stringify({ error: 'This return was cancelled.' }) };
     }
 
+    // "The product matches its description" (utils/return-description). A dry
+    // run only says what the check finds; the real one closes the return, takes
+    // a booked pickup off the courier first, and tells the customer why.
+    if (action === 'reject_description') {
+      const RD = require('./utils/return-description');
+      if (ret.status === 'rejected') return { statusCode: 409, headers: CORS, body: JSON.stringify({ error: 'This return is already rejected.' }) };
+      if (ret.return_delivered_at || ret.refunded_at || ['refunding', 'refunded', 'completed', 'wallet_issued', 'manual_refund_pending'].includes(ret.refund_status)) {
+        return { statusCode: 409, headers: CORS, body: JSON.stringify({ error: 'The books are already back or the refund has been made, so this return cannot be rejected.' }) };
+      }
+      const { data: ord } = await supabase.from('orders').select('*').eq('id', ret.order_id).maybeSingle();
+      const found = ord ? await RD.check(supabase, { order: ord, items: ret.items, reason: ret.reason }, { anyDate: true }) : null;
+      // Language lines were wrong on some pages until 30 Dec 2026: never quote
+      // one to a customer who bought before that.
+      const old = !(Date.parse(ord && ord.created_at) >= Date.parse(RD.SINCE));
+      const says = (found ? found.says : []).filter((s) => !(old && /^Language:/.test(s)));
+      if (body.dry_run !== false) {
+        return { statusCode: 200, headers: CORS, body: JSON.stringify({ success: true, dry_run: true, fits: !!found, page_says: found ? found.says : [], quoted: says, bought_before_rule: old, message: RD.refusalText(says) }) };
+      }
+      if (ret.awb || ['pickup_scheduled', 'pushed_to_nimbus'].includes(ret.status)) {
+        const out = await cancelReturn(supabase, ret, { force: body.force === true });
+        if (!out.ok) return { statusCode: out.http, headers: CORS, body: JSON.stringify({ error: out.message, can_force: out.can_force }) };
+      }
+      const { error: rejErr } = await supabase.from('return_requests').update({ status: 'rejected', reason: RD.noteFor(ret.reason, says) }).eq('id', ret.id);
+      if (rejErr) throw rejErr;
+      const mail = await RD.notifyRefused(ret, says);
+      return { statusCode: 200, headers: CORS, body: JSON.stringify({ success: true, status: 'rejected', message: RD.refusalText(says), emailed: mail.ok }) };
+    }
+
     // Handle status updates (approve/reject without creating pickup)
     if (action === 'reject') {
       await supabase.from('return_requests').update({ status: 'rejected' }).eq('id', return_request_id);

@@ -71,6 +71,29 @@ function schemaBookDetails(product) {
   };
 }
 
+/**
+ * The Language row. An edition whose title names its language keeps it even when
+ * the box is empty or says English: Peer e Kamil in Roman English showed
+ * "Language: English", and customers sent it back wanting English (29 Dec 2026).
+ */
+const EDITION_LANG = 'hindi|urdu|tamil|telugu|marathi|bengali|malayalam|kannada|gujarati|punjabi';
+function bookLanguageLabel(product, fallback = 'English') {
+  const set = text(product && product.language);
+  if (set && !/^english$/i.test(set)) return set;
+  const title = text(product && product.title);
+  if (/\broman[\s-]*(?:english|urdu|hindi)\b|\bhinglish\b/i.test(title)) {
+    return 'Roman English (Urdu/Hindi written in English letters, not an English translation)';
+  }
+  const m = title.match(new RegExp(`\\((${EDITION_LANG})\\)|\\b(${EDITION_LANG}) (?:edition|version|translation)\\b|\\bin (${EDITION_LANG})\\b|^(urdu|hindi) (?=\\S)`, 'i'));
+  // "… Hindi Combo of 2": the whole set is in it. Any other set may be mixed.
+  const set2 = title.match(new RegExp(`\\b(${EDITION_LANG}) (?:edition )?(?:books )?combo\\b`, 'i'));
+  if ((set2 && !/\benglish\b/i.test(title)) || (m && !/\benglish\b|\blearn\b|\bdictionary\b|\bgrammar\b|\bcombo\b|\+/i.test(title))) {
+    const l = (set2 ? set2[1] : m[1] || m[2] || m[3] || m[4]).toLowerCase();
+    return l[0].toUpperCase() + l.slice(1);
+  }
+  return set || fallback;
+}
+
 // schema.org values for the Format / Language boxes (shared by the custom
 // product page and the Worker's catalogue-page rewrite).
 // schema.org has a fixed vocabulary of bookFormat values; anything outside it
@@ -93,6 +116,6 @@ const SCHEMA_LANGUAGES = {
 };
 
 module.exports = {
-  bookDetailRows, schemaBookDetails, weightText, schemaDatePublished, count,
+  bookDetailRows, bookLanguageLabel, schemaBookDetails, weightText, schemaDatePublished, count,
   SCHEMA_BOOK_FORMATS, SCHEMA_LANGUAGES,
 };

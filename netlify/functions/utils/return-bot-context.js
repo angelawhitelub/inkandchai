@@ -59,7 +59,12 @@ function statusLine(ret) {
     case 'approved': return 'Return approved. The reverse pickup has not been booked yet; our team books it and the customer gets the courier and tracking ID on WhatsApp.';
     case 'pushed_to_nimbus': return 'Return approved and sent to our courier partner. The pickup tracking ID has not been assigned yet.';
     case 'pickup_scheduled': return 'Reverse pickup booked with the courier.';
-    case 'rejected': return 'Return request was declined by our team.';
+    case 'rejected': {
+      const why = require('./return-description').noteOf(ret.reason);
+      return why
+        ? `Return request was NOT ACCEPTED: ${why}. No pickup, refund or store credit is due on it. A damaged, misprinted or wrong copy can still be replaced free within 7 days of delivery.`
+        : 'Return request was declined by our team.';
+    }
     case 'cancelled': return 'This return was CANCELLED. The pickup is off, the customer keeps the books, and no refund or store credit is due on it.';
     default: return `Return status: ${ret.status || 'unknown'}.`;
   }

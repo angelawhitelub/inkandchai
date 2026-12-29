@@ -33,6 +33,8 @@ function returnView(r) {
     tracking_stage: r.tracking_status || '',
     received_at: r.return_delivered_at || null,
     requested_at: r.created_at || null,
+    // Why it was not accepted ('' unless it was refused as "matches its description").
+    not_accepted: r.status === 'rejected' ? require('./utils/return-description').noteOf(r.reason) : '',
   };
 }
 
