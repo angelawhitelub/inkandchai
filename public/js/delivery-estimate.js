@@ -145,7 +145,7 @@
     var body = to
       ? '<div ' + line + '>\uD83C\uDF0D Delivering to <strong style="color:inherit;font-weight:700">' + esc(to) + '</strong></div>'
         + '<div ' + soft + '>Usually arrives in <strong style="color:inherit">' + esc(shipInfo.days) + '</strong> after it ships. Shipping is added at checkout.</div>'
-        + '<div ' + soft + '>Pay online by card or UPI (no cash on delivery abroad).</div>'
+        + '<div ' + soft + '>International cards: choose <strong style="color:inherit">Razorpay</strong> at checkout (no cash on delivery abroad).</div>'
         + '<div class="eta-head" style="margin-top:10px">' + shipInfo.refund + '-day refund</div>'
         + '<div ' + soft + '>Not delivered within <strong style="color:inherit">' + shipInfo.refund + ' days of dispatch</strong>? We refund everything you paid, books and shipping. '
         +   '<a href="/refund-policy/#international" style="color:inherit;text-decoration:underline">How it works</a></div>'

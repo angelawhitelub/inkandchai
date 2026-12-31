@@ -722,6 +722,10 @@ async function withWeeklyOverridePrice(response) {
 const SHIP_NOTE_HTML = '<div class="ship-free-note" data-ship-note style="margin:0.7rem 0 0.3rem;padding:0.6rem 0.75rem;border:1px solid rgba(47,110,55,0.35);border-left-width:3px;background:rgba(109,191,109,0.10);font-size:0.8rem;line-height:1.5;color:var(--cream);">'
   + '🚚 <strong>Free delivery across India above ₹200 when you pay online</strong> (UPI, card or net banking).'
   + '<div style="font-size:0.72rem;opacity:0.8;">₹40 delivery on online orders up to ₹200 and on Cash on Delivery below ₹499.</div></div>';
+// Under it on every product page (owner, 31 Dec 2026): foreign cards go through
+// Razorpay. Not shown while Razorpay is switched off. Checkout says it too.
+const INTL_CARD_HTML = '<div class="ic-intl-card" data-ship-note style="margin:10px 0 0;padding:.6rem .75rem;border:1px solid rgba(201,168,76,.45);border-left-width:3px;font-size:13px;line-height:1.5;color:inherit;">'
+  + '💳 <strong>Paying with an international card?</strong> Please choose <strong>Razorpay</strong> at checkout.</div>';
 const PROMO_HTML = '🚚 <strong>Free delivery on prepaid orders above ₹200</strong> · COD available';
 // 872 admin-added books saved "Free shipping above ₹499" in their search summary.
 const OLD_META_SHIPPING = /Free shipping (?:above|on orders above) ₹\s?\d+\+?/gi;
@@ -798,7 +802,7 @@ function withShippingCopy(response) {
         if (now !== was) el.setAttribute('content', now);
       },
     })
-    .on('div.trust', { element(el) { if (!noted) { el.after(SHIP_NOTE_HTML, { html: true }); noted = true; } } })
+    .on('div.trust', { element(el) { if (!noted) { el.after(SHIP_NOTE_HTML + (intlUtil.razorpayOn() ? INTL_CARD_HTML : ''), { html: true }); noted = true; } } })
     .on('main.wrap > section:not(.cover)', {
       element(el) {
         if (infoOpen || readOpen) return;

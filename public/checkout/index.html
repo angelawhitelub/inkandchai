@@ -134,6 +134,7 @@ input:disabled{background:var(--bg2);color:var(--gold-dim);cursor:not-allowed;}
 #addrDoneText{font-size:.86rem;line-height:1.55;color:var(--cream)}
 #addrDoneText .ad-sub{color:var(--cream-dim);font-size:.8rem}
 .cod-gate-note{margin:1.1rem 0 .2rem;padding:.8rem .95rem;border:1px solid rgba(201,168,76,.45);border-radius:14px;background:rgba(201,168,76,.07);font-size:.8rem;line-height:1.55;color:var(--cream)}
+.intl-card-note{margin:.1rem 0 1rem;font-size:.8rem;line-height:1.5;text-align:center;color:var(--cream)}
 .cod-gate-note a{color:var(--gold);text-decoration:underline;cursor:pointer}
 .btn-cod{width:100%;font-family:'Inter',sans-serif;font-size:0.65rem;letter-spacing:0.2em;text-transform:uppercase;padding:1rem;background:transparent;color:var(--cream);border:1px solid rgba(201,168,76,0.35);cursor:pointer;font-weight:400;transition:all 0.25s;line-height:1.4;white-space:normal;overflow-wrap:anywhere;}
 .btn-cod:hover{border-color:var(--gold);color:var(--gold);}
@@ -708,6 +709,9 @@ gtag('config', 'G-ZPZDFWMDP6');
           </label>
         </div>
 
+        <!-- Owner, 31 Dec 2026. Also on every product page (worker/index.js INTL_CARD_HTML). -->
+        <div id="intlCardNote" class="intl-card-note">💳 Paying with an <strong>international card</strong>? Please choose <strong>Razorpay</strong>.</div>
+
         <!-- What paying online saves: delivery + COD handling fee (applyPrepaidSavingUi). -->
         <div id="prepaidSave" class="prepaid-save" role="status" style="display:none;"></div>
         <button class="btn-pay" id="btnPayNow" onclick="submitOrder('online')">
@@ -1109,6 +1113,7 @@ function applyCountryUi() {
   const hide = (el, h) => { if (el) el.style.display = h ? 'none' : ''; };
   hide(document.querySelector('.pay-method[data-method="phonepe"]'), intl);
   hide(document.getElementById('payCashfree'), intl || !_cashfreeOn);
+  hide(document.getElementById('intlCardNote'), intl);   // abroad Razorpay is the only one shown
   ['btnPartial', 'partialNote', 'btnCOD', 'codNote', 'payLaterSlot'].forEach(id => hide(document.getElementById(id), intl));
   const note = document.getElementById('intlNote');
   if (note) {
@@ -2357,6 +2362,7 @@ fetch('/.netlify/functions/cashfree-create-order').then(r => (r.ok ? r.json() : 
   if (d.razorpay === false) {
     if (selectedPayMethod() === 'razorpay') tickPayMethod('phonepe');
     document.querySelector('.pay-method[data-method="razorpay"]')?.remove();
+    document.getElementById('intlCardNote')?.remove();
   }
   const el = document.getElementById('payCashfree');
   if (!el || !_cashfreeOn) return;

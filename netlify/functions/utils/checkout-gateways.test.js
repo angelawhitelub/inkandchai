@@ -117,3 +117,12 @@ test('a state or postcode from another country is noticed (order RSOFJ: Texas se
   }
   assert.ok(html.includes('if (!askCountry(code, state, postal)) return null;'));
 });
+
+test('international cards: "choose Razorpay" on every product page and at checkout', () => {
+  const w = read('worker/index.js');
+  assert.match(w, /Paying with an international card\?<\/strong> Please choose <strong>Razorpay<\/strong> at checkout\./);
+  assert.ok(w.includes("el.after(SHIP_NOTE_HTML + (intlUtil.razorpayOn() ? INTL_CARD_HTML : ''), { html: true });"));
+  const html = read('public/checkout/index.html');
+  assert.ok(html.indexOf('data-method="razorpay"') < html.indexOf('id="intlCardNote"') && html.indexOf('id="intlCardNote"') < html.indexOf('id="btnPayNow"'));
+  assert.match(html, /getElementById\('intlCardNote'\)\?\.remove\(\)/);   // Razorpay off: no instruction either
+});
