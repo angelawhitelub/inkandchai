@@ -1012,9 +1012,55 @@ function applyDialCode() {
   if (!c || !phone || !pin || !pin.value.trim()) return;
   const raw = String(phone.value || '').trim();
   if (raw.startsWith('+')) return;
-  if (!raw) { phone.value = '+' + c.dial + ' '; return; }
-  const full = intlPhone(c.dial, raw);
-  if (full) phone.value = '+' + c.dial + ' ' + full.slice(1 + c.dial.length);
+  const full = raw ? intlPhone(c.dial, raw) : '';
+  if (raw && !full) return;
+  phone.value = '+' + c.dial + ' ' + full.slice(1 + c.dial.length);
+  _dialPut = { typed: raw, shown: phone.value };
+}
+let _dialPut = null;   // the calling code we added, and the number as it was typed
+// The country changed: a code we added goes, so the new country's can come.
+function undoDialCode() {
+  const phone = document.getElementById('ch-phone');
+  if (_dialPut && phone && phone.value.trim() === _dialPut.shown.trim()) phone.value = _dialPut.typed;
+  _dialPut = null;
+}
+// Order RSOFJ, 14 Dec 2026: a Texas address was saved as United Arab Emirates and
+// the parcel went there. So a state, emirate or postcode that belongs to another
+// country is asked about once (askCountry). Exact names only: a street or a city
+// called Texas says nothing.
+const COUNTRY_PLACES = {
+  US: 'alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|florida|georgia|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|massachusetts|michigan|minnesota|mississippi|missouri|montana|nebraska|nevada|new hampshire|new jersey|new mexico|new york|north carolina|north dakota|ohio|oklahoma|oregon|pennsylvania|rhode island|south carolina|south dakota|tennessee|texas|utah|vermont|virginia|washington|west virginia|wisconsin|wyoming|usa|united states',
+  CA: 'alberta|british columbia|manitoba|new brunswick|newfoundland and labrador|nova scotia|ontario|prince edward island|quebec|saskatchewan|canada',
+  AU: 'new south wales|queensland|south australia|tasmania|victoria|western australia|northern territory|australian capital territory|australia',
+  GB: 'england|scotland|wales|northern ireland|united kingdom|uk',
+  AE: 'dubai|abu dhabi|sharjah|ajman|fujairah|ras al khaimah|umm al quwain|uae|united arab emirates',
+  IN: 'andhra pradesh|assam|bihar|chhattisgarh|delhi|new delhi|goa|gujarat|haryana|himachal pradesh|jammu and kashmir|jharkhand|karnataka|kerala|madhya pradesh|maharashtra|manipur|meghalaya|mizoram|nagaland|odisha|rajasthan|sikkim|tamil nadu|telangana|tripura|uttar pradesh|uttarakhand|west bengal|india',
+};
+const US_STATE_CODES = 'AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC';
+/** The country this state / postcode belongs to when it is not the one chosen: { code, saw }, or null. */
+function otherCountry(code, state, postal) {
+  const s = String(state || '').trim().toLowerCase().replace(/\s+/g, ' ').replace(/\.$/, '');
+  const p = String(postal || '').trim().toUpperCase();
+  const is = (list, v) => new RegExp('^(?:' + list + ')$', 'i').test(v);
+  const own = COUNTRY_PLACES[code];
+  if (s && !(own && is(own, s)) && !(code === 'GE' && s === 'georgia')) {
+    for (const c of Object.keys(COUNTRY_PLACES)) if (c !== code && is(COUNTRY_PLACES[c], s)) return { code: c, saw: String(state).trim() };
+  }
+  if (code !== 'US' && /^\d{5}(-\d{4})?$/.test(p) && is(US_STATE_CODES, s)) return { code: 'US', saw: `${String(state).trim()} ${p}` };
+  const byPostcode = postalCountry(p);
+  return byPostcode && byPostcode !== code ? { code: byPostcode, saw: p } : null;
+}
+let _countryKept = '';   // "no, my country is right", for this state and postcode
+/** false = the country was changed, so shipping has to be looked at again. */
+function askCountry(code, state, postal) {
+  const other = otherCountry(code, state, postal);
+  const key = [code, state, postal].join('|');
+  if (!other || _countryKept === key) return true;
+  const name = (c) => (c === 'IN' ? 'India' : INTL_COUNTRIES[c].name);
+  if (!confirm(`"${other.saw}" is in ${name(other.code)}, but "Deliver to country" says ${name(code)}.\n\nPress OK to deliver to ${name(other.code)}, or Cancel to keep ${name(code)}.`)) { _countryKept = key; return true; }
+  setCountry(other.code);
+  document.getElementById('ch-country')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  return false;
 }
 function setCountry(code) {
   const sel = document.getElementById('ch-country');
@@ -1025,6 +1071,7 @@ function onCountryChange() {
   const wasBlocked = _intlBlocked;   // a book not sold to the country chosen before
   _intlBlocked = false;
   _intlQuoteWant = '';
+  undoDialCode();
   const c = INTL_COUNTRIES[shipCountryCode()];
   const pin = document.getElementById('ch-pin');
   const pinLabel = document.getElementById('ch-pin-label');
@@ -2173,6 +2220,7 @@ function collectAddr() {
     if (!city)           { return failField('ch-city', 'Please enter your city.'); }
     const postal = get('ch-pin').replace(/[^A-Za-z0-9 -]/g, '').trim().toUpperCase();
     if (c.postal && postal.length < 3) { return failField('ch-pin', `Please enter your ${c.postal.toLowerCase()}.`); }
+    if (!askCountry(code, state, postal)) return null;
     return {
       name, phone: intlTel, email,
       // Ends with the country's name: that is how every server path tells an

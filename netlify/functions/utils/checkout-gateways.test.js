@@ -99,3 +99,21 @@ test('the bots tell customers abroad to order on the website and pay by Razorpay
     assert.match(s, /NO PhonePe or Cashfree for international orders/, f);
   }
 });
+
+test('a state or postcode from another country is noticed (order RSOFJ: Texas sent to the UAE)', () => {
+  const html = read('public/checkout/index.html');
+  const cut = (a, b) => { const i = html.indexOf(a), j = html.indexOf(b, i); assert.ok(i > 0 && j > i, a); return html.slice(i, j); };
+  const other = new Function(cut('const COUNTRY_PLACES = {', "let _countryKept = ''") + cut('function postalCountry(raw)', 'let _postalSwitchedFor') + 'return otherCountry;')();
+  const to = (...a) => (other(...a) || {}).code || null;
+  assert.deepEqual(other('AE', 'Texas', '77450'), { code: 'US', saw: 'Texas' });
+  assert.equal(to('AE', 'TX', '77450'), 'US');
+  assert.equal(to('US', 'Dubai', ''), 'AE');
+  assert.equal(to('SG', 'Tamil Nadu', '600001'), 'IN');
+  assert.equal(to('US', '', 'SL6 4HU'), 'GB');
+  // Right as they are, or not enough to go on: never asked.
+  for (const a of [['US', 'Texas', '77450'], ['US', 'TX', '77450'], ['GB', 'England', 'OL1 2JS'], ['GB', '', 'OL1 2JS'], ['CA', 'Ontario', 'M5V 3L9'],
+    ['AE', 'Dubai', ''], ['AE', '', '00000'], ['GE', 'Georgia', '0105'], ['DE', 'Berlin', '10115'], ['SA', 'Riyadh', '11564'], ['SA', 'MA', ''], ['FR', '', '75001'], ['NP', 'Bagmati', '44600']]) {
+    assert.equal(to(...a), null, a.join(' '));
+  }
+  assert.ok(html.includes('if (!askCountry(code, state, postal)) return null;'));
+});
