@@ -104,10 +104,10 @@ exports.handler = async (event, context) => {
     return { statusCode: 400, headers: CORS, body: JSON.stringify({ error: 'Missing cart or phone' }) };
   }
 
-  // India only since 22 Dec 2026 (utils/international).
+  // International orders: Razorpay only (utils/international).
   if ((customer && customer.country && String(customer.country).toUpperCase() !== 'IN')
       || require('./utils/international').countryFromAddress(customer && customer.address)) {
-    return { statusCode: 400, headers: CORS, body: JSON.stringify({ error: require('./utils/international').CLOSED_MESSAGE, code: 'india_only' }) };
+    return { statusCode: 400, headers: CORS, body: JSON.stringify(require('./utils/international').notHere('Cash on Delivery is')) };
   }
 
   // Exactly 10 digits (utils/indian-mobile); +91 / 0 prefixes are stripped.

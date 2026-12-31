@@ -2,11 +2,10 @@
 /**
  * International delivery (owner, 4 Dec 2026).
  *
- * NEW ORDERS OFF since 22 Dec 2026 (owner: "disable international deliveries"):
- * accepting() is false, so checkout, the quote, the bots and the book pages say
- * India only. The rest stays for orders already placed (admin-intl-ship,
- * booking-guard, tracking). INTERNATIONAL_ORDERS=on reopens the server side; the
- * checkout country picker would have to be put back as well (git: 69e1c9af36).
+ * Closed 22-31 Dec 2026, open again since 31 Dec (owner: "restore razorpay and
+ * international payments"). To close it: INTERNATIONAL_ORDERS = "off" in
+ * wrangler.toml and deploy; checkout hides the country picker, and the quote, the
+ * order functions and the bots say India only. The policy pages are edited by hand.
  *
  *   - Countries: worldwide since 18 Dec 2026 (owner), utils/intl-rates: every country
  *     with an India Post rate, 150 of them; it was 12. Checkout offers only these.
@@ -32,8 +31,14 @@
  * scripts/build-intl-countries.js; a test keeps the two in step.
  */
 
-const accepting = () => String(process.env.INTERNATIONAL_ORDERS || '').toLowerCase() === 'on';
+// Razorpay is the only gateway for these orders, so without it they are closed too.
+const razorpayOn = () => String(process.env.RAZORPAY_CHECKOUT || '').toLowerCase() !== 'off';
+const accepting = () => razorpayOn() && String(process.env.INTERNATIONAL_ORDERS || '').toLowerCase() !== 'off';
 const CLOSED_MESSAGE = 'We currently deliver within India only. Please enter an address in India.';
+/** What an order function that is not Razorpay answers for an address abroad. */
+const notHere = (what) => (accepting()
+  ? { error: `International orders are paid online with Razorpay (cards accepted worldwide). ${what} only for addresses in India.`, code: 'international_razorpay_only' }
+  : { error: CLOSED_MESSAGE, code: 'india_only' });
 
 const SLAB_GRAMS = 660;          // one book's worth, packed: the bots' "about" figure
 const HANDLING_FEE = 500;        // owner's amount on top of India Post, never shown on its own
@@ -202,7 +207,7 @@ async function quoteShipping(supabase, cart, code) {
 const BOT_FIGURES = [...FIRST_12, 'DE', 'FR', 'NL', 'IE', 'ES', 'SE', 'CH', 'NZ', 'MY', 'JP', 'TH', 'BD', 'LK', 'MV', 'ZA', 'KE', 'MU'];
 function botWhere() {
   if (!accepting()) {
-    return `- We deliver within INDIA ONLY. International delivery is closed since 22 Dec 2026: if someone asks for delivery to any other country, say politely that we currently deliver within India only. Never quote international shipping, never promise a date it will reopen, and never call submit_order_request for an address outside India. Someone living abroad can still order for an address in India.
+    return `- We deliver within INDIA ONLY. International delivery is closed for now: if someone asks for delivery to any other country, say politely that we currently deliver within India only. Never quote international shipping, never promise a date it will reopen, and never call submit_order_request for an address outside India. Someone living abroad can still order for an address in India.
 - An international order placed BEFORE that is still shipped and supported as promised (booked by hand; tracking is sent by WhatsApp and email; refund in full if not delivered within 30 days of dispatch, 45 for some countries). Any change, cancellation, return or problem on one: hand it to an agent (end with [ESCALATE]).`;
   }
   return `- We deliver WORLDWIDE, to ${COUNTRIES.length} countries: checkout lists them under "Deliver to country". We do NOT deliver to Pakistan or Italy. If a country is missing from the checkout list, say politely that we do not deliver there yet.`;
@@ -237,7 +242,7 @@ function intlPhone(dial, raw) {
 }
 
 module.exports = {
-  accepting, CLOSED_MESSAGE,
+  accepting, razorpayOn, CLOSED_MESSAGE, notHere,
   COUNTRIES, NOT_SERVED, FIRST_12, promise, SLAB_GRAMS, HANDLING_FEE, ITPS, DEFAULT_BOOK_GRAMS, PACKING_GRAMS,
   countryByCode, countryFromAddress, shipCountry, isInternational,
   botWhere, botFigures, internationalShipping, feeForWeight, itpsCost, itpsCostSplit, checkoutShippingTable, intlPhone,

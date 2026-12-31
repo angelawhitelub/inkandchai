@@ -111,16 +111,15 @@ exports.handler = async (event) => {
     return { statusCode: 400, headers: CORS, body: JSON.stringify({ error: 'Cart is required' }) };
   }
 
-  // Razorpay is off at checkout since 22 Dec 2026 (owner: "only phonepe should be
-  // there"). Every order this function makes is a Razorpay one, so a checkout page
-  // still open from before is told to refresh. verify-payment and razorpay-webhook
-  // stay: a payment already started must still become an order. RAZORPAY_CHECKOUT=on
-  // reopens this.
-  if (String(process.env.RAZORPAY_CHECKOUT || '').toLowerCase() !== 'on') {
+  // Off 22-31 Dec 2026, on again since 31 Dec (owner). RAZORPAY_CHECKOUT = "off" in
+  // wrangler.toml closes it, and with it orders from abroad; INTERNATIONAL_ORDERS =
+  // "off" closes only those. verify-payment and razorpay-webhook never close: a
+  // payment already started must still become an order.
+  {
+    const { razorpayOn, accepting, CLOSED_MESSAGE } = require('./utils/international');
     const to = String((customer && customer.country) || 'IN').trim().toUpperCase();
-    return { statusCode: 400, headers: CORS, body: JSON.stringify(to !== 'IN'
-      ? { error: require('./utils/international').CLOSED_MESSAGE, code: 'india_only' }
-      : { error: 'Please refresh this page and pay with PhonePe.', code: 'razorpay_off' }) };
+    if (to !== 'IN' && !accepting()) return { statusCode: 400, headers: CORS, body: JSON.stringify({ error: CLOSED_MESSAGE, code: 'india_only' }) };
+    if (!razorpayOn()) return { statusCode: 400, headers: CORS, body: JSON.stringify({ error: 'Razorpay is not available right now. Please pay with Cashfree or PhonePe.', code: 'razorpay_off' }) };
   }
 
   // Reject junk pincodes (123456 …) AND pincodes India Post has no record of,

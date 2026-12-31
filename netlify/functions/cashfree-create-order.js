@@ -17,7 +17,10 @@ const json = (statusCode, body) => ({ statusCode, headers: HEADERS, body: JSON.s
 
 exports.handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: HEADERS, body: '' };
-  if (event.httpMethod === 'GET') return json(200, { enabled: cf.checkoutOn() });
+  if (event.httpMethod === 'GET') {
+    const intl = require('./utils/international');
+    return json(200, { enabled: cf.checkoutOn(), razorpay: intl.razorpayOn(), international: intl.accepting() });
+  }
   let body = {};
   try { body = JSON.parse(event.body || '{}'); } catch { return json(400, { error: 'Invalid JSON' }); }
   if (body && body.probe) {

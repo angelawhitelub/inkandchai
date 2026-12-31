@@ -131,6 +131,10 @@ PHONEPE_SWEEP_MAX = "300"
 # keys (scripts/set-cashfree-keys.sh) and inkandchai.in approved under Cashfree →
 # Developers → Whitelisting. Refunds of paid orders work either way.
 CASHFREE_CHECKOUT = "on"
+# Razorpay at checkout, and orders from abroad (paid through Razorpay only). Both on
+# since 31 Dec 2026 (owner). "off" + deploy closes them; abroad also closes without Razorpay.
+RAZORPAY_CHECKOUT = "on"
+INTERNATIONAL_ORDERS = "on"
 
 # Asks customers for a full address when the courier reports an address or
 # pincode problem (utils/ndr-address-ask). Off until the owner approves the text.

@@ -118,10 +118,10 @@ test('checkout: the server price is charged, the order is saved, and only our ow
 test('switched off, checkout does not offer it and the server refuses it', async () => {
   const create = require('../cashfree-create-order').handler;
   process.env.CASHFREE_CHECKOUT = 'off'; reset();
-  assert.deepEqual(JSON.parse((await create({ httpMethod: 'GET' })).body), { enabled: false });
+  assert.deepEqual(JSON.parse((await create({ httpMethod: 'GET' })).body), { enabled: false, razorpay: true, international: true });
   assert.equal(JSON.parse((await create(post({ cart: [1], customer: {} }))).body).code, 'cashfree_off');
   process.env.CASHFREE_CHECKOUT = 'on';
-  assert.deepEqual(JSON.parse((await create({ httpMethod: 'GET' })).body), { enabled: true });
+  assert.deepEqual(JSON.parse((await create({ httpMethod: 'GET' })).body), { enabled: true, razorpay: true, international: true });
   assert.equal((await create(post({ probe: true }))).statusCode, 401);
 });
 

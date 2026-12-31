@@ -602,8 +602,26 @@ gtag('config', 'G-ZPZDFWMDP6');
       <!-- LEFT: Form -->
       <div class="form-section">
         <div id="addrStep">
-        <!-- India only (owner, 22 Dec 2026): netlify/functions/utils/international.js accepting() -->
-        <div id="indiaOnlyNote" style="font-size:.74rem;line-height:1.5;color:var(--cream-dim);margin:0 0 .9rem;">🇮🇳 We currently deliver within India only.</div>
+        <!-- International delivery (owner, 4 Dec 2026): netlify/functions/utils/international.js -->
+        <div class="form-group">
+          <label for="ch-country">Deliver to country *</label>
+          <select id="ch-country" onchange="onCountryChange()" autocomplete="country" style="width:100%;">
+            <option value="IN" selected>India</option>
+            <option value="AE">United Arab Emirates</option>
+            <option value="SA">Saudi Arabia</option>
+            <option value="QA">Qatar</option>
+            <option value="KW">Kuwait</option>
+            <option value="OM">Oman</option>
+            <option value="BH">Bahrain</option>
+            <option value="US">United States</option>
+            <option value="GB">United Kingdom</option>
+            <option value="CA">Canada</option>
+            <option value="AU">Australia</option>
+            <option value="SG">Singapore</option>
+            <option value="NP">Nepal</option>
+          </select>
+          <div id="intlNote" style="display:none;margin-top:.6rem;padding:.75rem .9rem;border:1px solid var(--border);border-radius:10px;font-size:.78rem;line-height:1.55;"></div>
+        </div>
         <div class="form-row">
           <div class="form-group" style="margin:0;">
             <label for="ch-name">Full Name *</label>
@@ -662,7 +680,7 @@ gtag('config', 'G-ZPZDFWMDP6');
         <!-- This customer's cashback: applied / waiting for delivery (applyCashbackUi). -->
         <div id="myCashbackNote" class="my-cashback" role="status" style="display:none;"></div>
 
-        <!-- Online payments: Cashfree on top and ticked while the server offers it (owner, 23 Dec 2026), then PhonePe. PhonePe stays ticked here so checkout works without Cashfree. -->
+        <!-- Online payments (owner, 31 Dec 2026): Cashfree on top and ticked while the server offers it, then PhonePe, then Razorpay. PhonePe stays ticked here so checkout works without Cashfree. An address abroad gets Razorpay only (applyCountryUi). -->
         <div class="pay-methods" role="radiogroup" aria-label="Payment method">
           <label class="pay-method" data-method="cashfree" id="payCashfree" style="display:none;">
             <input type="radio" name="payMethod" value="cashfree"/>
@@ -678,6 +696,14 @@ gtag('config', 'G-ZPZDFWMDP6');
             <div class="pay-method-body">
               <div class="pay-method-title">PhonePe <span class="pay-method-badge">Recommended</span></div>
               <div class="pay-method-sub">UPI · Cards · Wallets · NetBanking</div>
+            </div>
+          </label>
+          <label class="pay-method" data-method="razorpay">
+            <input type="radio" name="payMethod" value="razorpay"/>
+            <div class="pay-method-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="36" height="36" aria-hidden="true"><rect width="24" height="24" rx="4" fill="#fff"/><g transform="translate(4 3.6) scale(.68)"><path fill="#3395ff" d="M22.436 0l-11.91 7.773-1.174 4.276 6.625-4.297L11.65 24h4.391l6.395-24z"/><path fill="#072654" d="M14.26 10.098L3.389 17.166 1.564 24h9.008l3.688-13.902z"/></g></svg></div>
+            <div class="pay-method-body">
+              <div class="pay-method-title">Razorpay</div>
+              <div class="pay-method-sub">UPI · Cards · NetBanking</div>
             </div>
           </label>
         </div>
@@ -792,12 +818,15 @@ gtag('config', 'G-ZPZDFWMDP6');
 window.SUPABASE_URL      = "https://lajjjjkidxyfvmnyjboy.supabase.co";
 window.SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxhampqamtpZHh5ZnZtbnlqYm95Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY4NTIwMzgsImV4cCI6MjA5MjQyODAzOH0.rAVgue6qljChwHMWouemM74Ud73sSHX9Sh1ZaRm2Ax0";
 </script>
+<script src="https://checkout.razorpay.com/v1/checkout.js" defer></script>
+<script>window.RAZORPAY_KEY_ID = "rzp_live_SjIBMzPKhttiUh";</script>
 <script src="/js/google-customer-reviews.js"></script>
 <!-- Google automated discounts. Must load HERE too, not only on product pages:
      every checkout request reads window.iacDiscountGrants() to replay the grant
      the server re-verifies before pricing. Without it the grants array is always
      empty and a Google-discounted price silently reverts to full price. -->
 <script src="/js/google-discount.js"></script>
+<script src="/js/intl-countries.js?v=20261218"></script>
 <script src="/js/policy-sheet.js" defer></script><script src="/js/pay-later.js?v=20261219a" defer></script>
 
 <script>
@@ -896,10 +925,11 @@ let appliedScratchCard = loadScratchState(); // {code, value_paise, min_subtotal
 function freeByAmount(subtotal, method) {
   return method === 'online' ? subtotal > PREPAID_FREE_ABOVE : subtotal >= FREE_SHIPPING_THRESHOLD;
 }
+// Which payment option is ticked, and why (selectedPayMethod and friends below).
+let _cashfreeOn = false;       // the server offers Cashfree
+let _payMethodChosen = false;  // the customer picked an option themselves
+let _payBeforeIntl = '';       // what was ticked before an address abroad made it Razorpay
 // ── International delivery ───────────────────────────────────────────────
-// OFF since 22 Dec 2026 (owner): India only. The country picker and its list
-// (js/intl-countries.js) are gone from this page, so shipCountryCode() is
-// always 'IN' and everything below stays idle; the server refuses it too.
 // Owner, 4 Dec 2026: these countries only (worldwide since 18 Dec, see INTL_COUNTRIES). Shipping (7 Dec 2026) is worked
 // out server side from the cart's weight (utils/international.js quoteShipping),
 // Razorpay only (foreign cards, charged in INR), no COD / partial / PhonePe /
@@ -1017,15 +1047,21 @@ function onCountryChange() {
     document.querySelectorAll('.ch-city-col, .ch-state-col').forEach(el => { el.style.display = ''; });
     ['pinMsg', 'pinMismatch'].forEach(id => { const el = document.getElementById(id); if (el) { el.textContent = ''; el.style.display = id === 'pinMismatch' ? 'none' : ''; } });
     if (typeof clearShippingRestrictionUi === 'function') clearShippingRestrictionUi();
+    if (!_payBeforeIntl) _payBeforeIntl = selectedPayMethod();
+    tickPayMethod('razorpay');
     applyDialCode();
-  } else if (wasBlocked) clearShippingRestrictionUi();   // back to India: the pincode check decides
+  } else {
+    if (wasBlocked) clearShippingRestrictionUi();   // back to India: the pincode check decides
+    if (_payBeforeIntl) { tickPayMethod(_payMethodChosen || !_cashfreeOn ? _payBeforeIntl : 'cashfree'); _payBeforeIntl = ''; }
+  }
   renderSummary();
 }
-// Runs at the end of every renderSummary (idle: India only).
+// Runs at the end of every renderSummary: international orders show Razorpay only.
 function applyCountryUi() {
   const intl = isIntl();
   const hide = (el, h) => { if (el) el.style.display = h ? 'none' : ''; };
   hide(document.querySelector('.pay-method[data-method="phonepe"]'), intl);
+  hide(document.getElementById('payCashfree'), intl || !_cashfreeOn);
   ['btnPartial', 'partialNote', 'btnCOD', 'codNote', 'payLaterSlot'].forEach(id => hide(document.getElementById(id), intl));
   const note = document.getElementById('intlNote');
   if (note) {
@@ -1976,11 +2012,12 @@ let _postalSwitchedFor = '';
 function handlePin(val) {
   const seen = postalCountry(val);
   const key = String(val || '').trim().toUpperCase();
-  if (seen && key !== _postalSwitchedFor) {
+  // Once per postcode: if they then pick another country by hand, it stays.
+  if (seen && seen !== shipCountryCode() && key !== _postalSwitchedFor) {
     _postalSwitchedFor = key;
+    setCountry(seen);
     const msg = document.getElementById('pinMsg');
-    if (msg) { msg.style.display = ''; msg.style.color = '#c0392b'; msg.textContent = 'We currently deliver within India only. Please enter a 6-digit Indian pincode.'; }
-    return;
+    if (msg) { msg.style.display = ''; msg.style.color = 'var(--gold)'; msg.textContent = `📍 ${INTL_COUNTRIES[seen].name} postcode: delivering to ${INTL_COUNTRIES[seen].name}. Not right? Change "Deliver to country" above.`; }
   }
   if (isIntl()) { applyDialCode(); return; }   // postal codes abroad are not looked up
   const msg = document.getElementById('pinMsg');
@@ -2261,21 +2298,32 @@ function selectedPayMethod() {
 }
 // Cashfree appears only while the server offers it. It is the first option, so
 // it is then also the ticked one, unless the customer has already chosen.
-let _cashfreeOn = false;
-let _payMethodChosen = false;
 fetch('/.netlify/functions/cashfree-create-order').then(r => (r.ok ? r.json() : {})).then(d => {
   _cashfreeOn = !!d.enabled;
+  // Off switches in wrangler.toml: RAZORPAY_CHECKOUT, INTERNATIONAL_ORDERS.
+  if (d.international === false) {
+    if (isIntl()) setCountry('IN');
+    const box = document.getElementById('ch-country')?.closest('.form-group');
+    if (box) box.style.display = 'none';
+  }
+  if (d.razorpay === false) {
+    if (selectedPayMethod() === 'razorpay') tickPayMethod('phonepe');
+    document.querySelector('.pay-method[data-method="razorpay"]')?.remove();
+  }
   const el = document.getElementById('payCashfree');
   if (!el || !_cashfreeOn) return;
-  el.style.display = '';
+  el.style.display = isIntl() ? 'none' : '';
   const badge = document.querySelector('.pay-method[data-method="phonepe"] .pay-method-badge');
   if (badge) el.querySelector('.pay-method-title').append(' ', badge);
-  if (!_payMethodChosen) {
-    el.querySelector('input').checked = true;
-    showPayMethod(el);
-  }
+  if (!_payMethodChosen && !isIntl()) tickPayMethod('cashfree');
 }).catch(() => {});
 
+function tickPayMethod(value) {
+  const input = document.querySelector(`input[name="payMethod"][value="${value}"]`);
+  if (!input) return;
+  input.checked = true;
+  showPayMethod(input.closest('.pay-method'));
+}
 function showPayMethod(label) {
   document.querySelectorAll('.pay-method').forEach(m => m.classList.toggle('active', m === label));
 }
@@ -2764,7 +2812,11 @@ async function submitOrder(method) {
   const addr = collectAddr();
   if (!addr) return;
   if (addr.country && addr.country !== 'IN') {
-    alert('We currently deliver within India only. Please enter an address in India.');
+    // International: Razorpay, paid in full (utils/international).
+    saveAddressLocally(addr);
+    setLoading(true, 'online');
+    await saveAbandonedCheckout('open');
+    await doRazorpay(addr);
     return;
   }
   if (!(await addressLooksOk(addr))) return;
@@ -2807,7 +2859,7 @@ async function submitOrder(method) {
   await saveAbandonedCheckout('open');
 
   if (method === 'online') {
-    await doOnlinePay(addr);
+    await payOnline(addr);
   } else if (method === 'partial') {
     await doPartialPayment(addr);
   } else {
@@ -2841,7 +2893,11 @@ async function doPartialPayment(addr) {
       if (typeof renderSummary === 'function') renderSummary();
     }
   }
-  await doOnlinePay(addr, 'partial');
+  await payOnline(addr, 'partial');
+}
+
+function payOnline(addr, mode) {
+  return selectedPayMethod() === 'razorpay' ? doRazorpay(addr, mode) : doOnlinePay(addr, mode);
 }
 
 // ── Online payment: PhonePe or Cashfree, whichever is picked ───────────────
@@ -2899,6 +2955,106 @@ async function doOnlinePay(addr, paymentMode = 'online') {
   } catch (e) {
     const other = viaCashfree ? 'choose PhonePe' : _cashfreeOn ? 'choose Cashfree' : 'choose Cash on Delivery';
     alert((viaCashfree ? 'Cashfree' : 'PhonePe') + ' checkout failed: ' + e.message + '. Please try again, or ' + other + '.');
+    setLoading(false);
+  }
+}
+
+// ── Razorpay ───────────────────────────────────────────────────────────────
+async function doRazorpay(addr, paymentMode = 'online') {
+  const cart = getCart();
+  const totals = orderTotals(cart, 'online');
+  const partial = partialPaymentTotals(cart);
+  const isPartial = paymentMode === 'partial';
+  const paymentMeta = isPartial ? {
+    mode: 'partial_cod',
+    full_total: partial.total,
+    deposit: partial.deposit,
+    balance: partial.balance,
+    rate: partial.rate,
+  } : {};
+  const payable = isPartial ? partial.deposit : totals.total;
+  const amtPaise = Math.round(payable * 100);
+
+  try {
+    if (typeof Razorpay !== 'function') throw new Error('the payment page could not be loaded');
+    // create-order now recomputes amount server-side from cart slug + catalogue
+    // (prevents client-side amount tampering that let one customer pay ₹1 for a
+    // ₹799 order). We send cart + coupon + payment_mode; server returns the
+    // authoritative Razorpay order with the true amount.
+    const res = await fetch('/.netlify/functions/create-order', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        cart: isPartial ? cartWithPaymentMeta(cart, paymentMeta) : cart,
+        customer: { name: addr.name, phone: addr.phone, email: addr.email, address: addr.address, whatsapp_optin: addr.whatsapp_optin, country: addr.country || 'IN' },
+        coupon: isPartial ? partial.couponCode : (totals.discount > 0 ? totals.couponCode : ''),
+        payment_mode: isPartial ? 'partial_cod' : 'full',
+        discount_grants: (window.iacDiscountGrants ? window.iacDiscountGrants() : []),
+        notes: { customer_email: addr.email, customer_phone: addr.phone, customer_name: addr.name, shipping_address: addr.address || '', books: cart.map(i=>i.title||'').filter(Boolean).join(', ').slice(0,200) },
+      }),
+    });
+    if (!res.ok) {
+      let err = 'Order creation failed';
+      try { const j = await res.json(); err = j.error || err; } catch (e) {}
+      throw new Error(err);
+    }
+    const order = await res.json();
+
+    const options = {
+      key:         window.RAZORPAY_KEY_ID,
+      amount:      order.amount,
+      currency:    order.currency,
+      name:        'Ink & Chai',
+      description: isPartial ? `10% deposit for Ink & Chai order` : `${cart.length} book${cart.length>1?'s':''}`,
+      order_id:    order.id,
+      prefill:     { name: addr.name, email: addr.email, contact: addr.phone },
+      notes:       { shipping_address: addr.address },
+      theme:       { color: '#c9a84c' },
+
+      handler: async function(response) {
+        try {
+          const vRes = await fetch('/.netlify/functions/verify-payment', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              razorpay_order_id:   response.razorpay_order_id,
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_signature:  response.razorpay_signature,
+              cart: isPartial ? cartWithPaymentMeta(cart, paymentMeta) : cart,
+              customer: addr,
+              amount: amtPaise,
+              shipping: isPartial ? partial.shipping : totals.shipping,
+              coupon: isPartial ? '' : totals.couponCode,
+              discount: isPartial ? 0 : totals.discount,
+              discount_grants: (window.iacDiscountGrants ? window.iacDiscountGrants() : []),
+              payment_mode: isPartial ? 'partial_cod' : 'online',
+              ad_click: (window.iacAdClick ? window.iacAdClick() : null), order_src: (window.iacOrderSource ? window.iacOrderSource() : null),
+            }),
+          });
+          const verifiedOrder = await vRes.json().catch(() => ({}));
+          if (!vRes.ok || !verifiedOrder.success) throw new Error('Verification failed');
+          await saveAbandonedCheckout('converted', response.razorpay_order_id);
+          localStorage.removeItem(ABANDONED_SESSION_KEY);
+          saveAddressAfterOrder(addr);
+          stashPurchaseItems(cart, verifiedOrder.server_cart || order.server_cart, isPartial ? 0 : totals.discount);   // must run BEFORE clearCart
+          clearCart();
+          await autoLogin(addr.email, addr.name, addr.phone);
+          showSuccess('paid', response.razorpay_payment_id, addr, totals.total, verifiedOrder.order_id || response.razorpay_order_id);
+        } catch(e) {
+          alert('Payment received but verification failed. Please contact support@inkandchai.in');
+          setLoading(false);
+        }
+      },
+      modal: { ondismiss: () => setLoading(false) },
+    };
+
+    const rzp = new Razorpay(options);
+    rzp.on('payment.failed', r => { alert('Payment failed: ' + r.error.description); setLoading(false); });
+    hideProcessing();
+    rzp.open();
+
+  } catch(e) {
+    alert('Razorpay checkout failed: ' + e.message + '. Please try again' + (isIntl() ? '.' : ', or choose ' + (_cashfreeOn ? 'Cashfree or PhonePe.' : 'PhonePe.')));
     setLoading(false);
   }
 }
@@ -3671,7 +3827,7 @@ _livePricesReady = loadLivePrices();
 loadPreorders();
 
 // When returning to checkout — including bfcache back/forward from a payment
-// page (PhonePe redirect) — clear any stuck loading state and repaint
+// page (PhonePe redirect, Razorpay) — clear any stuck loading state and repaint
 // so Pay Now / COD / Partial COD are clickable again.
 window.addEventListener('pageshow', () => {
   setLoading(false);
