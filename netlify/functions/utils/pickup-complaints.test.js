@@ -162,6 +162,38 @@ test('a scan reads all three places, and one that fails is read again next time'
   assert.equal(kv.m.marks.orders['IC-20261220-AAAAA'].cancel, undefined, 'a fresh reading does');
 });
 
+const told = (day, text, phone = '+91 90000 00001') => ({ phone, at: new Date(T0 + day * DAY).toISOString(), text });
+
+test('messages handed in from the shop\'s own WhatsApp number: each once, and only what matters', () => {
+  const orders = [order('AAAAA'), order('BBBBB', { customer_phone: '9000000002' })];
+  const now = T0 + 8 * DAY;
+  const { list, added } = P.addHeard([], [told(5, 'Pickup not done till now'), told(5, 'pickup not done  TILL now'), told(6, 'Do you have this in Hindi?'), told(6, 'It is IC-20261220-AAAAA'),
+    told(6, 'Where is my order', '9000000009'), told(6, 'IC-20261220-BBBBB not picked up', '9000000009'), told(-70, 'not picked up'), told(20, 'not picked up'), { phone: 'x', at: 'y', text: 'not picked up' }, null], orders, now);
+  assert.deepEqual(list.map((m) => m.text), ['Pickup not done till now', 'It is IC-20261220-AAAAA', 'IC-20261220-BBBBB not picked up']);
+  assert.equal(added, 3);
+  assert.equal(P.addHeard(list, [told(5, 'Pickup not done till now')], orders, now).added, 0, 'handed in twice');
+  assert.equal(P.addHeard(list, [told(6, 'Pickup not done till now')], orders, now).added, 1, 'written again the next day');
+  assert.equal(P.addHeard(list, [], orders, now + 61 * DAY).list.length, 0, 'forgotten after 60 days');
+  assert.equal(P.addHeard(undefined, 'nonsense', orders, now).added, 0);
+});
+
+test('the bot chat and the shop\'s own number make one mark; the later word on cancelling counts', async () => {
+  const orders = [order('AAAAA')];
+  const now = T0 + 9 * DAY;
+  const chat = [{ customer_phone: '919000000001', message: 'where is my order', created_at: new Date(T0 + 4 * DAY).toISOString() }, { customer_phone: '919000000001', message: 'cancel my order', created_at: new Date(T0 + 6 * DAY).toISOString() }];
+  const db = { from: (table) => { const b = new Proxy({}, { get: (_, k) => (k === 'then' ? (ok) => ok({ data: table === 'bot_messages' ? chat : [] }) : () => b) }); return b; } };
+  const mail = { connect: async () => ({ token: 't', support: 's' }), gmail: async () => ({}), hasOrder: async () => false };
+  const kv = memory();
+  const look = async (list) => { const r = await P.scan({ db, kv, orders, now, mail, heard: { read_at: now, list: P.addHeard([], list, orders, now).list } }, { days: 30, fresh: true }); return P.joinMarks({ marks: r.marks })['IC-20261220-AAAAA']; };
+  const m = await look([told(5, 'Pickup not done till now')]);
+  assert.deepEqual([m.kind, m.text, m.times, m.via, m.cancel], ['pickup', 'Pickup not done till now', 2, ['WhatsApp', P.TEAM], true]);
+  assert.deepEqual([m.first_at, m.last_at], [T0 + 4 * DAY, T0 + 5 * DAY]);
+  assert.equal((await look([told(7, 'please deliver it soon')])).cancel, false, 'they want it after all');
+  assert.equal((await look([])).text, 'where is my order');
+  assert.deepEqual(Object.keys(await P.readMarks(kv)), ['IC-20261220-AAAAA'], 'the other lists read the same');
+  assert.equal(P.bothMarks(undefined, m), m);
+});
+
 test('marks that cannot be read never break a list', async () => {
   assert.deepEqual(await P.readMarks({ get: async () => { throw new Error('KV down'); } }), {});
 });

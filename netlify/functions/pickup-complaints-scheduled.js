@@ -14,6 +14,9 @@
  *   POST {days}    run now and save
  *   {fresh:true} or ?fresh=1  read everything anew instead of adding to the saved
  *                  marks: after a change of the reading rules. Marks set by hand stay.
+ *   POST {heard: [{ phone, at, text }]}  what customers wrote to the shop's own
+ *                  WhatsApp number, which the website cannot read; a daily job on
+ *                  the shop's computer hands it in. Add dry_run:true to only look.
  */
 
 const { createClient } = require('@supabase/supabase-js');
@@ -29,15 +32,25 @@ const CORS = {
 };
 const json = (statusCode, body) => ({ statusCode, headers: CORS, body: JSON.stringify(body) });
 
-async function run({ dryRun, days, fresh }, deps = {}) {
+async function run({ dryRun, days, fresh, heard }, deps = {}) {
   const now = deps.now || Date.now();
   const db = deps.db || createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
   const { orders } = await (deps.listNotPicked || listNotPicked)(db, { minHours: 0, days: REPORT_DAYS, now });
-  const { marks, read, errors } = await C.scan({ db, kv: deps.kv, orders, now, mail: deps.mail }, { dryRun, days, fresh });
+  const kv = deps.kv || C.store();
+  let team;
+  let handedIn;
+  if (heard) {
+    const saved = await C.readJSON(kv, 'heard');
+    const { list, added } = C.addHeard(saved.list, heard, orders, now);
+    team = { read_at: now, list };
+    handedIn = { messages: heard.length, new_and_kept: added };
+    if (!dryRun) await kv.setJSON('heard', team);
+  }
+  const { marks, read, errors, team_read_at } = await C.scan({ db, kv, orders, now, mail: deps.mail, heard: team }, { dryRun, days, fresh });
   const waiting = new Set(orders.map((o) => o.razorpay_order_id));
   const list = Object.entries(C.joinMarks({ marks })).filter(([id]) => waiting.has(id));
   return {
-    dry_run: !!dryRun, not_picked_up: orders.length, read, errors,
+    dry_run: !!dryRun, not_picked_up: orders.length, read, errors, team_read_at, ...(handedIn ? { heard: handedIn } : {}),
     marked: list.length, about_pickup: list.filter(([, m]) => m.kind === 'pickup').length, asked_to_cancel: list.filter(([, m]) => m.cancel).length,
     orders: list.sort((a, b) => b[1].last_at - a[1].last_at).map(([order_id, m]) => ({ order_id, ...m })),
   };
@@ -53,7 +66,8 @@ exports.handler = async (event = {}) => {
   const asked = Number(body.days || q.days) || 0;
   const fresh = !fromCron && (body.fresh === true || q.fresh === '1');
   try {
-    const r = await run({ dryRun: !fromCron && event.httpMethod !== 'POST', days: asked ? Math.min(60, Math.max(1, asked)) : undefined, fresh });
+    const heard = !fromCron && event.httpMethod === 'POST' && Array.isArray(body.heard) ? body.heard : undefined;
+    const r = await run({ heard, dryRun: !fromCron && (event.httpMethod !== 'POST' || body.dry_run === true), days: asked ? Math.min(60, Math.max(1, asked)) : undefined, fresh });
     console.log(`[pickup-complaints] read ${JSON.stringify(r.read)}, ${r.marked} orders marked${Object.keys(r.errors).length ? `, ${JSON.stringify(r.errors)}` : ''}`);
     return json(200, r);
   } catch (e) {

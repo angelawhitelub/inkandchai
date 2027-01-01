@@ -42,7 +42,8 @@ const json = (statusCode, body) => ({ statusCode, headers: CORS, body: JSON.stri
 const DAY = 86400e3;
 const KEEP_LABELS = 60 * DAY;
 const XB_GAP_MS = 1300;                 // faster than this and XpressBees blocks the shop
-const MAX_LABELS = 150;                 // one PDF; the rest go tomorrow, longest wait first
+const MAX_LABELS = 120;                 // about 8 MB, so it still fits in an email; the rest go tomorrow, longest wait first
+const TEAM_FRESH = 20 * 3600e3;         // the shop's own WhatsApp counts as read today
 const MAIL_LIMIT = 9 * 1024 * 1024;     // bigger attachments are refused by the mail companies
 const LAST_TRY = 16 * 60 + 10;          // from 16:10 IST there is no later run today
 
@@ -122,7 +123,7 @@ function rowHtml(r, extra = '') {
   </div>`;
 }
 
-function emailHtml({ g, labelled, missing, cancelled, moved, when, attached, more, errors }) {
+function emailHtml({ g, labelled, missing, cancelled, moved, when, attached, more, errors, team = 0, now = Date.now() }) {
   const parts = [];
   const why = new Map(missing.map((x) => [x.order, x.reason]));
   if (labelled.length) {
@@ -145,9 +146,11 @@ function emailHtml({ g, labelled, missing, cancelled, moved, when, attached, mor
   if (moved) notes.push(`${plural(moved, 'more order')} had a complaint but the courier has just picked ${moved === 1 ? 'it' : 'them'} up.`);
   const names = { chats: 'WhatsApp chats', tickets: 'Support tickets', mail: 'Emails' };
   for (const [k, v] of Object.entries(errors || {})) notes.push(names[k] ? `${names[k]} could not be read today (${esc(v)}), so a complaint may be missing.` : esc(v));
+  // The shop's own WhatsApp number is read by a job on the shop's computer, which may have been off.
+  if (now - team > TEAM_FRESH) notes.push(`The shop's own WhatsApp number was ${team ? `last read on ${dayName(team)}` : 'not read yet'}, so a newer complaint there may be missing.`);
   return `<div style="font-family:Helvetica,Arial,sans-serif;font-size:14px;line-height:1.45;color:#222;max-width:680px;">
     <h2 style="margin:0 0 4px;font-size:19px;">Customers complaining about pickup</h2>
-    <p style="color:#666;margin:0;font-size:12px;">${esc(when)}. Read from WhatsApp bot chats, support tickets and support@ emails.</p>
+    <p style="color:#666;margin:0;font-size:12px;">${esc(when)}. Read from WhatsApp (bot and the shop's own number), support tickets and support@ emails.</p>
     ${parts.join('')}
     ${notes.length ? `<p style="margin:20px 0 0;color:#666;font-size:12px;">${notes.join('<br>')}</p>` : ''}
   </div>`;
@@ -164,11 +167,11 @@ async function run({ mode, now = Date.now() }, deps = {}) {
   const db = deps.db || createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
   const { orders, rows } = await (deps.listNotPicked || listNotPicked)(db, { minHours: 0, days: REPORT_DAYS, now });
   const dry = mode === 'look' || mode === 'dry';
-  const { marks, read, errors } = await C.scan({ db, kv, orders, now, mail: deps.mail }, { dryRun: dry });
+  const { marks, read, errors, team_read_at: team } = await C.scan({ db, kv, orders, now, mail: deps.mail }, { dryRun: dry });
   const g = groups(rows, C.joinMarks({ marks, manual: await C.readJSON(kv, 'manual'), labels }));
   const counts = Object.fromEntries(Object.entries(g).map(([k, v]) => [k, v.length]));
   const to = deps.to || recipients();
-  const out = { mode, counts, read, errors, to: { emails: to.emails.length, phones: to.phones.length } };
+  const out = { mode, counts, read, errors, team_read_at: team, to: { emails: to.emails.length, phones: to.phones.length } };
   const brief = (r) => ({ order_id: r.order_id, days: Math.floor(Number(r.age_hours || 0) / 24), payment: r.payment, courier: r.courier, awb: r.tracking_id || '', ...r.mark });
   if (mode === 'look') return { ...out, orders: Object.fromEntries(Object.entries(g).map(([k, v]) => [k, v.map(brief)])) };
 
@@ -205,7 +208,7 @@ async function run({ mode, now = Date.now() }, deps = {}) {
   const filename = `complaint-labels-${today}.pdf`;
   const when = `${ist(now).toLocaleDateString('en-IN', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}, ${ist(now).toLocaleTimeString('en-IN', { timeZone: 'UTC', hour: 'numeric', minute: '2-digit' })}`;
   const waiting = labelled.length + g.sent.length + g.unbooked.length + cancelled.length + g.decide.length + missing.length;
-  const html = emailHtml({ g, labelled, missing, cancelled, moved: moved.length, when, attached, more, errors });
+  const html = emailHtml({ g, labelled, missing, cancelled, moved: moved.length, when, attached, more, errors, team, now });
   const subject = labelled.length ? `📣 Pickup complaints: ${plural(labelled.length, 'label')} to pack first · ${dayName(now)}`
     : waiting ? `📣 Pickup complaints: no new labels, ${plural(waiting, 'order')} waiting · ${dayName(now)}` : `📣 Pickup complaints: none waiting · ${dayName(now)}`;
 

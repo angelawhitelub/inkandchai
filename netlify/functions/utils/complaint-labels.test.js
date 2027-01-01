@@ -37,7 +37,7 @@ function setup({ orders, marks, labels, live = {}, bulk, email = { ok: true }, m
     sendEmail: async (m) => { log.emails.push(m); return email; },
     wa: { uploadMedia: async () => media, sendWhatsApp: async (m) => { log.whatsapp.push(m); return wa; }, sendDocument: async () => ({ ok: false, error: 'no' }) },
   };
-  return { kv, log, go: (mode = 'cron', now = FOUR) => T.run({ mode, now }, deps) };
+  return { kv, log, deps, go: (mode = 'cron', now = FOUR) => T.run({ mode, now }, deps) };
 }
 
 test('the labels of customers who complained go to the owner, pickup complaints first', async () => {
@@ -142,6 +142,24 @@ test('looking sends and saves nothing; a send by hand leaves the 4 PM run alone'
   assert.equal(s.kv.m.labels.last_day, undefined);
   const run = await s.go();
   assert.deepEqual([run.sent, run.labels, run.counts.sent], [true, 0, 1]);
+});
+
+test('the shop\'s own WhatsApp number: its complaints get labels, and the email says when it was not read', async () => {
+  const s = setup({ orders: [raw('AAAAA')], marks: {} });
+  const messages = [{ phone: '+91 90000 00001', at: '2027-01-09T12:00:00+05:30', text: 'Pickup not done till now' }];
+  const hand = (dryRun, now) => S._test.run({ heard: messages, dryRun }, { ...s.deps, now });
+  assert.equal((await hand(true, FOUR - DAY / 24)).marked, 1);
+  assert.equal(s.kv.m.heard, undefined, 'only looking saves nothing');
+  assert.deepEqual((await hand(false, FOUR - DAY / 24)).heard, { messages: 1, new_and_kept: 1 });
+  const r = await s.go();
+  assert.equal(r.labels, 1);
+  assert.match(s.log.emails[0].html, /Pickup not done till now.*Team WhatsApp, 9 Jan/s);
+  assert.ok(!/own WhatsApp number was/.test(s.log.emails[0].html), 'read today: nothing to say');
+  await s.go('cron', FOUR + 2 * DAY);
+  assert.match(s.log.emails[1].html, /own WhatsApp number was last read on 10 Jan/);
+  const never = setup({ orders: [], marks: {} });
+  await never.go();
+  assert.match(never.log.emails[0].html, /own WhatsApp number was not read yet/);
 });
 
 test('nobody complained: the owner still hears that the run happened', async () => {

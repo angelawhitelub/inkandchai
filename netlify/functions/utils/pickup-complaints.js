@@ -439,6 +439,57 @@ function mailDeps(db, env = process.env) {
   };
 }
 
+// ── the shop's own WhatsApp number ───────────────────────────────────────────
+// People answer it in the WhatsApp Business app, which the website cannot read.
+// A daily job on the shop's computer hands in what customers wrote there
+// (POST pickup-complaints-scheduled {heard}). Kept as messages, not as marks, so
+// they are read again whenever the rules or the list of orders change.
+
+const TEAM = 'Team WhatsApp';
+const HEARD_KEEP = 60 * DAY;
+const HEARD_MAX = 4000;
+
+const heardKey = (m) => `${m.phone}|${new Date(m.at + 5.5 * 3600e3).toISOString().slice(0, 10)}|${m.text.slice(0, 80).toLowerCase()}`;
+const heardSaid = (list) => (list || []).map((m) => ({ via: TEAM, who: `w:${m.phone}`, phone: m.phone, at: m.at, text: m.text }));
+
+/**
+ * Pure. The saved messages plus those handed in, each once (same person, same
+ * day, same words) and only what matters here: a message that complains, asks to
+ * cancel or names an order, from someone with an order still waiting.
+ */
+function addHeard(saved, messages, orders, now = Date.now()) {
+  const keep = new Map((saved || []).filter((m) => now - m.at < HEARD_KEEP).map((m) => [heardKey(m), m]));
+  const before = keep.size;
+  const phones = new Set((orders || []).map((o) => last10(o.customer_phone)).filter(Boolean));
+  const refs = new Set((orders || []).map((o) => refOf(o.razorpay_order_id)));
+  for (const raw of Array.isArray(messages) ? messages.slice(0, HEARD_MAX) : []) {
+    const m = { phone: last10(raw && raw.phone), at: Date.parse(raw && raw.at), text: String((raw && raw.text) || '').replace(/\s+/g, ' ').trim().slice(0, 600) };
+    if (!m.phone || !m.text || !(m.at <= now + DAY) || now - m.at >= HEARD_KEEP) continue;
+    const named = orderRefs(m.text);
+    if (!phones.has(m.phone) && !named.some((r) => refs.has(r))) continue;
+    const says = readMessage(m.text);
+    if (!says.kind && says.cancel === null && !named.length) continue;
+    if (!keep.has(heardKey(m))) keep.set(heardKey(m), m);
+  }
+  return { list: [...keep.values()].sort((a, b) => a.at - b.at).slice(-HEARD_MAX), added: keep.size - before };
+}
+
+/** Pure. One mark out of two readings of the same order; the later word on cancelling counts. */
+function bothMarks(a, b) {
+  if (!a || !b) return a || b;
+  const said = [a, b].filter((m) => m.last_at).sort((x, y) => (y.kind === 'pickup') - (x.kind === 'pickup') || y.text_at - x.text_at);
+  const stop = [a, b].filter((m) => m.cancel_at).sort((x, y) => y.cancel_at - x.cancel_at)[0];
+  const times = said.map((m) => m.first_at).filter(Boolean);
+  return {
+    ...a, ...b, ...(said[0] || {}),
+    times: (a.times || 0) + (b.times || 0),
+    via: [...new Set([...(a.via || []), ...(b.via || [])])],
+    ...(said.length ? { first_at: Math.min(...times), last_at: Math.max(...said.map((m) => m.last_at)) } : {}),
+    ...(stop ? { cancel: stop.cancel, cancel_at: stop.cancel_at } : {}),
+    ...(a.ticket || b.ticket ? { ticket: a.ticket || b.ticket } : {}),
+  };
+}
+
 // ── the scan, and what it leaves for the others ──────────────────────────────
 
 const store = () => require('@netlify/blobs').getStore(STORE);
@@ -451,7 +502,7 @@ const readJSON = async (s, key) => (await s.get(key, { type: 'json' })) || {};
  * opts.dryRun saves nothing; opts.days reads that many days back instead;
  * opts.fresh forgets the saved readings first (after the reading rules changed).
  */
-async function scan({ db, kv = store(), orders, now = Date.now(), mail }, { dryRun = false, days, fresh = false } = {}) {
+async function scan({ db, kv = store(), orders, now = Date.now(), mail, heard }, { dryRun = false, days, fresh = false } = {}) {
   const saved = fresh ? {} : await readJSON(kv, 'marks');
   const readTo = { ...(saved.read_to || {}) };
   const errors = {};
@@ -478,8 +529,11 @@ async function scan({ db, kv = store(), orders, now = Date.now(), mail }, { dryR
     }),
   ])).flat();
   const marks = foldAll(saved.orders, eventsFrom(said, orders), orders, now);
-  if (!dryRun) await kv.setJSON('marks', { scanned_at: now, read_to: readTo, orders: marks });
-  return { marks: { scanned_at: now, orders: marks }, read: counts, errors };
+  const team = heard || await readJSON(kv, 'heard');
+  const heardMarks = foldAll({}, eventsFrom(heardSaid(team.list), orders), orders, now);
+  const doc = { scanned_at: now, read_to: readTo, orders: marks, heard: heardMarks };
+  if (!dryRun) await kv.setJSON('marks', doc);
+  return { marks: doc, read: { ...counts, team: (team.list || []).length }, errors, team_read_at: team.read_at || 0 };
 }
 
 /**
@@ -490,7 +544,9 @@ async function scan({ db, kv = store(), orders, now = Date.now(), mail }, { dryR
  */
 function joinMarks({ marks = {}, manual = {}, labels = {} }) {
   const out = {};
-  for (const [id, m] of Object.entries(marks.orders || {})) {
+  const team = marks.heard || {};
+  for (const id of new Set([...Object.keys(marks.orders || {}), ...Object.keys(team)])) {
+    const m = bothMarks((marks.orders || {})[id], team[id]);
     if (!m.last_at) continue;         // only asked to cancel: not a complaint
     const { seen, ...rest } = m;
     out[id] = rest;
@@ -540,5 +596,5 @@ function complaintsFirst(list, marks, idOf = (x) => x.order_id) {
 
 module.exports = {
   STORE, readMessage, orderRefs, refOf, ownWords, mailText, eventsFrom, fold, foldAll, joinMarks,
-  readChats, readTickets, readMail, mailDeps, scan, readMarks, setByHand, goesFirst, complaintsFirst, store, readJSON,
+  readChats, readTickets, readMail, mailDeps, addHeard, bothMarks, TEAM, scan, readMarks, setByHand, goesFirst, complaintsFirst, store, readJSON,
 };
