@@ -21,6 +21,7 @@ test('the owner\'s answer, in one message for all orders of that customer', asyn
   const r = await go({ orders, heard: [said('my order is not picked up yet')] });
   assert.deepEqual(r.map((x) => [x.phone, x.orders]), [['9000000001', [id('AAAAA'), id('BBBBB')]]]);
   assert.match(r[0].text, /^Hello, we are sorry that your orders IC-20270103-AAAAA and IC-20270103-BBBBB have not been picked up yet\. Their shipping labels are being sent to our packing team, and the courier will pick them up today or tomorrow\. - Ink and Chai$/);
+  assert.equal((await go({ orders: [orders[0]], heard: [said('not picked up yet')], rows: [row(orders[0], { items: [{ title: 'A', qty: 10 }] })] })).length, 1, 'ten books are still fine');
   assert.match(T.replyText([id('AAAAA')]), /your order IC-20270103-AAAAA has not been picked up yet\. Its shipping label is being sent .* pick it up today or tomorrow/);
 });
 
@@ -34,6 +35,7 @@ test('never said where it would not be true', async () => {
     'older than 20 days': { orders: [raw('AAAAA', '9000000001', { created_at: '2026-12-10T06:00:00Z' })], heard },
     'told before': { orders: [o], heard, replied: { [id('AAAAA')]: { at: NOW - DAY, known: 1 } } },
     'wrote more than a week ago': { orders: [o], heard: [said('not picked up yet', '9000000001', 8 * DAY)] },
+    'a big order': { orders: [o], heard, rows: [row(o, { items: [{ title: 'A', qty: 9 }, { title: 'B', qty: 2 }] })] },
     'a book is missing': { orders: [o], heard, raw: [...heard, said('ok, and which book is not available?')] },
     'wrong address': { orders: [o], heard: [said('not picked up yet, and the pincode is wrong')] },
     'no complaint': { orders: [o], heard: [said('thank you'), said('do you have Ikigai?')] },

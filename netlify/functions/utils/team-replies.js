@@ -14,6 +14,7 @@
  *     not picked up, late or not received;
  *   - the order is in line for a label at 4 PM: booked, at most 20 days old, not
  *     cancelled nor asked to be, and the courier still says "not picked up";
+ *   - at most MAX_COPIES books: a big order is not packed within a day;
  *   - nothing else is being discussed with them, such as a book we do not have;
  *   - once per order. Somebody who writes again after it is for a person.
  * The job looks once more in the chat itself before it writes: the last message
@@ -25,6 +26,7 @@ const C = require('./pickup-complaints');
 const DAY = 86400e3;
 const REPLY_DAYS = 7;
 const MAX = 25;            // a day; the rest is answered by people
+const MAX_COPIES = 10;
 const KEEP = 60 * DAY;
 
 // Talking about something else as well: a person answers. The same words are in reply.js on the shop's computer.
@@ -56,6 +58,7 @@ function candidates({ heard, raw = [], orders, rows, marks, replied = {}, now = 
       const id = o.razorpay_order_id;
       const r = row.get(id);
       return r && C.last10(o.customer_phone) === phone && (said[id] || []).some((e) => e.kind)
+        && (r.items || []).reduce((n, i) => n + (Number(i.qty) || 1), 0) <= MAX_COPIES
         && r.bucket === 'awaiting_pickup' && String(r.tracking_id || '').trim() && !r.courier_cancelled
         && !C.tooOld(o.created_at, now) && (marks[id] || {}).cancel !== true && !replied[id];
     });
