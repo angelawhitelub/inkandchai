@@ -129,6 +129,18 @@ test('label service down at 4:00: quiet, then 4:15 tries again and tells the own
   assert.deepEqual(s.kv.m.labels.orders, {}, 'no label went out, so tomorrow asks again');
 });
 
+test('the books of picture labels are handed over for their pick list, and counted', async () => {
+  const items = [{ title: 'The Test Book of Patience', qty: 2 }];
+  const orders = [raw('AAAAA'), raw('BBBBB')];
+  let asked;
+  const s = setup({ orders, marks: { [id('AAAAA')]: mark(), [id('BBBBB')]: mark() }, bulk: async (l) => { asked = l; return { pdf: new Uint8Array([1]), summary: { labels: 1, units: 3, image_only: [id('BBBBB')], image_units: 2, missing: [] } }; } });
+  s.deps.listNotPicked = async () => ({ orders, rows: orders.map((o) => row(o, { items })) });
+  const r = await s.go();
+  assert.deepEqual(asked.map((x) => x.items), [items, items]);
+  assert.deepEqual([r.labels, r.books], [2, 5]);
+  assert.deepEqual(s.log.whatsapp[0].params.slice(1), [2, 5]);
+});
+
 test('a label one courier could not give is listed, and asked for again tomorrow', async () => {
   const some = async (l) => ({ pdf: new Uint8Array([1]), summary: { labels: 1, units: 1, missing: [{ order: l[1].order, awb: l[1].awb, reason: 'not found in XpressBees or NimbusPost' }] } });
   const s = setup({ orders: [raw('AAAAA'), raw('BBBBB', { created_at: '2027-01-02T06:00:00Z' })], marks: { [id('AAAAA')]: mark(), [id('BBBBB')]: mark() }, bulk: some });

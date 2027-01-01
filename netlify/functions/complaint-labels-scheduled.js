@@ -214,9 +214,10 @@ async function run({ mode, now = Date.now() }, deps = {}) {
   let labelError = '';
   if (batch.length) {
     try {
-      const made = await (deps.bulkLabels || require('./admin-order-label')._test.bulkLabels)(batch.map((r) => ({ awb: String(r.tracking_id).trim().toUpperCase(), order: r.order_id, courier: r.courier })));
+      const made = await (deps.bulkLabels || require('./admin-order-label')._test.bulkLabels)(batch.map((r) => ({ awb: String(r.tracking_id).trim().toUpperCase(), order: r.order_id, courier: r.courier, items: r.items })));
       pdf = made.pdf ? Buffer.from(made.pdf) : null;
       summary = made.summary || summary;
+      summary.units += summary.image_units || 0;      // labels that are a picture are counted from our order
       missing = made.summary ? made.summary.missing || [] : made.missing || [];
     } catch (e) { labelError = String(e.message || e).slice(0, 200); missing = batch.map((r) => ({ order: r.order_id, reason: labelError })); }
   }

@@ -366,13 +366,13 @@ function rangeText(labels) {
 }
 
 /** Pick-list pages, the same size as the labels so the printer roll is not swapped. */
-function drawPickList(out, sorted, { width, height, fonts, title }) {
+function drawPickList(out, sorted, { width, height, fonts, title, rangeOf = rangeText }) {
   const margin = 12;
   const black = rgb(0, 0, 0);
   const rows = [];
-  for (const g of sorted.groups) rows.push({ range: rangeText(g.labels), qty: g.units, text: winAnsi(g.title) || '(title not readable)' });
-  const mixedRows = sorted.mixed.map((l) => ({ range: `#${l.n}`, qty: l.units, text: l.items.map((i) => `${i.qty} x ${winAnsi(shortTitle(i.title))}`).join('; ') }));
-  const unreadRows = sorted.unread.map((l) => ({ range: `#${l.n}`, qty: 0, text: `AWB ${l.awb} - items not read, check the label` }));
+  for (const g of sorted.groups) rows.push({ range: rangeOf(g.labels), qty: g.units, text: winAnsi(g.title) || '(title not readable)' });
+  const mixedRows = sorted.mixed.map((l) => ({ range: rangeOf([l]), qty: l.units, text: l.items.map((i) => `${i.qty} x ${winAnsi(shortTitle(i.title))}`).join('; ') }));
+  const unreadRows = sorted.unread.map((l) => ({ range: rangeOf([l]), qty: 0, text: `AWB ${l.awb} - items not read, check the label` }));
 
   let page = null; let y = 0;
   const newPage = (heading) => {
@@ -534,4 +534,25 @@ async function buildSortedLabels(sources, { date = new Date(), blank = true } = 
   };
 }
 
-module.exports = { buildSortedLabels, splitSheets, readPage, parseLabel, sortLabels, winAnsi, titleKey, rangeText, shortTitle };
+/**
+ * Pick-list pages for labels that are one picture (NimbusPost: Delhivery, DTDC,
+ * Ekart, Shadowfax). Nothing can be read off them or stamped on them, so the
+ * books come from our order and each row shows the order's code, which is
+ * printed on the label. labels: [{ awb, order, items: [{ title, qty }] }].
+ * Returns { doc, units, awbs }, awbs in the order of the list.
+ */
+async function pickListByCode(labels, { width = LABEL_4X6.width, height = LABEL_4X6.height, date = new Date() } = {}) {
+  const doc = await PDFDocument.create();
+  const fonts = { bold: await doc.embedFont(StandardFonts.HelveticaBold), regular: await doc.embedFont(StandardFonts.Helvetica) };
+  const sorted = sortLabels(labels.map((l) => ({
+    awb: l.awb, code: String(l.order || l.awb).replace(/^.*\d{8}-/, ''),
+    items: l.items.map((i) => ({ title: i.title, qty: Number(i.qty) || 1 })),
+  })));
+  const units = sorted.ordered.reduce((n, l) => n + l.units, 0);
+  const stampDate = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit' }).format(date);
+  drawPickList(doc, sorted, { width, height, fonts, title: `PICK LIST ${stampDate} - LAST ${labels.length} LABELS, by order code - ${units} books`,
+    rangeOf: (ls) => ls.map((l) => l.code).join(', ') });
+  return { doc, units, awbs: sorted.ordered.map((l) => l.awb) };
+}
+
+module.exports = { buildSortedLabels, pickListByCode, splitSheets, readPage, parseLabel, sortLabels, winAnsi, titleKey, rangeText, shortTitle };

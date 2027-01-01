@@ -587,3 +587,60 @@ test('NimbusPost: picture-only labels come back unsorted, page count checked', a
   n.fetch = async () => { const b = await picturePdf(2); return { ok: true, arrayBuffer: async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) }; };
   await assert.rejects(np.run({}, n), /2 label pages for 3 (AWBs|orders)/);
 });
+
+// ── picture labels in a bulk file: their books come from our order ──────────
+
+const { _test: orderLabel } = require('../admin-order-label');
+const textOf = (page) => readPage(page).texts.map((t) => t.t).join(' ');
+/** What pdf-lib itself wrote on a page (hex strings), which readPage does not read. */
+const written = (page) => {
+  const { PDFArray, decodePDFRawStream } = require('pdf-lib');
+  const c = page.node.Contents();
+  const streams = c instanceof PDFArray ? c.asArray().map((r) => page.doc.context.lookup(r)) : [c];
+  const raw = streams.map((s) => Buffer.from(decodePDFRawStream(s).decode()).toString('latin1')).join('\n');
+  return [...raw.matchAll(/<([0-9A-Fa-f]+)>\s*Tj/g)].map((m) => Buffer.from(m[1], 'hex').toString('latin1')).join(' | ');
+};
+const picks = [
+  { awb: '7D1', order: 'IC-20261220-AAAAA', courier: 'DTDC Surface', items: [{ title: 'Book X', qty: 1 }, { title: 'किताब Book Z', qty: 2 }] },
+  { awb: '7D2', order: 'IC-CW-20261221-BBBBB-N2', courier: 'Delhivery', items: [{ title: 'Book X', qty: 1 }] },
+  { awb: '7D3', order: 'IC-20261222-CCCCC', courier: 'Delhivery', items: [{ title: 'Book X', qty: 1 }] },
+];
+const pictures = (readable = {}) => {
+  const n = fakeNp([...picks.map((p) => p.awb), ...Object.keys(readable)]);
+  const all = n.v2Fetch;
+  n.v2Fetch = async (path, opts = {}) => {
+    const r = await all(path, opts);
+    const want = path.startsWith('/v2/orders') ? new URLSearchParams(path.split('?')[1]).get('awb') : null;
+    if (want) r.data.data = r.data.data.filter((x) => x.shipment.awb === want);
+    return r;
+  };
+  n.fetch = async (url) => {
+    const awb = decodeURIComponent(url).split('/bulk/S')[1].replace('.pdf', '');
+    const b = readable[awb] ? await labelPdf([{ awb, orderNo: `IC-${awb}`, items: readable[awb] }]) : await picturePdf(1);
+    return { ok: true, arrayBuffer: async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) };
+  };
+  return n;
+};
+
+test('bulk: picture labels get a pick list by order code, placed before the labels', async () => {
+  const got = await orderLabel.bulkLabels([...picks, { awb: '9001', order: 'IC-20261223-DDDDD', courier: 'DTDC' }], pictures({ 9001: [{ name: 'Book Y', qty: 2 }] }));
+  const pages = (await PDFDocument.load(got.pdf)).getPages();
+  assert.equal(pages.length, 6, 'pick list, pick list by code, 1 readable label, 3 pictures');
+  assert.match(written(pages[0]), /PICK LIST .* - 1 labels - 2 books/);
+  const extra = written(pages[1]);
+  assert.match(extra, /LAST 3 LABELS, by order code - 5 books/);
+  assert.match(extra, /BBBBB-N2, \| CCCCC/, 'the two orders of one book share a row');
+  assert.match(extra, /AAAAA \| 3x \| 1 x Book X; 2 x Book Z/, 'letters the font lacks are left out, not an error');
+  assert.match(textOf(pages[2]), /9001/);
+  assert.deepEqual([got.summary.labels, got.summary.units, got.summary.image_units], [1, 2, 5]);
+  assert.deepEqual(got.summary.image_only, ['IC-CW-20261221-BBBBB-N2', 'IC-20261222-CCCCC', 'IC-20261220-AAAAA'], 'the pictures follow in the order of their list');
+});
+
+test('bulk: pictures alone, and pictures whose books are not known', async () => {
+  const alone = await orderLabel.bulkLabels(picks, pictures());
+  const pages = (await PDFDocument.load(alone.pdf)).getPages();
+  assert.equal(pages.length, 4);
+  assert.match(written(pages[0]), /LAST 3 LABELS/);
+  const plain = await orderLabel.bulkLabels(picks.map(({ items, ...p }) => p), pictures());
+  assert.deepEqual([(await PDFDocument.load(plain.pdf)).getPageCount(), plain.summary.image_units], [3, 0], 'as before when nobody says which books');
+});

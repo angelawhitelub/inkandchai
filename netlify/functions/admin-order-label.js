@@ -30,7 +30,7 @@
  */
 
 const { requireAdmin } = require('./utils/admin-auth');
-const { readPage, buildSortedLabels } = require('./utils/label-sort');
+const { readPage, buildSortedLabels, pickListByCode } = require('./utils/label-sort');
 const xbLabels = require('./admin-xpressbees-labels');
 const npV2 = require('./utils/nimbuspost-v2');
 
@@ -195,7 +195,11 @@ async function shownAwbs(bytes, awbs) {
   return seen;
 }
 
-/** One sorted, stamped PDF for many orders' labels. Read-only at both couriers. */
+/**
+ * One sorted, stamped PDF for many orders' labels. Read-only at both couriers.
+ * list: [{ awb, order, courier, items? }]. With items ([{ title, qty }]) the
+ * picture labels at the end get a pick list of their own, next to the first.
+ */
 async function bulkLabels(list, deps = {}) {
   const fetchImpl = deps.fetch || fetch;
   const sources = [];
@@ -252,6 +256,15 @@ async function bulkLabels(list, deps = {}) {
   } else {
     out = await PDFDocument.create();
   }
+  const listed = images.filter((x) => (x.items || []).length);
+  let imageUnits = 0;
+  if (listed.length) {
+    const extra = await pickListByCode(listed);
+    const at = out.getPageCount() - summary.labels;
+    (await out.copyPages(extra.doc, extra.doc.getPageIndices())).forEach((pg, i) => out.insertPage(at + i, pg));
+    imageUnits = extra.units;
+    images.sort((a, b) => extra.awbs.indexOf(a.awb) - extra.awbs.indexOf(b.awb));
+  }
   for (const img of images) {
     const fitted = await fitToThermal(img.bytes).catch(() => img.bytes);
     const doc = await PDFDocument.load(fitted, { updateMetadata: false });
@@ -260,7 +273,7 @@ async function bulkLabels(list, deps = {}) {
   }
   return {
     pdf: await out.save(),
-    summary: { ...summary, image_only: images.map((x) => x.order || x.awb), missing },
+    summary: { ...summary, image_only: images.map((x) => x.order || x.awb), image_units: imageUnits, missing },
   };
 }
 
