@@ -12,6 +12,8 @@
  *   GET            what the next run would mark (saves nothing)
  *   GET  ?days=30  the same, reading that many days back
  *   POST {days}    run now and save
+ *   {fresh:true} or ?fresh=1  read everything anew instead of adding to the saved
+ *                  marks: after a change of the reading rules. Marks set by hand stay.
  */
 
 const { createClient } = require('@supabase/supabase-js');
@@ -27,11 +29,11 @@ const CORS = {
 };
 const json = (statusCode, body) => ({ statusCode, headers: CORS, body: JSON.stringify(body) });
 
-async function run({ dryRun, days }, deps = {}) {
+async function run({ dryRun, days, fresh }, deps = {}) {
   const now = deps.now || Date.now();
   const db = deps.db || createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
   const { orders } = await (deps.listNotPicked || listNotPicked)(db, { minHours: 0, days: REPORT_DAYS, now });
-  const { marks, read, errors } = await C.scan({ db, kv: deps.kv, orders, now, mail: deps.mail }, { dryRun, days });
+  const { marks, read, errors } = await C.scan({ db, kv: deps.kv, orders, now, mail: deps.mail }, { dryRun, days, fresh });
   const waiting = new Set(orders.map((o) => o.razorpay_order_id));
   const list = Object.entries(C.joinMarks({ marks })).filter(([id]) => waiting.has(id));
   return {
@@ -47,9 +49,11 @@ exports.handler = async (event = {}) => {
   if (!fromCron) { const block = requireAdmin(event, CORS); if (block) return block; }
   let body = {};
   try { body = JSON.parse(event.body || '{}') || {}; } catch { body = {}; }
-  const asked = Number(body.days || (event.queryStringParameters || {}).days) || 0;
+  const q = event.queryStringParameters || {};
+  const asked = Number(body.days || q.days) || 0;
+  const fresh = !fromCron && (body.fresh === true || q.fresh === '1');
   try {
-    const r = await run({ dryRun: !fromCron && event.httpMethod !== 'POST', days: asked ? Math.min(60, Math.max(1, asked)) : undefined });
+    const r = await run({ dryRun: !fromCron && event.httpMethod !== 'POST', days: asked ? Math.min(60, Math.max(1, asked)) : undefined, fresh });
     console.log(`[pickup-complaints] read ${JSON.stringify(r.read)}, ${r.marked} orders marked${Object.keys(r.errors).length ? `, ${JSON.stringify(r.errors)}` : ''}`);
     return json(200, r);
   } catch (e) {

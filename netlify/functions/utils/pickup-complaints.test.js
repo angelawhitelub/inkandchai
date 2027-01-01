@@ -22,20 +22,24 @@ test('a pickup complaint, in the words customers use', () => {
 
 test('late or not received', () => {
   for (const t of ['Where is my order', 'Wher is my book? where is my book', 'Where is it?', 'it is 6 days now, where is it', 'I have not received my books yet', 'did not recieved the parcel', 'abhi tak nahi aaya', 'mera order kaha hai', 'Mera order kb tk aayega',
-    'मेरा ऑर्डर कब आएगा', 'it is very delayed', 'It has been more than 10 days', "it's 9 days now", 'You told me 3-5 days', 'I ordered on 20/12/2026', 'When will.i receive my order', 'please give me update',
+    'मेरा ऑर्डर कब आएगा', 'it is very delayed', 'whats the status??', 'Which date you deliver', 'Book deliver ni hui abhi tak', 'Please let me know books arrival', 'Kbtk book milegi', 'aur kitne din lagenge', 'It has been more than 10 days', "it's 9 days now", 'You told me 3-5 days', 'I ordered on 20/12/2026', 'When will.i receive my order', 'please give me update',
     'delivery already past the promised date', 'Please deliver it fast', 'I need it ASAP', 'missing book not received yet', 'kafi din ho gaye']) assert.equal(kind(t), 'late', t);
 });
 
 test('what is no complaint about a parcel that has not left', () => {
   for (const t of ['', 'Hi', 'ok', 'Thanks!', '[📷 Photo]', '[❤️ Reaction]', 'Future delivery', 'Nobody came', 'I want this order', 'Do you have this book in Hindi?', 'Where is it printed?', 'Which book should I pick?', 'Can I pick it up from your shop?',
-    'Can someone come to pick this book for return?', 'I want to return the book', 'The book came damaged, not happy', 'My pick up is done', 'It is out for delivery but not delivered', 'OTP was not received',
+    'Can someone come to pick this book for return?', 'I want to return the book', 'The book came damaged, not happy', 'My pick up is done', 'It is out for delivery but not delivered', 'OTP was not received', 'us number par call nahi aayega, sim band hai', 'I have not received my refund', 'please extend the delivery time',
     'Please refund as soon as possible', 'When will I get the refund', 'Hi Asha, your Ink & Chai order is confirmed! Order ID: IC-20261220-AAAAA. Not shipped yet.', '📦 Asha, your order just shipped! When will it arrive?']) assert.equal(kind(t), '', t);
 });
 
 test('asks to cancel, says to keep it, or neither', () => {
-  for (const t of ['Please cancel the order', 'kindly cancel it', 'I want my money back', 'refund karo', 'how to cancel the order', 'Better cancel it', 'I dont want it now', 'please get it cancelled', 'ऑर्डर कैंसिल करो']) assert.equal(cancel(t), true, t);
-  for (const t of ["I don't want to cancel", 'No cancellation please', "I don't want a refund, I want the books", 'deliver it asap or refund my money', 'i want my order', 'Please do not cancel my order']) assert.equal(cancel(t), false, t);
-  for (const t of ['Where is my order', 'Just want to know if all orders are cancelled or only one', 'By mistake my order is cancelled, can you order it again', 'What is your refund policy?', 'If I return it, will the refund be full?']) assert.equal(cancel(t), null, t);
+  for (const t of ['Please cancel the order', 'kindly cancel it', 'I want my money back', 'refund karo', 'how to cancel the order', 'Better cancel it', 'I dont want it now', 'please get it cancelled', 'ऑर्डर कैंसिल करो',
+    'I want my order cancelled', 'I want my order to be cancelled please', 'If not yet dispatched please cancel my order', '4 din me nahi mili to cancel kar dijiye', 'Is it possible to cancel the order?', 'cancel nahi ho raha hai', 'order cancel kar do na',
+    'why is there no cancellation option']) assert.equal(cancel(t), true, t);
+  for (const t of ["I don't want to cancel", 'No cancellation please', "I don't want a refund, I want the books", 'deliver it asap or refund my money', 'i want my order', 'Please do not cancel my order',
+    'Dispatch my order immediately and tell me within 24 hours, or process a full refund', 'Either cancel it or deliver it', 'mujhe cancel ni karna', 'cancel mat karo', 'I want shipment, not refund',
+    'Can you cancel this courier and send it from another courier service?', 'pls deliver it earliest dont delay', 'Please deliver as soon as possible']) assert.equal(cancel(t), false, t);
+  for (const t of ['Where is my order', 'Just want to know if all orders are cancelled or only one', 'By mistake my order is cancelled, can you order it again', 'What is your refund policy?', 'Kya hamara order cancel ho gaya hai?', 'book cancel kyu hua hai', 'Should I cancel the order?', 'Did you cancel my order?', 'please do not deliver on Sunday', 'You did not deliver it', 'If I return it, will the refund be full?']) assert.equal(cancel(t), null, t);
   // Both at once: still a complaint, and someone must decide first.
   assert.deepEqual(P.readMessage('Order is not picked up since 6 days, kindly cancel and refund'), { kind: 'pickup', cancel: true });
 });
@@ -151,6 +155,11 @@ test('a scan reads all three places, and one that fails is read again next time'
   const before = JSON.stringify(kv.m);
   await P.scan({ db, kv, orders, now: now + 3600e3, mail }, { dryRun: true });
   assert.equal(JSON.stringify(kv.m), before, 'a preview saves nothing');
+  kv.m.marks.orders['IC-20261220-AAAAA'].cancel = true;      // misread by older rules
+  await P.scan({ db, kv, orders, now: now + 3600e3, mail }, { days: 30 });
+  assert.equal(kv.m.marks.orders['IC-20261220-AAAAA'].cancel, true, 'reading the same messages again changes nothing');
+  await P.scan({ db, kv, orders, now: now + 3600e3, mail }, { days: 30, fresh: true });
+  assert.equal(kv.m.marks.orders['IC-20261220-AAAAA'].cancel, undefined, 'a fresh reading does');
 });
 
 test('marks that cannot be read never break a list', async () => {

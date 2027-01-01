@@ -50,7 +50,7 @@ const NO = `(?:${W(NOT)}|n't(?![\\p{L}]))`;
 const PICK = 'pick(?:ed|ing|s)(?:[\\s-]*(?:it\\s+)?ups?)?|pick[\\s-]*(?:it\\s+)?ups?|pick(?=\\s+(?:my|the|this|these|it|parcel|order|shipment|package))|pikup|पिक\\s*-?\\s*अप|पिकअप';
 const PICKUP = 'pick(?:ed|ing)?[\\s-]*ups?|pikup|पिक\\s*-?\\s*अप|पिकअप';
 const SHIP = 'ship(?:ped|ping|ment)?|dispatch(?:ed|ing)?|despatch(?:ed)?|bhej\\w*|rawana|भेज\\p{L}*|डिस्पैच';
-const WHEN = 'when|why|kab|kb|kyu|kyun|kyo|kyon|how (?:many|much|long)|how come|कब|क्यों';
+const WHEN = 'when|which (?:date|day)|why|kab|kb|ka?b ?ta?k|kyu|kyun|kyo|kyon|how (?:many|much|long)|how come|कब|क्यों';
 const THING = 'orders?|parcels?|parsal|package|books?|kitab|courier|shipment|delivery|deliver|items?|products?|ऑर्डर|आर्डर|किताब|पार्सल|बुक';
 const GOT = 'rec(?:ei|ie|i|e)v\\w*|arriv\\w*|deli?ver\\w*|delever\\w*|come|coming|came|reach\\w*|got|get|aay?[aei]\\w*|ay[aei]|mil[aei]\\w*|pahu\\w*|poh\\w*ch\\w*|मिल\\p{L}*|आया|आयी|आई|आए\\p{L}*|आय\\p{L}*|पहुं\\p{L}*';
 const COUNT = '\\d+(?:\\s*(?:-|to)\\s*\\d+)?|an?|one|two|three|four|five|six|seven|eight|nine|ten|so many|many|couple of|few|several|ek|do|teen|char|paanch|itne|kit+ne|kafi';
@@ -80,10 +80,11 @@ const PICKUP_SAYS = [
 const LATE_SAYS = [
   // "not received", "still don't get my order", "abhi tak nahi aaya"
   `${NO}${GAP(35)}${W(GOT)}`,
-  `${W('aay?[aei]|ay[aei]|mil[aei]|mila|pahu\\w*|recei\\w*|deliver\\w*|मिला|आया')}${GAP(15)}${W('nahi+n?|nahin|nhi+n?|nai|not|नहीं|नही')}`,
+  `${W('aay?[aei]|ay[aei]|mil[aei]|mila|pahu\\w*|recei\\w*|deliver\\w*|मिला|आया')}${GAP(15)}${W('nahi+n?|nahin|nhi+n?|nai|ni|not|नहीं|नही')}`,
   // "where is my order", "what is the status of my order", "koi update nahi"
   `${W("where(?:'?s| is| are)?|status|kaha+n?|kidhar|कहाँ|कहां")}${GAP(35)}${W(THING)}`,
   `${W('w[ah]re is|were is')}${GAP(10)}${W('my')}`,
+  `${W("what(?:'?s| is)")}\\s+(?:the |its |it's |my )?${W('status')}|${W(THING)}\\s+${W('arrival')}`,
   // "where is it?", with nothing after it ("where is it printed" is another question)
   `${W("where(?:'?s| is)")}\\s+(?:it|they)(?:\\s+now)?\\s*(?:[?.!,]|$)`,
   `${W(THING)}${GAP(25)}${W('kaha+n?|kidhar|kab|kb|status|कहाँ|कहां|कब')}`,
@@ -102,6 +103,7 @@ const LATE_TOO = [
   `${W("more than|over|already|been|since|past|almost|wait(?:ing|ed)?|after|from|se|it's|told me|tell|said|promised")}${GAP(20)}${W(SPAN)}`,
   `${W(SPAN)}${GAP(15)}${W('passed|over|since|ago|ho ga\\w*|hog\\w*|ho gy\\w*|beet|से|हो')}`,
   `${W('kafi|itne|bahut')}\\s+${W('din+|time')}`,
+  `${W('kitn[aei]')}${GAP(12)}${W('time|din+|days?|samay')}`,
   // "I ordered on 20/12", "I placed my order on 17th Dec"
   `${W('ordered|placed|order kia|order kiya|booked')}${GAP(25)}${W('on')}\\s+(?:the\\s+)?\\d`,
   // "when will it come", "kab tak aayega", "how many days will it take", "delivery date"
@@ -116,23 +118,44 @@ const MONEY = re(W('refund\\w*|money back|paisa|paise|payment back'));
 const PICK_TROUBLE = re(`${NO}${GAP(12)}${W('pick(?:ed)?')}|${W(PICKUP)}${GAP(12)}(?:${NO}|${W('pending|delay\\w*|so long')})|${W('pending')}${GAP(6)}${W(PICKUP)}`);
 const OTHER = re(`${W('return(?:ed|ing|s)?|exchange|self[\\s-]*pick\\w*|unboxing|damaged|torn|wrong (?:book|item|copy)')}|${W('can|may|could|shall')}\\s+i\\s+(?:come\\s+(?:and|to)\\s+)?${W(PICK)}|${W('come|someone|somebody')}${GAP(12)}${W('to pick')}`);
 const MOVED = re(W('pick(?:ed)?[\\s-]*up (?:is |was |has been )?(?:done|completed|successful)|has been picked up|out for delivery|in transit|has reached|reached my (?:city|town|area)|otp'));
+// What did not come is a call or the money, not the parcel. And asking for a later delivery.
+const NO_CALL = re(`${W('calls?|sim|phone|mobile')}${GAP(12)}${NO}${GAP(6)}${W('aa?y\\w*|aa? ?r\\w*|chal\\w*|lag\\w*|receiv\\w*|work\\w*')}|${NO}${GAP(20)}${W('refund|money|amount|otp|calls?|reply|response|answer|invoice|code|link|sms|messages?|e?mails?')}|${W('extend')}${GAP(15)}${W('deliver\\w*|time|date')}`);
+const A_THING = re(W('order(?:s|ed)?|parcels?|books?|package|courier|shipment|kitab'));
 // Taps on our own buttons, and our own messages pasted back.
 const BUTTON = /^(?:future delivery|nobody came|i want this order|cancel this order|yes|no|ok(?:ay)?|hi|hello|hey|thanks?(?: you)?)[.!? ]*$/i;
 const OURS = /ink\s*&\s*chai order is confirmed|your order just shipped|tap to track your parcel|your order has been placed/i;
 
-const DROP = 'cancel|cancel it|cancle|cancil|cancal|cancell|cancelation|cancellation|cancelling|कैंसिल|कैंसल';
+const DROP = 'cancel|cancle|cancil|cancal|cancell|cancelation|cancellation|cancelling|कैंसिल|कैंसल';
 const CANCEL = [
   W(DROP),
   `${W('please|pls|plz|kindly|want|need|get')}${GAP(25)}${W('cancell?ed')}|${W('cancell?ed it')}`,
   W('refund|money back|paise? wap[ai]s|paisa wap[ai]s|return my money|give (?:me )?my money'),
   `${NO}${GAP(8)}${W('need|want|chahiye')}${GAP(10)}${W('anymore|any more|now|it|(?:this|the|my) order')}`,
 ].map(re);
-// "I don't want a refund, I want the books", "deliver it or refund me" keep the order.
-const KEEP_IT = [
-  `${NO}${GAP(25)}${W('cancel\\w*|cancle\\w*|refund')}`,
-  `${W('want')}\\s+(?:my |the |this |these |both )*${W('books?|orders?|shipment|parcel')}`,
-  `${W('deliver|send|ship')}${GAP(40)}${W('or')}${GAP(15)}${W('refund|cancel\\w*')}`,
+// About cancelling, but no request: "cancel ho gaya kya?", "why did you cancel it", "should I cancel?"
+const ASKS_ABOUT = [
+  `${W(DROP)}${GAP(12)}${W('ho ?ga?[iy]\\w*|ho ?ch?uk\\w*|hua|hui|hue|(?:kar|kr) (?:di|diya|diye|dia|dya)')}(?!\\s*ji)`,
+  `${W('should')}\\s+(?:i|we)\\s+${W(DROP)}`,
+  `${W('did|have|has')}\\s+(?:you|u|they|it)\\s+${W(DROP)}`,
+  `${W('is|was')}\\s+(?:my |the |this |our )?(?:order|it|book|parcel)\\s+${W(DROP)}`,
 ].map(re);
+// They want the books: "I don't want a refund", "dispatch it or refund me", "cancel this courier, use another one".
+const KEEP_IT = [
+  `${NO}\\s+(?:\\p{L}+\\s+){0,2}?${W('want|wanna|need|wish|like|going|looking|asking')}${GAP(20)}${W('cancel\\w*|cancle\\w*|refund')}`,
+  `${NO}\\s+(?:please |pls |plz )?${W('cancel|cancle|cancal|cancell|cancellation|cancelation')}(?!\\s+(?:option|button|link|policy|available))`,
+  `${W(DROP)}\\s+(?:order\\s+)?${W('nahi+n?|nahin|nhi+n?|ni|nai|mat|na|मत|नहीं|नही')}\\s+${W('ka?r(?:n[ai]|o|e|ein|w[ai]na|v[ai]na|ung\\w*)|chah\\w*|kijiye|kijie')}`,
+  `${W('want')}\\s+(?:my |the |this |these |both )*${W('books?|orders?|shipment|parcel')}(?!${GAP(20)}${W('cancel\\w*|cancle\\w*|refund\\w*|return\\w*')})`,
+  `${W('want|need')}${GAP(30)}${W('not')}\\s+(?:a |the |any |my )?${W('refund|cancel\\w*|money')}`,
+  `${W('deliver|send|ship|dispatch')}${GAP(110)}${W('or')}${GAP(25)}${W('refund|cancel\\w*')}`,
+  `${W(DROP)}${GAP(20)}${W('or')}${GAP(15)}${W('deliver\\w*|send|ship|dispatch|complete')}`,
+  `${W(DROP)}${GAP(60)}${W('(?:other|another|different) (?:courier|delivery|service)\\w*')}`,
+].map(re);
+// "Please deliver it", said after a cancel request, takes the request back.
+const SEND_IT = [
+  `${W('please|pls+|plz+|kindly|jaldi|just')}${GAP(15)}${W('deliver|dispatch|ship')}`,
+  `${W('deliver|delivery|dispatch|ship')}${GAP(25)}${W('asap|as soon as|soon|earliest|faster|fast|quick|quickly|urgently|immediately|jaldi')}`,
+].map(re);
+const DONT_SEND = re(`${NO}${GAP(10)}${W('deliver|delivery|dispatch|ship')}`);
 const POLICY = re(`${W('policy|policies')}|${W('if')}${GAP(60)}${W('refund|return')}`);
 
 const tidy = (text) => String(text || '').normalize('NFKC')
@@ -150,11 +173,13 @@ function readMessage(text) {
   const t = tidy(text);
   const nothing = { kind: '', cancel: null };
   if (!t || t.length > 4000 || /^\[[^\]]*\]$/.test(t) || OURS.test(t)) return nothing;
-  const cancel = says(KEEP_IT, t) ? false : says(CANCEL, t) && !POLICY.test(t) ? true : null;
+  const cancel = says(KEEP_IT, t) ? false
+    : says(CANCEL, t) ? (POLICY.test(t) || says(ASKS_ABOUT, t) ? null : true)
+      : says(SEND_IT, t) && !DONT_SEND.test(t) ? false : null;
   let kind = '';
   if (!BUTTON.test(t)) {
     const trouble = PICK_TROUBLE.test(t);
-    if (trouble || !(OTHER.test(t) || MOVED.test(t))) {
+    if (trouble || !(OTHER.test(t) || MOVED.test(t) || (NO_CALL.test(t) && !A_THING.test(t)))) {
       kind = trouble || says(PICKUP_SAYS, t) ? 'pickup'
         : says(LATE_SAYS, t) || (!MONEY.test(t) && says(LATE_TOO, t)) ? 'late' : '';
     }
@@ -423,10 +448,11 @@ const readJSON = async (s, key) => (await s.get(key, { type: 'json' })) || {};
  * Read what is new, mark the orders, save. `orders`: raw rows of the orders no
  * courier has picked up. A place that cannot be read does not stop the others
  * and is read again from the same point next time.
- * opts.dryRun saves nothing; opts.days reads that many days back instead.
+ * opts.dryRun saves nothing; opts.days reads that many days back instead;
+ * opts.fresh forgets the saved readings first (after the reading rules changed).
  */
-async function scan({ db, kv = store(), orders, now = Date.now(), mail }, { dryRun = false, days } = {}) {
-  const saved = await readJSON(kv, 'marks');
+async function scan({ db, kv = store(), orders, now = Date.now(), mail }, { dryRun = false, days, fresh = false } = {}) {
+  const saved = fresh ? {} : await readJSON(kv, 'marks');
   const readTo = { ...(saved.read_to || {}) };
   const errors = {};
   const counts = {};
