@@ -655,3 +655,13 @@
 
 [functions."ndr-manager"]
   schedule = "0 * * * *"
+
+# Customers who complain that their order is not picked up (owner, 1 Jan 2027):
+# reads chats, tickets and support@ emails and marks their orders. Own slot.
+[functions."pickup-complaints-scheduled"]
+  schedule = "10,40 * * * *"
+
+# 16:00 IST: their labels to the owner by email + WhatsApp. 16:15 only retries a
+# run that sent nothing. Own slot (up to 150 courier lookups, 1.3 s apart).
+[functions."complaint-labels-scheduled"]
+  schedule = "30,45 10 * * *"

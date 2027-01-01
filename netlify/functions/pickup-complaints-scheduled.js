@@ -1,0 +1,61 @@
+/**
+ * Scheduled: pickup-complaints-scheduled -- at :10 and :40 of every hour (jobs.toml)
+ *
+ * Reads new WhatsApp/Instagram chats, support tickets and emails to support@
+ * for customers who say their order is not picked up, late or not received, and
+ * marks the orders that no courier has picked up (utils/pickup-complaints).
+ * Marked orders go to the top of Not Picked Up, first in the warehouse pick app
+ * and the 9 PM booking run, and into the 4 PM label email
+ * (complaint-labels-scheduled). Writes one KV document; sends nothing.
+ *
+ * Owner over HTTP:
+ *   GET            what the next run would mark (saves nothing)
+ *   GET  ?days=30  the same, reading that many days back
+ *   POST {days}    run now and save
+ */
+
+const { createClient } = require('@supabase/supabase-js');
+const { requireAdmin } = require('./utils/admin-auth');
+const { listNotPicked, REPORT_DAYS } = require('./utils/not-picked-up-list');
+const C = require('./utils/pickup-complaints');
+
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'Content-Type, X-Admin-Key, X-Admin-Token',
+  'Content-Type': 'application/json',
+  'Cache-Control': 'no-store',
+};
+const json = (statusCode, body) => ({ statusCode, headers: CORS, body: JSON.stringify(body) });
+
+async function run({ dryRun, days }, deps = {}) {
+  const now = deps.now || Date.now();
+  const db = deps.db || createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
+  const { orders } = await (deps.listNotPicked || listNotPicked)(db, { minHours: 0, days: REPORT_DAYS, now });
+  const { marks, read, errors } = await C.scan({ db, kv: deps.kv, orders, now, mail: deps.mail }, { dryRun, days });
+  const waiting = new Set(orders.map((o) => o.razorpay_order_id));
+  const list = Object.entries(C.joinMarks({ marks })).filter(([id]) => waiting.has(id));
+  return {
+    dry_run: !!dryRun, not_picked_up: orders.length, read, errors,
+    marked: list.length, about_pickup: list.filter(([, m]) => m.kind === 'pickup').length, asked_to_cancel: list.filter(([, m]) => m.cancel).length,
+    orders: list.sort((a, b) => b[1].last_at - a[1].last_at).map(([order_id, m]) => ({ order_id, ...m })),
+  };
+}
+
+exports.handler = async (event = {}) => {
+  if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: CORS, body: '' };
+  const fromCron = !!(event.headers && event.headers['x-cloudflare-cron']);
+  if (!fromCron) { const block = requireAdmin(event, CORS); if (block) return block; }
+  let body = {};
+  try { body = JSON.parse(event.body || '{}') || {}; } catch { body = {}; }
+  const asked = Number(body.days || (event.queryStringParameters || {}).days) || 0;
+  try {
+    const r = await run({ dryRun: !fromCron && event.httpMethod !== 'POST', days: asked ? Math.min(60, Math.max(1, asked)) : undefined });
+    console.log(`[pickup-complaints] read ${JSON.stringify(r.read)}, ${r.marked} orders marked${Object.keys(r.errors).length ? `, ${JSON.stringify(r.errors)}` : ''}`);
+    return json(200, r);
+  } catch (e) {
+    console.error('[pickup-complaints]', e);
+    return json(500, { error: e.message });
+  }
+};
+
+exports._test = { run };

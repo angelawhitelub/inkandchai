@@ -100,9 +100,12 @@ async function clear({ dryRun }, deps = {}) {
 async function candidates(deps = {}) {
   const ship = require('./xpressbees-ship');
   const db = deps.db || createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
-  const c = await (deps.listCandidates || ship.listCandidates)(db, DAYS, { reship: true });
+  const complaints = require('./utils/pickup-complaints');
+  const [c, marks] = await Promise.all([(deps.listCandidates || ship.listCandidates)(db, DAYS, { reship: true }), (deps.readMarks || complaints.readMarks)()]);
   return {
-    ids: [...new Set(c.ready.map((r) => String(r.order_id)))].slice(0, 1000),
+    // Customers who complained about the pickup are booked first (owner, 1 Jan 2027):
+    // it decides who gets a courier when the wallet runs short.
+    ids: complaints.complaintsFirst([...new Set(c.ready.map((r) => String(r.order_id)))], marks, (id) => id).slice(0, 1000),
     held: c.held.map((h) => ({ order_id: h.order_id, kind: h.kind, reason: h.reason })),
   };
 }

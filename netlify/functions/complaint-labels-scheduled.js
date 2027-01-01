@@ -1,0 +1,262 @@
+/**
+ * Scheduled: complaint-labels-scheduled -- daily 16:00 IST (jobs.toml); 16:15
+ * tries again only if nothing went out at 16:00.
+ *
+ * Owner, 1 Jan 2027: "auto prioritise order if customer complaints regarding non
+ * pickup ... send me labels of those customers automatically daily at 4:00pm".
+ * Emails the owner one PDF (pick list, then labels) for the customers who
+ * complained and whose order no courier has picked up, with what each of them
+ * said, and WhatsApps them the same PDF. Nothing goes to a customer, and
+ * nothing is booked, cancelled or changed at a courier.
+ *
+ * Each label goes out once per AWB: a second copy is how an order gets packed
+ * twice. Orders still waiting stay in the email's list with the day their label
+ * went out. No label for a customer who asked to cancel or for the money back,
+ * or for an order with no courier yet (the 9 PM run books those first).
+ *
+ * Config (Worker vars/secrets; the repository is public, so no numbers here):
+ *   COMPLAINT_LABEL_EMAILS  default NPU_REPORT_EMAILS, then DAILY_REPORT_EMAIL, then STORE_OWNER_EMAIL
+ *   COMPLAINT_LABEL_PHONES  default STORE_OWNER_PHONE
+ *   LABEL_TEMPLATE          default packing_labels_pdf (utils/labels-whatsapp)
+ *
+ * Owner over HTTP:
+ *   GET                 who is on the list now; asks no courier, sends nothing
+ *   POST {dry_run:true} everything except sending: couriers asked, PDF built
+ *   POST {send:true}    send it now
+ */
+
+const { createClient } = require('@supabase/supabase-js');
+const { requireAdmin } = require('./utils/admin-auth');
+const { listNotPicked, REPORT_DAYS } = require('./utils/not-picked-up-list');
+const { checkPickups } = require('./utils/pickup-live');
+const C = require('./utils/pickup-complaints');
+
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'Content-Type, X-Admin-Key, X-Admin-Token',
+  'Content-Type': 'application/json',
+  'Cache-Control': 'no-store',
+};
+const json = (statusCode, body) => ({ statusCode, headers: CORS, body: JSON.stringify(body) });
+
+const DAY = 86400e3;
+const KEEP_LABELS = 60 * DAY;
+const XB_GAP_MS = 1300;                 // faster than this and XpressBees blocks the shop
+const MAX_LABELS = 150;                 // one PDF; the rest go tomorrow, longest wait first
+const MAIL_LIMIT = 9 * 1024 * 1024;     // bigger attachments are refused by the mail companies
+const LAST_TRY = 16 * 60 + 10;          // from 16:10 IST there is no later run today
+
+const ist = (ms) => new Date(ms + 5.5 * 3600e3);
+const istDate = (ms) => ist(ms).toISOString().slice(0, 10);
+const istMinutes = (ms) => ist(ms).getUTCHours() * 60 + ist(ms).getUTCMinutes();
+const dayName = (ms) => ist(ms).toLocaleDateString('en-IN', { timeZone: 'UTC', day: 'numeric', month: 'short' });
+const list = (v) => String(v || '').split(/[,\s;]+/).map((x) => x.trim()).filter(Boolean);
+const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+function recipients(env = process.env) {
+  const { normalizePhone } = require('./utils/whatsapp');
+  return {
+    emails: [...new Set(list(env.COMPLAINT_LABEL_EMAILS || env.NPU_REPORT_EMAILS || env.DAILY_REPORT_EMAIL || env.STORE_OWNER_EMAIL).filter((e) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)))],
+    phones: [...new Set(list(env.COMPLAINT_LABEL_PHONES || env.STORE_OWNER_PHONE).map(normalizePhone).filter(Boolean))],
+  };
+}
+
+/** Pure. The marked rows, sorted by what has to happen with them. Said "pickup" first, then longest wait. */
+function groups(rows, marks) {
+  const g = { fresh: [], sent: [], unbooked: [], decide: [] };
+  for (const r of rows) {
+    const mark = marks[r.order_id];
+    if (!mark) continue;
+    const x = { ...r, mark };
+    const awb = String(r.tracking_id || '').trim();
+    if (mark.cancel === true) g.decide.push(x);
+    else if (!awb || r.bucket === 'not_booked') g.unbooked.push(x);
+    else if (mark.label_awb === awb) g.sent.push(x);
+    else g.fresh.push(x);
+  }
+  const first = (a, b) => (a.mark.kind === 'pickup' ? 0 : 1) - (b.mark.kind === 'pickup' ? 0 : 1) || String(a.created_at).localeCompare(String(b.created_at));
+  for (const l of Object.values(g)) l.sort(first);
+  return g;
+}
+
+/** XpressBees one at a time with a pause; after a refusal it is not asked again. */
+function gentle(xb = require('./utils/xpressbees'), gap = XB_GAP_MS) {
+  let line = Promise.resolve();
+  let next = 0;
+  let refused = false;
+  return {
+    track: (awb) => {
+      const turn = line.then(async () => {
+        if (refused) throw new Error('XpressBees refused an earlier lookup');
+        const wait = next - Date.now();
+        if (wait > 0) await new Promise((r) => { setTimeout(r, wait); });
+        next = Date.now() + gap;
+        try { return await xb.track(awb); } catch (e) {
+          if (/HTTP (?:403|429)|web page|too many|rate limit|blocked/i.test(String((e && e.message) || e))) refused = true;
+          throw e;
+        }
+      });
+      line = turn.catch(() => {});
+      return turn;
+    },
+  };
+}
+
+// ── the email ────────────────────────────────────────────────────────────────
+
+const waited = (r) => plural(Math.max(1, Math.floor(Number(r.age_hours || 0) / 24)), 'day');
+const payName = { prepaid: 'paid', cod: 'COD', partial_cod: 'part paid', replacement: 'replacement' };
+const box = (title, note, body) => `<h3 style="margin:22px 0 2px;font-size:16px;color:#222;">${title}</h3>${note ? `<p style="margin:0 0 8px;color:#666;font-size:13px;">${note}</p>` : ''}${body}`;
+
+function rowHtml(r, extra = '') {
+  const m = r.mark;
+  const who = [r.customer_name, r.customer_phone].filter(Boolean).map(esc).join(' · ');
+  const said = m.text ? `“${esc(m.text)}”` : 'Marked by hand';
+  const where = `${esc((m.via || []).join(', '))}, ${dayName(m.text_at || m.last_at)}${m.times > 1 ? ` (${m.times} messages)` : ''}${m.ticket ? ` · ${esc(m.ticket)}` : ''}`;
+  return `<div style="border-top:1px solid #e6e0d6;padding:9px 0;">
+    <div><strong>${esc(r.order_id)}</strong> · <strong style="color:#b02020;">${waited(r)}</strong> · ${esc(payName[r.payment] || r.payment || '')} ₹${esc(r.amount_rs)}${extra ? ` · ${extra}` : ''}</div>
+    <div style="color:#333;">${said} <span style="color:#888;">${where}</span></div>
+    <div style="color:#666;font-size:13px;">${esc(r.books)}</div>
+    <div style="color:#888;font-size:12px;">${who}${r.tracking_id ? ` · ${esc(r.courier)} ${esc(r.tracking_id)}` : ''}</div>
+  </div>`;
+}
+
+function emailHtml({ g, labelled, missing, cancelled, moved, when, attached, more, errors }) {
+  const parts = [];
+  const why = new Map(missing.map((x) => [x.order, x.reason]));
+  if (labelled.length) {
+    parts.push(box(`Labels to pack first: ${labelled.length}`,
+      `${attached ? 'The PDF is attached: pick list first, then the labels.' : 'The PDF was too big for email. It is on your WhatsApp; or use Admin → Not Picked Up → Customer complained → Labels.'} These labels were also in the daily label files, so check the parcel is not already packed.`,
+      labelled.map((r) => rowHtml(r)).join('')));
+  } else {
+    parts.push(`<p style="margin:12px 0;">No new labels today.</p>`);
+  }
+  if (more) parts.push(`<p style="color:#666;font-size:13px;">${plural(more, 'more order')} did not fit in this PDF and will be in tomorrow's.</p>`);
+  if (missing.length) {
+    parts.push(box(`Label not found: ${missing.length}`, 'No courier had a label for these. Open the order in the admin panel.',
+      g.fresh.filter((r) => why.has(r.order_id)).map((r) => rowHtml(r, esc(why.get(r.order_id)))).join('')));
+  }
+  const noCourier = [...g.unbooked.map((r) => [r, '']), ...cancelled.map((r) => [r, 'the courier cancelled its booking'])];
+  if (noCourier.length) parts.push(box(`No courier yet: ${noCourier.length}`, 'The 9 PM run books these first. One that is still here tomorrow needs a fix: address, pincode or release date.', noCourier.map(([r, x]) => rowHtml(r, x)).join('')));
+  if (g.decide.length) parts.push(box(`Asked to cancel or for a refund: ${g.decide.length}`, 'No label was made. Call the customer, then cancel or pack.', g.decide.map((r) => rowHtml(r)).join('')));
+  if (g.sent.length) parts.push(box(`Label already sent, still not picked up: ${g.sent.length}`, 'Check whether these parcels are packed and handed over.', g.sent.map((r) => rowHtml(r, `label sent ${dayName(r.mark.label_at)}`)).join('')));
+  const notes = [];
+  if (moved) notes.push(`${plural(moved, 'more order')} had a complaint but the courier has just picked ${moved === 1 ? 'it' : 'them'} up.`);
+  const names = { chats: 'WhatsApp chats', tickets: 'Support tickets', mail: 'Emails' };
+  for (const [k, v] of Object.entries(errors || {})) notes.push(names[k] ? `${names[k]} could not be read today (${esc(v)}), so a complaint may be missing.` : esc(v));
+  return `<div style="font-family:Helvetica,Arial,sans-serif;font-size:14px;line-height:1.45;color:#222;max-width:680px;">
+    <h2 style="margin:0 0 4px;font-size:19px;">Customers complaining about pickup</h2>
+    <p style="color:#666;margin:0;font-size:12px;">${esc(when)}. Read from WhatsApp bot chats, support tickets and support@ emails.</p>
+    ${parts.join('')}
+    ${notes.length ? `<p style="margin:20px 0 0;color:#666;font-size:12px;">${notes.join('<br>')}</p>` : ''}
+  </div>`;
+}
+
+// ── the run ──────────────────────────────────────────────────────────────────
+
+async function run({ mode, now = Date.now() }, deps = {}) {
+  const kv = deps.kv || C.store();
+  const labels = await C.readJSON(kv, 'labels');
+  const today = istDate(now);
+  if (mode === 'cron' && labels.last_day === today) return { sent: false, reason: 'already sent today' };
+
+  const db = deps.db || createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
+  const { orders, rows } = await (deps.listNotPicked || listNotPicked)(db, { minHours: 0, days: REPORT_DAYS, now });
+  const dry = mode === 'look' || mode === 'dry';
+  const { marks, read, errors } = await C.scan({ db, kv, orders, now, mail: deps.mail }, { dryRun: dry });
+  const g = groups(rows, C.joinMarks({ marks, manual: await C.readJSON(kv, 'manual'), labels }));
+  const counts = Object.fromEntries(Object.entries(g).map(([k, v]) => [k, v.length]));
+  const to = deps.to || recipients();
+  const out = { mode, counts, read, errors, to: { emails: to.emails.length, phones: to.phones.length } };
+  const brief = (r) => ({ order_id: r.order_id, days: Math.floor(Number(r.age_hours || 0) / 24), payment: r.payment, courier: r.courier, awb: r.tracking_id || '', ...r.mark });
+  if (mode === 'look') return { ...out, orders: Object.fromEntries(Object.entries(g).map(([k, v]) => [k, v.map(brief)])) };
+
+  // Ask the couriers now: a parcel collected an hour ago needs no label.
+  const raw = new Map(orders.map((o) => [o.razorpay_order_id, o]));
+  const live = g.fresh.length ? await (deps.checkPickups || checkPickups)(g.fresh.map((r) => raw.get(r.order_id)), { xb: gentle(deps.xb, deps.gap) }) : new Map();
+  const state = (r) => (live.get(raw.get(r.order_id).id) || {}).state || 'unknown';
+  const moved = g.fresh.filter((r) => state(r) === 'moved');
+  const cancelled = g.fresh.filter((r) => state(r) === 'cancelled');
+  g.fresh = g.fresh.filter((r) => !moved.includes(r) && !cancelled.includes(r));
+  const batch = g.fresh.slice(0, MAX_LABELS);
+  const more = g.fresh.length - batch.length;
+
+  let pdf = null;
+  let summary = { labels: 0, units: 0 };
+  let missing = [];
+  let labelError = '';
+  if (batch.length) {
+    try {
+      const made = await (deps.bulkLabels || require('./admin-order-label')._test.bulkLabels)(batch.map((r) => ({ awb: String(r.tracking_id).trim().toUpperCase(), order: r.order_id, courier: r.courier })));
+      pdf = made.pdf ? Buffer.from(made.pdf) : null;
+      summary = made.summary || summary;
+      missing = made.summary ? made.summary.missing || [] : made.missing || [];
+    } catch (e) { labelError = String(e.message || e).slice(0, 200); missing = batch.map((r) => ({ order: r.order_id, reason: labelError })); }
+  }
+  const without = new Set(missing.map((x) => x.order));
+  const labelled = pdf ? batch.filter((r) => !without.has(r.order_id)) : [];
+  Object.assign(out, { labels: labelled.length, books: summary.units, pdf_bytes: pdf ? pdf.length : 0, picked_up_since: moved.map((r) => r.order_id), courier_cancelled: cancelled.map((r) => r.order_id), missing, more });
+  if (mode === 'dry') return { ...out, orders: labelled.map(brief) };
+  // The couriers' label service was down: let the 16:15 run try before sending a list without labels.
+  if (batch.length && !pdf && mode === 'cron' && istMinutes(now) < LAST_TRY) return { ...out, sent: false, reason: `no labels could be made, trying again at 16:15: ${labelError || 'no courier had one'}` };
+
+  const attached = !!pdf && pdf.length <= MAIL_LIMIT;
+  const filename = `complaint-labels-${today}.pdf`;
+  const when = `${ist(now).toLocaleDateString('en-IN', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}, ${ist(now).toLocaleTimeString('en-IN', { timeZone: 'UTC', hour: 'numeric', minute: '2-digit' })}`;
+  const waiting = labelled.length + g.sent.length + g.unbooked.length + cancelled.length + g.decide.length + missing.length;
+  const html = emailHtml({ g, labelled, missing, cancelled, moved: moved.length, when, attached, more, errors });
+  const subject = labelled.length ? `📣 Pickup complaints: ${plural(labelled.length, 'label')} to pack first · ${dayName(now)}`
+    : waiting ? `📣 Pickup complaints: no new labels, ${plural(waiting, 'order')} waiting · ${dayName(now)}` : `📣 Pickup complaints: none waiting · ${dayName(now)}`;
+
+  const email = [];
+  for (const addr of to.emails) {
+    const r = await (deps.sendEmail || require('./utils/email').sendEmail)({ to: addr, subject, html, ...(attached ? { attachments: [{ filename, content: pdf, contentType: 'application/pdf' }] } : {}) })
+      .catch((e) => ({ ok: false, error: e.message }));
+    email.push({ ok: !!r && r.ok !== false, ...(r && r.error ? { error: String(r.error).slice(0, 200) } : {}) });
+  }
+  const whatsapp = [];
+  if (pdf && to.phones.length) {
+    const wa = deps.wa || require('./utils/whatsapp');
+    const media = await wa.uploadMedia(pdf, { mime: 'application/pdf', filename });
+    for (const phone of to.phones) {
+      if (!media.ok) { whatsapp.push({ ok: false, error: 'the PDF could not be uploaded to WhatsApp' }); continue; }
+      const day = `${dayName(now)}, customers who complained`;
+      const { to: _, ...r } = await require('./utils/labels-whatsapp').deliver(phone, {
+        mediaId: media.id, filename, template: process.env.LABEL_TEMPLATE || 'packing_labels_pdf', params: [day, labelled.length, summary.units],
+        caption: `Labels of customers who complained about pickup, ${dayName(now)}: ${plural(labelled.length, 'label')}, ${plural(summary.units, 'book')}. Please pack these first.`,
+      }, wa);
+      whatsapp.push(r);
+    }
+  }
+
+  // A label counts as sent once the PDF reached at least one place.
+  const pdfArrived = (attached && email.some((e) => e.ok)) || whatsapp.some((w) => w.ok);
+  const told = email.some((e) => e.ok) || whatsapp.some((w) => w.ok);
+  if (told) {
+    const keep = Object.fromEntries(Object.entries(labels.orders || {}).filter(([, l]) => now - l.at < KEEP_LABELS));
+    if (pdfArrived) for (const r of labelled) keep[r.order_id] = { at: now, awb: String(r.tracking_id).trim() };
+    // A send by hand does not replace the day's 4 PM run.
+    await kv.setJSON('labels', { ...labels, ...(mode === 'cron' ? { last_day: today } : {}), last_at: now, orders: keep });
+  }
+  return { ...out, sent: told, pdf_arrived: pdfArrived, subject, email, whatsapp };
+}
+
+exports.handler = async (event = {}) => {
+  if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: CORS, body: '' };
+  const fromCron = !!(event.headers && event.headers['x-cloudflare-cron']);
+  if (!fromCron) { const block = requireAdmin(event, CORS); if (block) return block; }
+  let body = {};
+  try { body = JSON.parse(event.body || '{}') || {}; } catch { body = {}; }
+  const mode = fromCron ? 'cron' : event.httpMethod !== 'POST' ? 'look' : body.dry_run === true ? 'dry' : body.send === true ? 'send' : 'look';
+  try {
+    const r = await run({ mode });
+    console.log('[complaint-labels]', JSON.stringify({ ...r, orders: undefined }));
+    return json(200, r);
+  } catch (e) {
+    console.error('[complaint-labels]', e);
+    return json(500, { error: e.message });
+  }
+};
+
+exports._test = { run, groups, gentle, emailHtml, recipients, istMinutes };

@@ -1,0 +1,202 @@
+'use strict';
+
+// Owner, 1 Jan 2027: "send me labels of those customers automatically daily at 4:00pm".
+// Every order, name and number here is made up.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const J = require('../complaint-labels-scheduled');
+const S = require('../pickup-complaints-scheduled');
+const T = J._test;
+
+const DAY = 86400e3;
+const FOUR = Date.parse('2027-01-10T10:30:00Z');        // 16:00 IST
+const QUARTER = FOUR + 15 * 60e3;
+const id = (code) => `IC-20270101-${code}`;
+
+const raw = (code, more = {}) => ({ id: `row-${code}`, razorpay_order_id: id(code), created_at: '2027-01-01T06:00:00Z', customer_phone: '9000000001', customer_email: '', courier_name: 'Delhivery', tracking_id: `AWB${code}1234567`, ...more });
+const row = (o, more = {}) => ({ order_id: o.razorpay_order_id, id: o.id, created_at: o.created_at, age_hours: 9 * 24, bucket: o.tracking_id ? 'awaiting_pickup' : 'not_booked', courier: o.courier_name, tracking_id: o.tracking_id,
+  books: '1 × The Test Book of Patience', payment: 'prepaid', amount_rs: 399, customer_name: 'Asha Test', customer_phone: o.customer_phone, ...more });
+
+const memory = (init = {}) => { const m = JSON.parse(JSON.stringify(init)); return { m, get: async (k) => (m[k] ? JSON.parse(JSON.stringify(m[k])) : null), setJSON: async (k, v) => { m[k] = JSON.parse(JSON.stringify(v)); } }; };
+const empty = { from: () => { const b = new Proxy({}, { get: (_, k) => (k === 'then' ? (ok) => ok({ data: [] }) : () => b) }); return b; } };
+const marked = (o) => ({ marks: { scanned_at: 1, read_to: { chats: 1, tickets: 1, mail: 1 }, orders: o } });
+const mark = (more = {}) => ({ kind: 'late', text: 'where is my order', text_at: FOUR - DAY, first_at: FOUR - DAY, last_at: FOUR - DAY, times: 1, via: ['WhatsApp'], seen: {}, ...more });
+
+/** A whole run with nothing real behind it. */
+function setup({ orders, marks, labels, live = {}, bulk, email = { ok: true }, media = { ok: true, id: 'M1' }, wa = { ok: true }, to }) {
+  const kv = memory({ ...marked(marks), ...(labels ? { labels } : {}) });
+  const log = { emails: [], whatsapp: [], asked: [], made: [] };
+  const deps = {
+    kv, db: empty, mail: { connect: async () => ({ token: 't', support: 's' }), gmail: async () => ({}), hasOrder: async () => false },
+    to: to || { emails: ['owner@example.test'], phones: ['919000000009'] },
+    listNotPicked: async () => ({ orders, rows: orders.map((o) => row(o)) }),
+    checkPickups: async (list) => { log.asked.push(...list.map((o) => o.razorpay_order_id)); return new Map(list.map((o) => [o.id, { state: live[o.razorpay_order_id] || 'waiting' }])); },
+    bulkLabels: bulk || (async (list) => { log.made.push(...list); return { pdf: new Uint8Array([37, 80, 68, 70]), summary: { labels: list.length, units: list.length + 1, missing: [] } }; }),
+    sendEmail: async (m) => { log.emails.push(m); return email; },
+    wa: { uploadMedia: async () => media, sendWhatsApp: async (m) => { log.whatsapp.push(m); return wa; }, sendDocument: async () => ({ ok: false, error: 'no' }) },
+  };
+  return { kv, log, go: (mode = 'cron', now = FOUR) => T.run({ mode, now }, deps) };
+}
+
+test('the labels of customers who complained go to the owner, pickup complaints first', async () => {
+  const s = setup({ orders: [raw('AAAAA'), raw('BBBBB'), raw('CCCCC')], marks: { [id('AAAAA')]: mark(), [id('BBBBB')]: mark({ kind: 'pickup', text: 'not picked <b>up</b> yet', times: 3, ticket: 'TKT-TEST01' }) } });
+  const r = await s.go();
+  assert.deepEqual([r.sent, r.labels, r.books], [true, 2, 3]);
+  assert.deepEqual(s.log.made.map((x) => x.order), [id('BBBBB'), id('AAAAA')]);
+  assert.equal(s.log.emails.length, 1);
+  const mail = s.log.emails[0];
+  assert.equal(mail.to, 'owner@example.test');
+  assert.match(mail.subject, /2 labels to pack first · 10 Jan/);
+  assert.equal(mail.attachments[0].filename, 'complaint-labels-2027-01-10.pdf');
+  assert.match(mail.html, /not picked &lt;b&gt;up&lt;\/b&gt; yet/, 'a customer cannot write HTML into the email');
+  assert.match(mail.html, /\(3 messages\).*TKT-TEST01/s);
+  assert.ok(!mail.html.includes(id('CCCCC')), 'nobody complained about this one');
+  assert.deepEqual(s.log.whatsapp[0].params, ['10 Jan, customers who complained', 2, 3]);
+  assert.equal(s.log.whatsapp[0].to, '919000000009');
+});
+
+test('each label goes once; a new tracking number gets a new label', async () => {
+  const s = setup({ orders: [raw('AAAAA')], marks: { [id('AAAAA')]: mark() } });
+  await s.go();
+  assert.equal(s.kv.m.labels.last_day, '2027-01-10');
+  assert.equal((await s.go('cron', QUARTER)).reason, 'already sent today');
+  assert.equal(s.log.emails.length, 1);
+  const next = await s.go('cron', FOUR + DAY);
+  assert.deepEqual([next.sent, next.labels, next.counts.sent], [true, 0, 1]);
+  assert.match(s.log.emails[1].subject, /no new labels, 1 order waiting/);
+  assert.match(s.log.emails[1].html, /Label already sent, still not picked up: 1.*label sent 10 Jan/s);
+  assert.equal(s.log.whatsapp.length, 1, 'no WhatsApp without a label');
+  const again = setup({ orders: [raw('AAAAA', { tracking_id: 'NEW7654321' })], marks: { [id('AAAAA')]: mark() }, labels: s.kv.m.labels });
+  assert.equal((await again.go('cron', FOUR + 2 * DAY)).labels, 1);
+});
+
+test('no label for a cancel request, an unbooked order, or a parcel already collected', async () => {
+  const s = setup({
+    orders: [raw('AAAAA'), raw('BBBBB'), raw('CCCCC', { tracking_id: '', courier_name: '' }), raw('DDDDD'), raw('EEEEE')],
+    marks: { [id('AAAAA')]: mark(), [id('BBBBB')]: mark({ cancel: true, text: 'cancel it' }), [id('CCCCC')]: mark(), [id('DDDDD')]: mark(), [id('EEEEE')]: mark() },
+    live: { [id('DDDDD')]: 'moved', [id('EEEEE')]: 'cancelled' },
+  });
+  const r = await s.go();
+  assert.deepEqual(s.log.made.map((x) => x.order), [id('AAAAA')]);
+  assert.deepEqual([r.picked_up_since, r.courier_cancelled], [[id('DDDDD')], [id('EEEEE')]]);
+  assert.ok(!s.log.asked.includes(id('BBBBB')));
+  const html = s.log.emails[0].html;
+  assert.match(html, /No courier yet: 2/);
+  assert.match(html, /Asked to cancel or for a refund: 1/);
+  assert.match(html, /1 more order had a complaint but the courier has just picked it up/);
+});
+
+test('a courier that does not answer does not hold the label back', async () => {
+  const s = setup({ orders: [raw('AAAAA')], marks: { [id('AAAAA')]: mark() }, live: { [id('AAAAA')]: 'unknown' } });
+  assert.equal((await s.go()).labels, 1);
+});
+
+test('label service down at 4:00: quiet, then 4:15 tries again and tells the owner either way', async () => {
+  const down = async () => { throw new Error('XpressBees timed out'); };
+  const s = setup({ orders: [raw('AAAAA')], marks: { [id('AAAAA')]: mark() }, bulk: down });
+  const first = await s.go();
+  assert.deepEqual([first.sent, s.log.emails.length, s.kv.m.labels], [false, 0, undefined]);
+  assert.match(first.reason, /16:15/);
+  const second = await s.go('cron', QUARTER);
+  assert.deepEqual([second.sent, second.labels], [true, 0]);
+  assert.match(s.log.emails[0].html, /Label not found: 1.*XpressBees timed out/s);
+  assert.deepEqual(s.kv.m.labels.orders, {}, 'no label went out, so tomorrow asks again');
+});
+
+test('a label one courier could not give is listed, and asked for again tomorrow', async () => {
+  const some = async (l) => ({ pdf: new Uint8Array([1]), summary: { labels: 1, units: 1, missing: [{ order: l[1].order, awb: l[1].awb, reason: 'not found in XpressBees or NimbusPost' }] } });
+  const s = setup({ orders: [raw('AAAAA'), raw('BBBBB', { created_at: '2027-01-02T06:00:00Z' })], marks: { [id('AAAAA')]: mark(), [id('BBBBB')]: mark() }, bulk: some });
+  const r = await s.go();
+  assert.equal(r.labels, 1);
+  assert.deepEqual(Object.keys(s.kv.m.labels.orders), [id('AAAAA')]);
+  assert.match(s.log.emails[0].html, /Label not found: 1/);
+});
+
+test('nothing arrived anywhere: not counted as sent, so the next run sends it', async () => {
+  const s = setup({ orders: [raw('AAAAA')], marks: { [id('AAAAA')]: mark() }, email: { ok: false, error: 'down' }, media: { ok: false } });
+  const r = await s.go();
+  assert.equal(r.sent, false);
+  assert.equal(s.kv.m.labels, undefined);
+});
+
+test('a PDF too big for email still goes by WhatsApp, and the email says so', async () => {
+  const big = async (l) => ({ pdf: new Uint8Array(10 * 1024 * 1024), summary: { labels: l.length, units: 1, missing: [] } });
+  const s = setup({ orders: [raw('AAAAA')], marks: { [id('AAAAA')]: mark() }, bulk: big });
+  const r = await s.go();
+  assert.ok(!s.log.emails[0].attachments);
+  assert.match(s.log.emails[0].html, /too big for email/);
+  assert.equal(r.pdf_arrived, true);
+});
+
+test('looking sends and saves nothing; a send by hand leaves the 4 PM run alone', async () => {
+  const s = setup({ orders: [raw('AAAAA')], marks: { [id('AAAAA')]: mark() } });
+  const before = JSON.stringify(s.kv.m);
+  const look = await s.go('look');
+  assert.deepEqual([look.orders.fresh.length, s.log.asked.length, s.log.emails.length], [1, 0, 0]);
+  const dry = await s.go('dry');
+  assert.deepEqual([dry.labels, s.log.emails.length, s.log.whatsapp.length], [1, 0, 0]);
+  assert.equal(JSON.stringify(s.kv.m), before);
+  await s.go('send', FOUR - 3600e3);
+  assert.equal(s.kv.m.labels.last_day, undefined);
+  const run = await s.go();
+  assert.deepEqual([run.sent, run.labels, run.counts.sent], [true, 0, 1]);
+});
+
+test('nobody complained: the owner still hears that the run happened', async () => {
+  const s = setup({ orders: [raw('AAAAA')], marks: {} });
+  const r = await s.go();
+  assert.equal(r.sent, true);
+  assert.match(s.log.emails[0].subject, /none waiting/);
+  assert.equal(s.log.whatsapp.length, 0);
+});
+
+test('only the owner is ever written to', () => {
+  const env = { STORE_OWNER_EMAIL: 'me@example.test', STORE_OWNER_PHONE: '9000000009', NPU_REPORT_PHONES: '9000000007' };
+  assert.deepEqual(T.recipients(env), { emails: ['me@example.test'], phones: ['919000000009'] });
+  assert.deepEqual(T.recipients({ ...env, COMPLAINT_LABEL_EMAILS: 'a@example.test, bad', COMPLAINT_LABEL_PHONES: '9000000008' }), { emails: ['a@example.test'], phones: ['919000000008'] });
+  const src = fs.readFileSync(path.join(__dirname, '..', 'complaint-labels-scheduled.js'), 'utf8');
+  assert.ok(!/customer_email|sendText\(/.test(src));
+});
+
+test('XpressBees is asked one at a time, and not again after it refuses', async () => {
+  let open = 0; let most = 0; const at = [];
+  const xb = { track: async (a) => { open += 1; most = Math.max(most, open); at.push(Date.now()); await new Promise((r) => { setTimeout(r, 2); }); open -= 1; return { a }; } };
+  const g = T.gentle(xb, 25);
+  await Promise.all(['1', '2', '3'].map((a) => g.track(a)));
+  assert.equal(most, 1);
+  assert.ok(at[1] - at[0] >= 23 && at[2] - at[1] >= 23, 'a pause between two lookups');
+  for (const why of ['XpressBees tracking failed for 1: XpressBees returned a web page (HTTP 403) instead of an API response', 'XpressBees tracking failed for 1: Too many requests']) {
+    let calls = 0;
+    const no = T.gentle({ track: async () => { calls += 1; throw new Error(why); } }, 0);
+    const r = await Promise.allSettled(['1', '2', '3'].map((a) => no.track(a)));
+    assert.deepEqual([calls, r.every((x) => x.status === 'rejected')], [1, true], why);
+  }
+  let calls = 0;
+  const odd = T.gentle({ track: async () => { calls += 1; throw new Error('XpressBees tracking failed for 143449612000403: No record found'); } }, 0);
+  await Promise.allSettled(['1', '2'].map((a) => odd.track(a)));
+  assert.equal(calls, 2, 'one unknown number is no refusal');
+});
+
+test('both jobs refuse visitors, and both are on the clock', async () => {
+  process.env.ADMIN_SECRET = process.env.ADMIN_SECRET || 'test-only-secret';
+  for (const f of [J, S]) assert.equal((await f.handler({ httpMethod: 'GET', headers: {}, path: '/x' })).statusCode, 401);
+  const read = (f) => fs.readFileSync(path.join(__dirname, '..', '..', '..', f), 'utf8');
+  for (const [name, cron] of [['pickup-complaints-scheduled', '10,40 * * * *'], ['complaint-labels-scheduled', '30,45 10 * * *']]) {
+    assert.ok(read('jobs.toml').includes(`[functions."${name}"]\n  schedule = "${cron}"`), name);
+    assert.ok(read('wrangler.toml').includes(`"${cron}"`), name);
+    assert.ok(read('worker/scheduled-jobs.mjs').includes(`'${name}'`), name);
+  }
+});
+
+test('the half-hourly reader reports what it marked and can be tried without saving', async () => {
+  const kv = memory(marked({ [id('AAAAA')]: mark({ kind: 'pickup', last_at: FOUR - 1 }), [id('GONE1')]: mark({ last_at: FOUR - DAY }), [id('BBBBB')]: { cancel: true, cancel_at: FOUR, times: 0, via: [], seen: {} } }));
+  const deps = { kv, now: FOUR, db: empty, mail: { connect: async () => { throw new Error('asleep'); } }, listNotPicked: async () => ({ orders: [raw('AAAAA'), raw('BBBBB')] }) };
+  const before = JSON.stringify(kv.m);
+  const r = await S._test.run({ dryRun: true }, deps);
+  assert.deepEqual([r.marked, r.about_pickup, r.orders[0].order_id, r.errors.mail], [1, 1, id('AAAAA'), 'asleep']);
+  assert.equal(JSON.stringify(kv.m), before);
+  await S._test.run({ dryRun: false }, deps);
+  assert.equal(kv.m.marks.scanned_at, FOUR);
+});

@@ -388,10 +388,11 @@
         const miss = (o.missing || []).find((m) => m.title === l.title);
         return `<li class="${miss ? 'miss' : ''}">${l.qty} × ${esc(l.title)}${miss ? ' — <b>' + esc(miss.reason || 'not in the warehouse') + '</b>' : ''}</li>`;
       }).join('')}</ul>
+      ${o.complaint ? `<div class="small"><b>📣 Customer complained${o.complaint.cancel ? ', asked to cancel: check first' : ', pack first'}</b>${o.complaint.text ? ' “' + esc(o.complaint.text) + '”' : ''}</div>` : ''}
       <div class="small muted">${o.age_hours != null ? Math.floor(o.age_hours / 24) + 'd old · ' : ''}${esc(o.payment || '')}${o.awb ? ' · ' + esc(o.awb) : ''}</div></div></div>`;
 
   async function viewLabels(force) {
-    app.innerHTML = `<div class="page-head"><div><h2>Labels</h2><p class="muted small">Orders the courier has not picked up, matched against the shelf (oldest orders get the books first).</p></div>
+    app.innerHTML = `<div class="page-head"><div><h2>Labels</h2><p class="muted small">Orders the courier has not picked up, matched against the shelf (customers who complained get the books first, then the oldest orders).</p></div>
       <div class="head-tools"><label class="toggle"><input type="checkbox" id="dtdc" ${state.includeDtdc ? 'checked' : ''}> Include DTDC orders</label>
       <button class="btn sm ghost" id="refresh" title="Match again">↻ Refresh</button></div></div>
       <div id="body"><div class="card empty"><span class="spin"></span> Matching orders…</div></div>`;

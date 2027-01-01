@@ -9,6 +9,8 @@
  * Pure functions only; admin-warehouse.js does the KV and HTTP.
  */
 
+const { goesFirst } = require('./pickup-complaints');
+
 // Languages that make it a different book: "(Hindi) Alchemist" is not "The
 // Alchemist". "Roman Urdu" / "Roman English" (Urdu in Latin letters) is one
 // edition, folded to "roman" before this list applies, so "urdu" alone means
@@ -169,7 +171,8 @@ function allocate(rows, inventory, { extracted = {}, skipDtdc = true } = {}) {
   const left = Object.fromEntries(Object.entries(inventory || {}).map(([k, v]) => [k, v.qty]));
   const cache = new Map();
   const ready = [], flagged = [], notBooked = [], skipped = { extracted: 0, dtdc: 0 };
-  const sorted = [...(rows || [])].sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+  // Oldest first, after the customers who complained about the pickup (owner, 1 Jan 2027).
+  const sorted = [...(rows || [])].sort((a, b) => Number(goesFirst(b.complaint)) - Number(goesFirst(a.complaint)) || String(a.created_at).localeCompare(String(b.created_at)));
   for (const r of sorted) {
     const items = (r.items || []).filter((i) => i.title);
     if (!items.length) continue;
@@ -187,6 +190,7 @@ function allocate(rows, inventory, { extracted = {}, skipDtdc = true } = {}) {
       order_id: r.order_id, created_at: r.created_at, courier: r.courier || '', awb: r.tracking_id || '',
       customer: r.customer_name || '', payment: r.payment || '', age_hours: r.age_hours,
       units: items.reduce((n, i) => n + i.qty, 0), lines,
+      ...(r.complaint ? { complaint: { text: r.complaint.text, cancel: r.complaint.cancel === true } } : {}),
     };
     if (r.bucket !== 'awaiting_pickup' || !r.tracking_id) {
       out.missing = lines.filter((l) => !l.key || left[l.key] < l.qty).map((l) => ({ title: l.title, qty: l.qty }));
@@ -197,7 +201,7 @@ function allocate(rows, inventory, { extracted = {}, skipDtdc = true } = {}) {
       for (const [k, q] of Object.entries(need)) left[k] -= q;
       ready.push(out);
     } else {
-      // What is short: not on the shelf at all, or already taken by older orders.
+      // What is short: not on the shelf at all, or already taken by the orders before it.
       const pool = { ...left };
       out.missing = [];
       for (const l of lines) {

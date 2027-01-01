@@ -65,8 +65,8 @@ async function readDone(s, now = Date.now()) {
 }
 
 async function waitingRows(now = Date.now()) {
-  const { rows } = await listNotPicked(db(), { minHours: 0, days: REPORT_DAYS, now });
-  return rows;
+  const [{ rows }, marks] = await Promise.all([listNotPicked(db(), { minHours: 0, days: REPORT_DAYS, now }), require('./utils/pickup-complaints').readMarks()]);
+  return rows.map((r) => (marks[r.order_id] ? { ...r, complaint: marks[r.order_id] } : r));
 }
 
 /** Titles waiting orders need, most-wanted first: the model picks from these. */

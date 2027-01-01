@@ -51,6 +51,8 @@ export const ENABLED_JOBS = new Set([
   'stock-delay-notify-scheduled',
   'address-ask-scheduled',          // */15: thin address -> ask customer, hold, cancel COD at deadline (ADDRESS_ASK=on)
   'restock-alert-scheduled',        // 10:30 IST: books to order (email + WhatsApp to the owner)
+  'pickup-complaints-scheduled',    // :10 and :40: marks orders whose customer complains about the pickup (writes KV only)
+  'complaint-labels-scheduled',     // 16:00 IST: those customers' labels to the owner (email + WhatsApp); 16:15 retries
   'deploy-drift-check',
   // money safety nets
   'phonepe-payment-sweep-scheduled',
