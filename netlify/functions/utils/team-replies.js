@@ -14,15 +14,21 @@
  *     not picked up, late or not received;
  *   - the order is in line for a label at 4 PM: booked, at most 20 days old, not
  *     cancelled nor asked to be, and the courier still says "not picked up";
+ *   - nothing else is being discussed with them, such as a book we do not have;
  *   - once per order. Somebody who writes again after it is for a person.
+ * The job looks once more in the chat itself before it writes: the last message
+ * must still be the customer's.
  */
 
 const C = require('./pickup-complaints');
 
 const DAY = 86400e3;
-const REPLY_DAYS = 3;
+const REPLY_DAYS = 7;
 const MAX = 25;            // a day; the rest is answered by people
 const KEEP = 60 * DAY;
+
+// Talking about something else as well: a person answers. The same words are in reply.js on the shop's computer.
+const OTHER = /(?:un|not\s+|n['’]?t\s+)available|out of stock|publisher|separat|two (?:shipment|parcel)|instead|exchange|wrong (?:book|item|product|address)|damag|change (?:the |my )?(?:address|number|phone)|pin ?code/i;
 
 /** One message for one customer, whatever the number of orders. */
 function replyText(ids) {
@@ -34,14 +40,17 @@ function replyText(ids) {
 
 /**
  * Pure. Who could get the reply: [{ phone, orders: [raw order], at }], the longest
- * wait first. The couriers are asked afterwards.
+ * wait first. The couriers are asked afterwards. `raw`: everything read today, also
+ * the messages that say nothing about an order.
  */
-function candidates({ heard, orders, rows, marks, replied = {}, now = Date.now() }) {
+function candidates({ heard, raw = [], orders, rows, marks, replied = {}, now = Date.now() }) {
   const row = new Map((rows || []).map((r) => [r.order_id, r]));
   const by = new Map();
   for (const m of heard || []) if (m.phone && now - m.at < REPLY_DAYS * DAY) by.set(m.phone, [...(by.get(m.phone) || []), m]);
+  const person = new Set(raw.filter((m) => m && m.phone && OTHER.test(String(m.text || ''))).map((m) => C.last10(m.phone)));
   const out = [];
   for (const [phone, list] of by) {
+    if (person.has(phone) || list.some((m) => OTHER.test(m.text))) continue;
     const said = C.eventsFrom(C.heardSaid(list), orders);
     const mine = (orders || []).filter((o) => {
       const id = o.razorpay_order_id;
@@ -94,4 +103,4 @@ function wroteAgain({ replied = {}, heard, orders }) {
   }).map((o) => o.razorpay_order_id);
 }
 
-module.exports = { REPLY_DAYS, MAX, replyText, candidates, due, remember, wroteAgain };
+module.exports = { REPLY_DAYS, MAX, OTHER, replyText, candidates, due, remember, wroteAgain };

@@ -46,6 +46,15 @@ test('a clear request is accepted with the words the customer wrote', () => {
   assert.deepEqual(r.cancel, [{ order_id: A.idOf(o), words: 'Kindly cancel the order.', at: NOW - DAY, via: 'WhatsApp' }]);
 });
 
+test('the record quotes the message that asks, not the "please" or the order number after it', () => {
+  const o = order('AAAAA');
+  const quote = (chat, words) => A.accept(yes(A.idOf(o), words), { talk: talk(chat), can: [o] }).cancel[0].words;
+  assert.equal(quote([msg('user', 'Cancel', 2 * HOUR), msg('user', 'Please', HOUR)], 'Please'), 'Cancel');
+  assert.equal(quote([msg('user', 'cancel my order', 2 * HOUR), msg('bot', 'Which one?', HOUR + 1), msg('user', '20270105', HOUR)], '20270105'), 'cancel my order');
+  const long = `Order ID: ${A.idOf(o)} Amount: ₹499 (COD) Delivery address: ${'some street and house number, '.repeat(8)} I want to cancel this order.`;
+  assert.match(quote([msg('user', long, HOUR)], long), /^….*I want to cancel this order\.$/);
+});
+
 test('the AI cannot cancel on its own: invented words, another order, no cancel word', () => {
   const o = order('AAAAA');
   const t = talk([msg('user', 'I want my money back', DAY), msg('user', 'hello', HOUR)]);

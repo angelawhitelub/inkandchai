@@ -140,6 +140,14 @@ function yesWait(talk, at) {
   return asked ? asked.at + WAIT_YES : 0;
 }
 
+/** For the record: the message with the cancel word. A "Please" or an order number that followed it says little alone. */
+function quoteOf(theirs, i, since) {
+  const j = CANCEL_WORD.test(theirs[i].text) ? i : theirs.findLastIndex((m, n) => n < i && since(m) && CANCEL_WORD.test(m.text));
+  const t = theirs[j < 0 ? i : j].text;
+  const from = t.search(CANCEL_WORD);
+  return flat(t.length > 200 && from > 120 ? `…${t.slice(from - 90)}` : t, 200);
+}
+
 /**
  * The AI's answer against the chat itself.
  * @returns {{ cancel: [{order_id, words, at, via, wait_until?}], left: { [order_id]: why } }}
@@ -161,7 +169,7 @@ function accept(reply, { talk, can }) {
     if (i < 0 || !theirs.some((m) => since(m) && CANCEL_WORD.test(m.text))) { out.left[id] = 'the request could not be found again in the chat'; continue; }
     if (theirs.slice(i + 1).some((m) => readMessage(m.text).cancel === false)) { out.left[id] = 'asked to cancel, then wrote that they want the books'; continue; }
     const wait = yesWait(talk, theirs[i].at);
-    out.cancel.push({ order_id: id, words: flat(theirs[i].text, 200), at: theirs[i].at, via: theirs[i].shop ? TEAM : 'WhatsApp', ...(wait ? { wait_until: wait } : {}) });
+    out.cancel.push({ order_id: id, words: quoteOf(theirs, i, since), at: theirs[i].at, via: theirs[i].shop ? TEAM : 'WhatsApp', ...(wait ? { wait_until: wait } : {}) });
   }
   return out;
 }

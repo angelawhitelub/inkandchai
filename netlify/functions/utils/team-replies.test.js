@@ -33,7 +33,9 @@ test('never said where it would not be true', async () => {
     'booking cancelled': { orders: [o], heard, rows: [row(o, { courier_cancelled: true })] },
     'older than 20 days': { orders: [raw('AAAAA', '9000000001', { created_at: '2026-12-10T06:00:00Z' })], heard },
     'told before': { orders: [o], heard, replied: { [id('AAAAA')]: { at: NOW - DAY, known: 1 } } },
-    'wrote a week ago': { orders: [o], heard: [said('not picked up yet', '9000000001', 7 * DAY)] },
+    'wrote more than a week ago': { orders: [o], heard: [said('not picked up yet', '9000000001', 8 * DAY)] },
+    'a book is missing': { orders: [o], heard, raw: [...heard, said('ok, and which book is not available?')] },
+    'wrong address': { orders: [o], heard: [said('not picked up yet, and the pincode is wrong')] },
     'no complaint': { orders: [o], heard: [said('thank you'), said('do you have Ikigai?')] },
     'another phone number': { orders: [o], heard: [said(`${id('AAAAA')} not picked up yet`, '9000000009')] },
   };

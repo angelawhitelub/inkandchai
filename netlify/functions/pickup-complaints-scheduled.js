@@ -60,7 +60,7 @@ async function run({ dryRun, days, fresh, heard, replies }, deps = {}) {
   let reply;
   if (replies) {
     const said = (team || await C.readJSON(kv, 'heard')).list;
-    reply = await T.due({ heard: said, orders, rows, now, marks: C.joinMarks({ marks, cancels: true }), replied: await C.readJSON(kv, 'replied') }, deps);
+    reply = await T.due({ heard: said, raw: heard, orders, rows, now, marks: C.joinMarks({ marks, cancels: true }), replied: await C.readJSON(kv, 'replied') }, deps);
   }
   return {
     dry_run: !!dryRun, not_picked_up: orders.length, read, errors, team_read_at, mail_read_at, ...(handedIn ? { heard: handedIn } : {}),
