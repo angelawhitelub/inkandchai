@@ -61,6 +61,8 @@ _HOME_SHELVES = (
     + '<h2 class="section-title">Just <em>Added</em></h2></div>'
     + '<a href="/new-arrivals/" class="btn-ghost">View all</a></div>'
     + '<div class="home-merch-grid" id="home-new-arrivals"></div></div>'
+    # Paytm cashback through Cashfree (owner, 2 Jan 2027); empty when there is no offer.
+    + '<div id="payOffer" data-at="home"></div><script src="/js/pay-offer.js?v=1" defer></script>'
     + '<div class="home-merch-block"><div class="home-merch-heading"><div>'
     + '<div class="section-label">Based on actual orders this month</div>'
     + '<h2 class="section-title">Reader <em>Bestsellers</em></h2></div></div>'

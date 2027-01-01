@@ -53,6 +53,8 @@ import productIdUtil from '../netlify/functions/utils/product-id.js';
 import weeklyPriceUtil from '../netlify/functions/utils/weekly-price.js';
 import currencyUtil from '../netlify/functions/utils/currency.js';
 import intlUtil from '../netlify/functions/utils/international.js';
+import payOfferUtil from '../netlify/functions/utils/pay-offer.js';
+import payOfferCard from '../public/js/pay-offer.js';
 import visitorLog from '../netlify/functions/utils/visitor-log.js';
 import readingLists from '../netlify/functions/utils/reading-lists.js';
 import staffSessions from '../netlify/functions/utils/staff-sessions.js';
@@ -929,6 +931,34 @@ async function freeDeliverySet(env, ctx, origin) {
   return _freeDelivery;
 }
 
+// The Paytm cashback card under the price (owner, 2 Jan 2027), with what the book
+// comes to after it. Drawn here so the page does not jump; public/js/pay-offer.js
+// runs it. Call it after whatever changes the price.
+async function withPayOffer(response, slug, env, ctx, origin) {
+  if (response.status !== 200 || !env.ORDER_FALLBACK) return response;
+  let offer = null;
+  try {
+    offer = payOfferUtil.live(await env.ORDER_FALLBACK.get(`${payOfferUtil.STORE}:${payOfferUtil.KEY}`, { type: 'json', cacheTtl: 60 }));
+  } catch (err) {
+    console.warn('[pay-offer] KV read failed:', err && err.message);
+  }
+  const key = String(slug || '').toLowerCase();
+  if (!offer || (await soldOutSet(env, ctx, origin)).has(key)) return response;
+  const free = (await freeDeliverySet(env, ctx, origin)).has(key);
+  let price = 0;
+  let placed = false;
+  return new HTMLRewriter()
+    .on('.price-row [data-product-price], .product-price-row [data-product-price]', { element(el) { if (!price) price = Number(el.getAttribute('data-product-price')) || 0; } })
+    .on('.price-row, .product-price-row', {
+      element(el) {
+        if (placed) return;
+        placed = true;
+        el.onEndTag((end) => { end.after(payOfferCard.pageCard(offer, price, free), { html: true }); });
+      },
+    })
+    .transform(response);
+}
+
 // The product page of a free-delivery book: the delivery badge says so.
 async function withFreeDelivery(response, slug, env, ctx, origin) {
   if (response.status !== 200 || !/text\/html/i.test(response.headers.get('content-type') || '')) return response;
@@ -1600,7 +1630,7 @@ export default {
       let page = entry ? withRelease(rewriteCatalogPage(assetResponse, entry), entry) : assetResponse;
       if ((await soldOutSet(env, ctx, url.origin)).has(contentSlug)) page = markSoldOutPage(page);
       page = await withFreeDelivery(await withCodRule(withShippingCopy(withWeeklyPrice(page, contentSlug)), contentSlug, env, ctx, url.origin), contentSlug, env, ctx, url.origin);
-      return withBookTheme(await withReadingLists(await withShipHolidays(await withQtySelector(await withScarcity(await withSoldCount(page, contentSlug), contentSlug, env, ctx, url.origin)), env, contentSlug), contentSlug, env), contentSlug);
+      return withBookTheme(await withReadingLists(await withPayOffer(await withShipHolidays(await withQtySelector(await withScarcity(await withSoldCount(page, contentSlug), contentSlug, env, ctx, url.origin)), env, contentSlug), contentSlug, env, ctx, url.origin), contentSlug, env), contentSlug);
     }
 
     // Admin-created products have no generated page: the catalogue books are
@@ -1620,7 +1650,7 @@ export default {
         if (rendered.status === 200 && (await soldOutSet(env, ctx, url.origin)).has(slug.toLowerCase())) {
           return withBookTheme(await withReadingLists(await withShipHolidays(await withQtySelector(await withScarcity(await withSoldCount(await withFreeDelivery(await withCodRule(withShippingCopy(withWeeklyPrice(markSoldOutPage(rendered), slug)), slug, env, ctx, url.origin), slug, env, ctx, url.origin), slug), slug, env, ctx, url.origin)), env, slug), slug, env), slug);
         }
-        if (rendered.status !== 404) return withBookTheme(await withReadingLists(await withShipHolidays(await withQtySelector(await withScarcity(await withSoldCount(await withFreeDelivery(await withCodRule(rendered.status === 200 ? withShippingCopy(withWeeklyPrice(rendered, slug)) : rendered, slug, env, ctx, url.origin), slug, env, ctx, url.origin), slug), slug, env, ctx, url.origin)), env, slug), slug, env), slug);
+        if (rendered.status !== 404) return withBookTheme(await withReadingLists(await withPayOffer(await withShipHolidays(await withQtySelector(await withScarcity(await withSoldCount(await withFreeDelivery(await withCodRule(rendered.status === 200 ? withShippingCopy(withWeeklyPrice(rendered, slug)) : rendered, slug, env, ctx, url.origin), slug, env, ctx, url.origin), slug), slug, env, ctx, url.origin)), env, slug), slug, env, ctx, url.origin), slug, env), slug);
       }
       // A 404 must never be stored at the edge. Cloudflare caches them per
       // colo, so one transient miss during a deploy or an origin blip pins a

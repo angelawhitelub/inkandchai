@@ -135,6 +135,9 @@ PHONEPE_SWEEP_MAX = "300"
 # keys (scripts/set-cashfree-keys.sh) and inkandchai.in approved under Cashfree →
 # Developers → Whitelisting. Refunds of paid orders work either way.
 CASHFREE_CHECKOUT = "on"
+# The Paytm cashback card on product pages, the homepage and the checkout (owner, 2 Jan
+# 2027). It leaves by itself when Cashfree ends the offer; "off" + deploy removes it at once.
+PAY_OFFER_CARD = "on"
 # Razorpay at checkout, and orders from abroad (paid through Razorpay only). Both on
 # since 31 Dec 2026 (owner). "off" + deploy closes them; abroad also closes without Razorpay.
 RAZORPAY_CHECKOUT = "on"

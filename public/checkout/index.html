@@ -709,6 +709,9 @@ gtag('config', 'G-ZPZDFWMDP6');
           </label>
         </div>
 
+        <!-- Paytm cashback, only through Cashfree (owner, 2 Jan 2027): public/js/pay-offer.js, drawn by applyPayOfferUi. -->
+        <div id="payOffer" style="display:none;"></div>
+
         <!-- Owner, 31 Dec 2026. Also on every product page (worker/index.js INTL_CARD_HTML). -->
         <div id="intlCardNote" class="intl-card-note">💳 Paying with an <strong>international card</strong>? Please choose <strong>Razorpay</strong>.</div>
 
@@ -831,6 +834,7 @@ window.SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXB
      empty and a Google-discounted price silently reverts to full price. -->
 <script src="/js/google-discount.js"></script>
 <script src="/js/intl-countries.js?v=20261218"></script>
+<script src="/js/pay-offer.js?v=1" defer></script>
 <script src="/js/policy-sheet.js" defer></script><script src="/js/pay-later.js?v=20261219a" defer></script>
 
 <script>
@@ -931,6 +935,7 @@ function freeByAmount(subtotal, method) {
 }
 // Which payment option is ticked, and why (selectedPayMethod and friends below).
 let _cashfreeOn = false;       // the server offers Cashfree
+let _payOffer = null;          // the Paytm cashback Cashfree runs right now
 let _payMethodChosen = false;  // the customer picked an option themselves
 let _payBeforeIntl = '';       // what was ticked before an address abroad made it Razorpay
 // ── International delivery ───────────────────────────────────────────────
@@ -1884,6 +1889,7 @@ function renderSummary() {
   applyCodGateUi();
   applyPrepaidSavingUi();
   applyCashbackUi();
+  applyPayOfferUi();
 }
 
 function esc(s) {
@@ -2307,9 +2313,14 @@ function showProcessing(method = 'online') {
   const selected = copy[method] || ['Preparing checkout', 'Hold tight...'];
   if (kicker) kicker.textContent = selected[0];
   if (title) title.textContent = selected[1];
-  rotateProcessingFact();
   clearInterval(_processingFactTimer);
-  _processingFactTimer = setInterval(rotateProcessingFact, 2800);
+  // Someone who took the Paytm offer has to tap it again on Cashfree's page.
+  const tip = method === 'online' && window.IACPayOffer ? IACPayOffer.reminder() : '';
+  if (tip) document.getElementById('processingFact').textContent = tip;
+  else {
+    rotateProcessingFact();
+    _processingFactTimer = setInterval(rotateProcessingFact, 2800);
+  }
   overlay.classList.add('show');
   overlay.setAttribute('aria-hidden', 'false');
 }
@@ -2353,6 +2364,7 @@ function selectedPayMethod() {
 // it is then also the ticked one, unless the customer has already chosen.
 fetch('/.netlify/functions/cashfree-create-order').then(r => (r.ok ? r.json() : {})).then(d => {
   _cashfreeOn = !!d.enabled;
+  _payOffer = d.offer || null;
   // Off switches in wrangler.toml: RAZORPAY_CHECKOUT, INTERNATIONAL_ORDERS.
   if (d.international === false) {
     if (isIntl()) setCountry('IN');
@@ -2370,6 +2382,7 @@ fetch('/.netlify/functions/cashfree-create-order').then(r => (r.ok ? r.json() : 
   const badge = document.querySelector('.pay-method[data-method="phonepe"] .pay-method-badge');
   if (badge) el.querySelector('.pay-method-title').append(' ', badge);
   if (!_payMethodChosen && !isIntl()) tickPayMethod('cashfree');
+  applyPayOfferUi();
 }).catch(() => {});
 
 function tickPayMethod(value) {
@@ -2755,6 +2768,17 @@ function applyCashbackUi() {
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', loadCashbackOffer);
 else loadCashbackOffer();
+
+// The Paytm cashback card: the total after the cashback, and only with Cashfree.
+function applyPayOfferUi() {
+  if (!window.IACPayOffer) return;
+  const offer = _cashfreeOn && !isIntl() ? _payOffer : null;
+  IACPayOffer.checkout(document.getElementById('payOffer'), offer, orderTotals(getCart(), 'online').total, selectedPayMethod(), () => {
+    _payMethodChosen = true;
+    tickPayMethod('cashfree');
+    renderSummary();
+  });
+}
 
 function changeAddress() {
   setCheckoutStep(1);

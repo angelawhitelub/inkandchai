@@ -673,6 +673,11 @@
 [functions."complaint-labels-scheduled"]
   schedule = "30,45 10 * * *"
 
+# Every 15 minutes: does Cashfree still run the Paytm cashback the shop shows
+# (owner, 2 Jan 2027)? One question, one KV write.
+[functions."pay-offer-scheduled"]
+  schedule = "*/15 * * * *"
+
 # 21:37 IST: starts the nightly packing list on GitHub, whose own schedule runs hours
 # late; 21:52 only if the list has not gone out. Off until PACKING_RUN_GITHUB_TOKEN is set.
 [functions."packing-run-scheduled"]

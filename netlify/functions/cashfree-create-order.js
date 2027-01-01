@@ -1,6 +1,7 @@
 /**
  * Netlify Function: cashfree-create-order   (PUBLIC)
- *   GET   { enabled }                      should checkout offer Cashfree?
+ *   GET   { enabled, offer }               should checkout offer Cashfree, and the
+ *         Paytm cashback it runs right now (utils/pay-offer; also read by the homepage)
  *   POST  same body as phonepe-create-order → { order_id, payment_session_id, mode }
  *   POST  { probe: true } (admin)          opens a Rs 1 page for no order, to
  *         check the keys and that Cashfree has approved this website.
@@ -20,7 +21,8 @@ exports.handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: HEADERS, body: '' };
   if (event.httpMethod === 'GET') {
     const intl = require('./utils/international');
-    return json(200, { enabled: cf.checkoutOn(), razorpay: intl.razorpayOn(), international: intl.accepting() });
+    const offer = cf.checkoutOn() ? await require('./utils/pay-offer').current() : null;
+    return json(200, { enabled: cf.checkoutOn(), razorpay: intl.razorpayOn(), international: intl.accepting(), ...(offer && { offer }) });
   }
   let body = {};
   try { body = JSON.parse(event.body || '{}'); } catch { return json(400, { error: 'Invalid JSON' }); }
