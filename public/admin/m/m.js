@@ -1133,7 +1133,7 @@
     const who = state.session ? String(state.session.sub || '').replace(/^email:/, '') : '';
     const desk = [
       ['orders', 'All orders & bulk tools'], ['profit', 'Net profit'], ['products', 'Full product editor'], ['coupons', 'Coupons'],
-      ['returns', 'Returns & refunds'], ['notpicked', 'Not picked up'], ['reports', 'Reports'], ['bot', 'Bot settings'],
+      ['returns', 'Returns & refunds'], ['paylinks', 'Payment links'], ['notpicked', 'Not picked up'], ['reports', 'Reports'], ['bot', 'Bot settings'],
     ];
     const root = mount(appbar({ title: 'More', sub: who ? `Signed in as ${who}${state.session.role && state.session.role !== 'owner' ? ' · ' + state.session.role : ''}` : '' }) + `
       <div class="section-title">Appearance</div>

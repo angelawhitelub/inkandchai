@@ -320,6 +320,7 @@
       + (!may('cancel_orders') ? '' : btn('✕ Cancel order', "updateStatus('" + row + "','cancelled')", { cls: 'op-red', why: noCancel, title: 'Asks for the reason, then tells the customer' }))
       + (!may('refunds') ? '' : btn('💸 Refund', "openRefundModal('" + num + "'," + (Number(o.amount_paise) || 0) / 100 + ')', { cls: 'op-red', why: noRefund, title: 'Full or part refund: you choose the amount and confirm' }))
       + (may('store_credit') ? btn('🎟️ Store credit', "issueStoreCreditUi('" + num + "')", { title: 'Give this customer a store-credit code: you choose the amount and confirm' }) : '')
+      + (may('payment_links') ? btn('💳 Payment link', "paymentLinkForOrder('" + num + "')", { title: 'A link for any amount you type, with this customer filled in' }) : '')
       + (may('replacements') ? btn('📦 Replace book', "openReplacementModal('" + row + "')", { why: noReplace }) : '')
       + (may('returns') ? btn('↩ Create return', "createReturnOrder('" + num + "', this)", { why: noReturn }) : '')
       + (!may('clone_orders') ? '' : btn('⧉ Clone order', "openCloneModal('" + row + "')", { why: noClone, title: 'Send it again as a new order. The book, address and phone can be changed' }))
@@ -415,6 +416,7 @@
 
   window.pickCourier = pickCourier;
   window.openOrderPanel = openOrderPanel;
+  window.foldOrderPanel = function () { if (op.id) collapse(true); };
   window.orderPanelSync = sync;
   window.isOrderId = isOrderId;
   watch();

@@ -159,8 +159,9 @@ async function check(cfOrder, deps = {}, known = null) {
   if (!l) return null;
   if (l.paid_as === cfOrder) return { link: l, where: 'paid' };
   const r = await cf.getOrderStatus(cfOrder);
-  if (!r.ok && r.status !== 404) throw new Error(r.data.message || `HTTP ${r.status}`);
-  const d = r.ok ? r.data : { state: 'FAILED' };      // 404: the press failed before Cashfree had it
+  const none = !r.ok && (r.status === 404 || /does not exist/i.test(r.data.message));      // the press failed before Cashfree had it
+  if (!r.ok && !none) throw new Error(r.data.message || `HTTP ${r.status}`);
+  const d = none ? { state: 'FAILED' } : r.data;
   if (d.state === 'COMPLETED') return { link: await settle(l.id, cfOrder, d.paymentDetails[0] || {}, deps) || l, where: 'paid' };
   if (d.state !== 'FAILED') return { link: l, where: d.detail === 'NOT_PAID' ? 'open' : 'pending' };
   const over = (x) => (x.live && lastOrder(x) === cfOrder ? { ...x, live: false, sid: '' } : x);

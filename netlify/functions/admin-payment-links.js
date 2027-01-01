@@ -15,6 +15,13 @@ const L = require('./utils/payment-links');
 const HEADERS = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
 const json = (statusCode, body) => ({ statusCode, headers: HEADERS, body: JSON.stringify(body) });
 
+/** What went wrong, in words for whoever is making the link. */
+function plain(message) {
+  if (/max order amount/i.test(message)) return 'This is more than your Cashfree account allows in one payment. Make two smaller links, or ask Cashfree to raise the limit.';
+  if (/^(The list changed|doc store)/.test(message)) return 'That could not be saved. Please try again.';
+  return `Cashfree: ${message}`;
+}
+
 exports.handler = async (event) => {
   const refused = requireAdmin(event, HEADERS);
   if (refused) return refused;
@@ -32,6 +39,6 @@ exports.handler = async (event) => {
     return json(out.error ? 400 : 200, out.link ? { link: L.view(out.link) } : out);
   } catch (e) {
     console.error('[admin-payment-links]', e.message);
-    return json(502, { error: `Cashfree: ${e.message}` });
+    return json(502, { error: plain(e.message) });
   }
 };

@@ -23,7 +23,7 @@ require('../../../worker/shims/runtime-bindings').bindEnv({ DOC_STORE: { idFromN
 const items = () => ((disk.get('value') || {}).items || []);
 
 // A pretend Cashfree: orders by id. Any other host fails the test.
-let shop; let refuse; let down; let asked;
+let shop; let refuse; let down; let asked; let none;
 global.fetch = async (url, o = {}) => {
   const path = String(url).replace('https://api.cashfree.com/pg', '');
   assert.notEqual(path, String(url), `asked someone else: ${url}`);
@@ -40,7 +40,7 @@ global.fetch = async (url, o = {}) => {
   }
   const [, id, pays] = /^\/orders\/([^/]+)(\/payments)?$/.exec(path);
   const it = shop.get(id);
-  if (!it) return say(404, { message: 'order not found' });
+  if (!it) return say(none, { message: 'Order Reference Id does not exist' });
   if (pays) return say(200, it.pays);
   if (method === 'PATCH') { if (it.status === 'ACTIVE') it.status = 'TERMINATED'; return say(200, { order_status: it.status }); }
   return say(200, { order_status: it.status, order_amount: it.body.order_amount, cf_order_id: 'c1', payment_session_id: `page-${id}` });
@@ -56,7 +56,7 @@ const NOW = Date.parse('2027-01-02T10:00:00+05:30');
 const MIN = 60000; const DAY = 86400000;
 let mails; let deps;
 test.beforeEach(() => {
-  disk.clear(); shop = new Map(); refuse = ''; down = false; asked = []; mails = []; orderReads = 0;
+  disk.clear(); shop = new Map(); refuse = ''; down = false; asked = []; none = 404; mails = []; orderReads = 0;
   deps = { now: NOW, sendEmail: async (m) => { mails.push(m); return { ok: true }; } };
 });
 const typed = (o = {}) => ({ amount: '499', phone: '98000 00000', name: 'Asha  K', purpose: 'Extra delivery charge', ...o });
@@ -134,10 +134,21 @@ test('a press that failed half way does not block the link', async () => {
   await open(l.id, 'POST').then((r) => assert.equal(r.statusCode, 503));
   refuse = ''; deps.now += 5000;
   assert.equal((await pressPay(l.id)).session, `page-${l.id}_2`);
-  // And when Cashfree never got the order at all:
-  deps.now += DAY; shop.get(`${l.id}_2`).status = 'EXPIRED'; refuse = 'try later'; await open(l.id, 'POST');
-  refuse = ''; deps.now += 2 * DAY;
-  assert.equal((await pressPay(l.id)).session, `page-${l.id}_4`);
+  // And when Cashfree never got the order at all, however it says so:
+  for (const [i, status] of [[2, 404], [4, 400]]) {
+    none = status; deps.now += DAY; shop.get(`${l.id}_${i}`).status = 'EXPIRED'; refuse = 'try later'; await open(l.id, 'POST');
+    refuse = ''; deps.now += DAY;
+    assert.equal((await pressPay(l.id)).session, `page-${l.id}_${i + 2}`);
+  }
+});
+
+test('eight changes at the same moment are all saved', async () => {
+  const ids = (await Promise.all(Array.from({ length: 8 }, () => make()))).map((l) => l.id);
+  assert.deepEqual(items().map((l) => l.id).sort(), [...ids].sort());
+  const done = await Promise.all(ids.map((id) => P.cancel(id, 'owner', deps)));
+  assert.deepEqual(done.map((r) => r.link.state), Array(8).fill('cancelled'));
+  await Promise.all(ids.map((id) => P.remove(id, deps)));
+  assert.deepEqual(items(), []);
 });
 
 test('paid: the webhook, the return and the list together tell the owner once, and it stays paid', async () => {
@@ -271,5 +282,7 @@ test('the admin endpoint: closed without a sign-in; remembers which employee mad
   refuse = 'order_amount is above the limit';
   const no = await ask('POST', { action: 'create', ...typed() }, owner);
   assert.deepEqual([no.statusCode, JSON.parse(no.body).error], [502, 'Cashfree: order_amount is above the limit']);
+  refuse = 'order amount cannot be greater than the max order amount set with Cashfree';       // its words on 2 Jan 2027
+  assert.match(JSON.parse((await ask('POST', { action: 'create', ...typed({ amount: '500000' }) }, owner)).body).error, /^This is more than your Cashfree account allows in one payment\./);
   assert.equal(JSON.parse((await ask('POST', { action: 'cancel', id: link.id }, owner)).body).link.cancelled_by, 'owner');
 });

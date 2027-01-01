@@ -50,7 +50,8 @@ function docList(key, shape, { mirror = true } = {}) {
       if (rev !== null) {
         const r = await stubCall(stub(), { op: 'put', value: doc, ifRev: rev });
         if (r.conflict) {
-          if (attempt >= 5) throw new Error('The list changed while saving. Please try again.');
+          if (attempt >= 8) throw new Error('The list changed while saving. Please try again.');
+          await new Promise((r) => setTimeout(r, Math.random() * 60 * attempt));     // not all at once again
           continue;
         }
       }
