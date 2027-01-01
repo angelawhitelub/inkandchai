@@ -8,7 +8,7 @@
  * (`catalog:<key>`), which pages and checkout read. No SQL migration.
  *
  * `shape(doc)` turns the stored document into clean items.
- * `mirror: false` skips the KV copy, for a list only the admin reads (payment links).
+ * `mirror: false` skips the KV copy, for a list always read at the source (payment links).
  */
 let blobs = null;
 try { blobs = require('@netlify/blobs'); } catch { blobs = null; }

@@ -39,6 +39,9 @@ exports.handler = async (event) => {
 
 async function handle(ev) {
   try {
+    // A payment link made in the admin has no order behind it, only its own rules.
+    const link = await require('./utils/payment-links').onEvent(ev.payload);
+    if (link) return json(200, link);
     if (ev.event === 'checkout.order.completed') {
       // Cashfree repeats events, sometimes hours later. Once an order has moved
       // on (shipped, cancelled after paying, refunded) a repeat must not make it

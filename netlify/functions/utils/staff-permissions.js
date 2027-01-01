@@ -32,7 +32,7 @@ const PERMISSIONS = [
   { group: 'Orders', id: 'cod_block', label: 'Block a customer from COD', on: false, hint: 'The 🚫 Block COD button on an order. They can still pay online' },
 
   { group: 'Money', id: 'refunds', label: 'Issue refunds', on: true, hint: 'Full and part refunds, UPI refunds, and paying a received return' },
-  { group: 'Money', id: 'payment_links', label: 'Create payment links', on: true, hint: 'A Cashfree link for any amount to any customer, and the list of who paid' },
+  { group: 'Money', id: 'payment_links', label: 'Create payment links', on: true, hint: 'A link for any amount to any customer, and the list of who paid' },
   { group: 'Money', id: 'store_credit', label: 'Give store credit', on: false, hint: 'The 🎟️ Store credit button: they choose the amount' },
   { group: 'Money', id: 'refund_notice', label: 'Send a refund notice', on: false, hint: 'Tells the customer about a refund you made by hand. Sends no money' },
 
@@ -105,7 +105,7 @@ const NEEDS = {
   'admin-clone-order': all('clone_orders'),
   'admin-issue-store-credit': all('store_credit'),
   'admin-apply-store-credit': all('store_credit'),
-  'admin-payment-links': unless((b) => b.action === 'probe', 'payment_links'),
+  'admin-payment-links': all('payment_links'),
   'admin-support-tickets': (b) => (b.action === 'close' && b.quiet ? [['tickets'], ['close_quietly']] : [['tickets']]),
   'bot-inbox': all('bot_inbox'),
   'retry-missed-bot-replies': all('bot_inbox'),

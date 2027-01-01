@@ -1,11 +1,11 @@
 /**
  * Netlify Function: admin-payment-links   (admin: the owner, or a login ticked “Create payment links”)
- *   GET                         { links }, newest first; open ones are checked with Cashfree first
- *   POST { action:'create', amount, phone, name, email, purpose, order, days, sms, mail }   → { link }
- *   POST { action:'cancel', id }                                                            → { link }
- *   POST { action:'probe' }     owner only: does Cashfree let this account make links?
+ *   GET                                                                       → { links }, newest first
+ *   POST { action:'create', amount, phone, name, purpose, order, days }       → { link }
+ *   POST { action:'cancel', id }                                              → { link }
+ *   POST { action:'remove', id }   a cancelled or expired link, off the list  → { removed }
  *
- * The rules are in utils/payment-links.
+ * The rules are in utils/payment-links; the customer's page is pay-link.js.
  */
 const { requireAdmin, getAdminPayload } = require('./utils/admin-auth');
 const { personOf } = require('./utils/ticket-team');
@@ -21,18 +21,17 @@ exports.handler = async (event) => {
   if (!cf.configured()) return json(503, { error: 'Cashfree is not set up.' });
   const by = personOf(getAdminPayload(event)) || 'owner';
   try {
-    if (event.httpMethod === 'GET') return json(200, { links: (await L.readAll()).map(L.view) });
+    if (event.httpMethod === 'GET') return json(200, { links: (await L.readAll()).map((l) => L.view(l)) });
     if (event.httpMethod !== 'POST') return json(405, { error: 'Method Not Allowed' });
     let body;
     try { body = JSON.parse(event.body || '{}') || {}; } catch { return json(400, { error: 'Invalid JSON' }); }
-    if (body.action === 'probe') return json(200, { ok: true, ...(await L.probe({ phone: body.phone, days: body.days })) });
-    if (body.action !== 'create' && body.action !== 'cancel') return json(400, { error: 'Unknown action' });
-    const out = body.action === 'create' ? await L.create(body, by) : await L.cancel(String(body.id || ''), by);
-    return out.error ? json(400, { error: out.error }) : json(200, { ...out, link: L.view(out.link) });
+    const id = String(body.id || '');
+    const act = { create: () => L.create(body, by), cancel: () => L.cancel(id, by), remove: () => L.remove(id) }[body.action];
+    if (!act) return json(400, { error: 'Unknown action' });
+    const out = await act();
+    return json(out.error ? 400 : 200, out.link ? { link: L.view(out.link) } : out);
   } catch (e) {
     console.error('[admin-payment-links]', e.message);
-    return json(502, { error: /not enabled|not approved/i.test(e.message)
-      ? 'Cashfree has not switched on payment links for your account yet. Ask Cashfree support to enable the Payment Links API.'
-      : `Cashfree: ${e.message}` });
+    return json(502, { error: `Cashfree: ${e.message}` });
   }
 };
