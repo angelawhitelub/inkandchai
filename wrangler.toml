@@ -111,6 +111,7 @@ crons = [
   "0 5 * * *",     # restock-alert-scheduled (10:30 IST, books to order)
   "30 5 * * *",    # xb-late-report-scheduled (11:00 IST, not on Sundays, own slot: up to 750 tracking calls)
   "10,40 * * * *", # pickup-complaints-scheduled (own slot: reads up to 400 emails)
+  "20 4-15 * * *", # cod-chat-cancel-scheduled (9:50-20:50 IST; own slot: AI reads chats, couriers asked before each cancel)
   "30,45 10 * * *", # complaint-labels-scheduled (16:00 IST, 16:15 if nothing went out; own slot)
   "7,22 16 * * *", # packing-run-scheduled (21:37 IST, 21:52 if the list has not gone out; own slot)
 ]

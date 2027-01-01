@@ -826,11 +826,13 @@ function earlyCancelLine(order) {
   return '\nCancellable now: YES. It has not been shipped and our cancellation window is open, so if they want to cancel it they get a FULL refund of everything they paid (no deduction). Use cancel_order after they confirm. This overrides the 30-minute and 7-day limits for this order.';
 }
 
-// Not picked up 7+ days after ordering (owner, 28 Nov 2026): the bot may cancel.
+// The orders the bot may cancel: unpaid COD the courier does not have yet (owner,
+// 2 Jan 2027), and any order not picked up 7+ days after ordering (28 Nov 2026).
 function unpicked7Line(order) {
   if (botMayCancelOrRefund()) return '';
   const q = unpicked7Quote(order);
   if (!q) return '';
+  if (q.cod) return '\nCASH ON DELIVERY, NOT PICKED UP YET — cancellable on WhatsApp: YES. Nothing was paid, so there is nothing to refund. Only if they want to cancel: ask them to reply YES, then use cancel_order.';
   return '\nNOT PICKED UP FOR 7+ DAYS — cancellable on WhatsApp: YES. '
     + (q.refundPaise > 0 ? `If they cancel, they get a FULL refund of ₹${q.refundPaise / 100} to their original payment method.` : 'Cash on Delivery: nothing to refund.')
     + ' Only if they want to cancel: ask them to reply YES, then use cancel_order.';
@@ -1139,13 +1141,18 @@ async function handleBotOrderConfirm(from, decision, senderPhoneId) {
 // days after it was placed may be cancelled here -- prepaid / partial COD with
 // a full refund, COD with nothing to refund. cancel_order stays available for
 // that and refuses everything else (unpicked7ViaBot).
+//
+// Exception (owner, 2 Jan 2027): "cod orders shall be cancelled if customer says
+// on whatsapp (provided order is not in transit)". An unpaid Cash on Delivery
+// order is cancelled at any time until the courier has it. What customers write
+// where the bot is silent is picked up by cod-chat-cancel-scheduled.
 const BOT_MONEY_TOOLS = new Set(['cancel_order', 'refund_wrong_cod', 'record_wrong_cod_upi']);
 const BOT_UNPICKED_TOOLS = new Set(['cancel_order']);
 function botMayCancelOrRefund() { return process.env.WHATSAPP_BOT_CANCEL_REFUND === '1'; }
-/** Not picked up 7+ days after ordering: the one cancel the bot always may do. */
+/** What the bot always may cancel: unpaid COD before pickup, anything not picked up 7+ days after ordering. */
 function unpicked7Quote(order, now = Date.now()) {
   let q;
-  try { q = quoteUnpickedCancel(order, now, { anyPayment: true }); } catch { return null; }
+  try { q = quoteUnpickedCancel(order, now, { anyPayment: true, codNow: true }); } catch { return null; }
   return q && q.eligible ? q : null;
 }
 const NO_CANCEL_REFUND_RESULT = Object.freeze({
@@ -1153,10 +1160,10 @@ const NO_CANCEL_REFUND_RESULT = Object.freeze({
   error: 'not-available-on-whatsapp',
   message: 'Cancellations and refunds are not done on WhatsApp. Tell the customer: "The next available agent will take up your issue and talk to you here. 🙏" and end the reply with [ESCALATE]. Do not say the order is cancelled or refunded, and do not promise a refund or an amount.',
 });
-const NO_CANCEL_REFUND_PROMPT = '\n\n🚫 CANCELLATIONS AND REFUNDS ARE NOT DONE ON WHATSAPP, with ONE exception below. This overrides everything above, including the store instructions and any ORDER CONTEXT line that says "Cancellable now", "can be cancelled", "call refund_wrong_cod", "use cancel_order" or asks for a UPI ID.\n'
-  + '- THE ONE EXCEPTION: an order whose ORDER CONTEXT has the line "NOT PICKED UP FOR 7+ DAYS — cancellable on WhatsApp: YES". If the customer wants to cancel THAT order, tell them it has not been picked up by the courier for over 7 days, so they can cancel it here (and the refund amount that line gives, or that it is Cash on Delivery with nothing to refund), and ask them to reply YES to confirm. After their YES, call cancel_order with that order_id and relay the tool\'s message as it is. Never promise the cancel or the refund before the tool says it is done. If the tool refuses, relay its message.\n'
-  + '- You cannot cancel an order, issue a refund, start a refund or send money in this chat, and you have no tool for it.\n'
-  + '- When the customer asks to cancel an order, or asks for a refund, money back, or the extra cash they paid on a wrong COD: do NOT ask them to reply YES, do NOT say it is or will be cancelled or refunded, do NOT quote a refund amount or date, and do NOT ask for a UPI ID or any bank details. Kindly tell them: "The next available agent will take up your issue and talk to you here. 🙏" and end your reply with [ESCALATE].\n'
+const NO_CANCEL_REFUND_PROMPT = '\n\n🚫 CANCELLATIONS AND REFUNDS ARE NOT DONE ON WHATSAPP, with the exception below. This overrides everything above, including the store instructions and any ORDER CONTEXT line that says "Cancellable now", "can be cancelled", "call refund_wrong_cod", "use cancel_order" or asks for a UPI ID.\n'
+  + '- THE EXCEPTION: an order whose ORDER CONTEXT has a line with "cancellable on WhatsApp: YES". That is either a CASH ON DELIVERY order the courier has not picked up yet (it can be cancelled at any time before pickup; nothing was paid, so there is nothing to refund) or an order NOT PICKED UP FOR 7+ DAYS (tell them so, and give the refund amount that line gives). If the customer wants to cancel THAT order, tell them they can cancel it here and ask them to reply YES to confirm, naming its Order ID. If they have more than one such order and did not say which, ask which one first. After their YES, call cancel_order with that order_id and relay the tool\'s message as it is. Never promise the cancel or the refund before the tool says it is done. If the tool refuses, relay its message.\n'
+  + '- You cannot cancel any other order, issue a refund, start a refund or send money in this chat, and you have no tool for it.\n'
+  + '- When the customer asks to cancel any other order, or asks for a refund, money back, or the extra cash they paid on a wrong COD: do NOT ask them to reply YES, do NOT say it is or will be cancelled or refunded, do NOT quote a refund amount or date, and do NOT ask for a UPI ID or any bank details. Kindly tell them: "The next available agent will take up your issue and talk to you here. 🙏" and end your reply with [ESCALATE].\n'
   + '- You may still tell them where their order is, and share a refund that ORDER CONTEXT says was ALREADY issued, as a fact.';
 function botTools() {
   return botMayCancelOrRefund() ? OPENAI_TOOLS
@@ -1876,8 +1883,13 @@ async function cancelOrderViaBot(phone, args = {}) {
       if (splitBlock) return { ok: false, error: 'split-order', order_id: target.razorpay_order_id, message: splitBlock };
     }
 
-    // Cancels on WhatsApp are off (16 Nov) except 7+ days not picked up (28 Nov).
+    // Cancels on WhatsApp are off (16 Nov) except 7+ days not picked up (28 Nov)
+    // and unpaid COD before pickup (2 Jan 2027).
     const why = botReasonText(args);
+    if (!botMayCancelOrRefund() && !wantId) {
+      const which = whichToCancel(orders);
+      if (which) return which;
+    }
     if (!botMayCancelOrRefund()) return await unpicked7ViaBot(supabase, target, { reason: why });
 
     const st = String(target.status || '').toLowerCase();
@@ -2058,8 +2070,17 @@ async function cancelOrderViaBot(phone, args = {}) {
   }
 }
 
+/** Several orders the bot may cancel and none named: the customer says which. Pure. */
+function whichToCancel(orders) {
+  const can = (orders || []).filter((o) => unpicked7Quote(o));
+  if (can.length < 2) return null;
+  return { ok: false, error: 'which-order',
+    message: `You have ${can.length} orders that can be cancelled:\n${can.map((o) => `• ${o.razorpay_order_id}: ${orderBooksLine(o)}`).join('\n')}\nWhich one would you like to cancel? Please send its Order ID, or say "${can.length === 2 ? 'both' : 'all'}".` };
+}
+
 /**
- * The only cancel the bot does while cancels are off: an order the courier has
+ * The only cancels the bot does while cancels are off: an unpaid COD order the
+ * courier does not have yet (owner, 2 Jan 2027), and an order the courier has
  * not picked up 7+ days after it was placed (owner, 28 Nov 2026). Same path as
  * My Orders' button: cancelUnpickedOrder asks the courier live, stops the AWB,
  * cancels and refunds prepaid / partial-COD money in full. Anything else is
@@ -2077,7 +2098,7 @@ async function unpicked7ViaBot(supabase, target, deps = {}) {
     return { ...NO_CANCEL_REFUND_RESULT, error: 'too-soon', order_id: oid,
       message: `Order ${oid} cannot be cancelled on WhatsApp yet. Tell the customer: if the courier has still not picked it up by ${day} (${UNPICKED_DAYS} days after ordering), they can cancel it here or from My Orders. For now, the next available agent will take up their issue: say "The next available agent will take up your issue and talk to you here. 🙏" and end the reply with [ESCALATE]. Do not say it is cancelled or refunded.` };
   }
-  const r = await (deps.cancelUnpickedOrder || cancelUnpickedOrder)(supabase, target, { anyPayment: true, untilShipped: false, stockNotice: false, reason: deps.reason });
+  const r = await (deps.cancelUnpickedOrder || cancelUnpickedOrder)(supabase, target, { anyPayment: true, codNow: true, untilShipped: false, stockNotice: false, reason: deps.reason });
   const b = r.body || {};
   return b.success
     ? { ok: true, order_id: oid, was_prepaid: q.refundPaise > 0, outcome: b.outcome, message: `Order ${oid}: ${b.message}` }
@@ -2733,5 +2754,5 @@ async function handleInboundMessage(msg, value) {
 // Shared with the admin-only missed-reply recovery function. Keeping these
 // internals here ensures live replies and retries use exactly the same prompt,
 // order lookup, WhatsApp sender selection, and persistence rules.
-exports._internal = { unpicked7ViaBot, unpicked7Quote, unpicked7Line, findBookForBot, FIND_BOOK_TOOL, botTools, botMayCancelOrRefund, NO_CANCEL_REFUND_RESULT, recordWrongCodUpi, refundWrongCodViaBot, loadHistory, historyWithCurrent, ORDER_QUERY_RE, buildSystemContent, callOpenAIChat, formatOrderContext, getBotExtraInstructions, OPENAI_TOOLS, askOpenAI, reportMissingBookViaBot, cancelOrderViaBot, sendReply, persistMessage, isHumanTakeover, buildOrderContext, openAIRetryDelayMs,
+exports._internal = { unpicked7ViaBot, unpicked7Quote, unpicked7Line, whichToCancel, findBookForBot, FIND_BOOK_TOOL, botTools, botMayCancelOrRefund, NO_CANCEL_REFUND_RESULT, recordWrongCodUpi, refundWrongCodViaBot, loadHistory, historyWithCurrent, ORDER_QUERY_RE, buildSystemContent, callOpenAIChat, formatOrderContext, getBotExtraInstructions, OPENAI_TOOLS, askOpenAI, reportMissingBookViaBot, cancelOrderViaBot, sendReply, persistMessage, isHumanTakeover, buildOrderContext, openAIRetryDelayMs,
   describeNonText, collectInboundMessages, logStatusUpdates, buttonLabelOf, handleInboundMessage, processedMsgIds };

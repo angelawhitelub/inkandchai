@@ -128,6 +128,24 @@ const database = (tables) => ({
   },
 });
 
+// Owner, 2 Jan 2027: COD orders are cancelled when the customer asks on WhatsApp; the rest is listed for the owner.
+test('a cancel request keeps its words and where it was written', () => {
+  const e = (at, cancel, text, via = 'WhatsApp') => ({ at, via, kind: '', cancel, text });
+  const m = P.fold(null, [e(100, true, 'cancel it'), e(200, null, 'hello')]);
+  assert.deepEqual([m.cancel, m.cancel_at, m.cancel_text, m.cancel_via], [true, 100, 'cancel it', 'WhatsApp']);
+  const both = P.bothMarks(m, P.fold(null, [e(300, true, 'please cancel', 'Team WhatsApp')]));
+  assert.deepEqual([both.cancel_at, both.cancel_text, both.cancel_via], [300, 'please cancel', 'Team WhatsApp']);
+  assert.equal(P.bothMarks(m, P.fold(null, [e(300, false, 'keep it', 'Team WhatsApp')])).cancel, false);
+});
+
+test('the 4 PM list can ask for those who only wanted to cancel, and who was told "today or tomorrow"', () => {
+  const marks = { orders: { a: { times: 0, via: [], seen: {}, cancel: true, cancel_at: 5, cancel_text: 'cancel it' }, b: { times: 0, via: [], seen: {}, cancel: false, cancel_at: 5 }, c: { kind: 'late', last_at: 9, times: 1, via: ['WhatsApp'], seen: {} } } };
+  assert.deepEqual(Object.keys(P.joinMarks({ marks })), ['c']);
+  const all = P.joinMarks({ marks, cancels: true, replied: { c: { at: 20, known: 1 }, gone: { at: 20, known: 1 } } });
+  assert.deepEqual(Object.keys(all), ['a', 'c'], 'somebody who wants to keep the order is in no list');
+  assert.deepEqual([all.a.cancel_text, all.c.told_at], ['cancel it', 20]);
+});
+
 test('a scan reads all three places, and one that fails is read again next time', async () => {
   const now = T0 + 6 * DAY;
   const kv = memory();

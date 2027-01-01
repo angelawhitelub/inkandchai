@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { quoteUnpickedCancel, unpickedCancelFrom, UNPICKED_DAYS } = require('./unpicked-cancel');
+const { quoteUnpickedCancel, unpickedCancelFrom, isUnpaidCod, UNPICKED_DAYS } = require('./unpicked-cancel');
 
 const NOW = Date.parse('2026-10-11T10:00:00Z');
 const daysAgo = (d) => new Date(NOW - d * 86400e3).toISOString();
@@ -246,4 +246,37 @@ test('WhatsApp pickup-pending cancel of a COD order: courier asked, customer-req
   assert.match(r.body.message, /Cash on Delivery, there is nothing to refund/);
   assert.equal(opts.cancelReason, 'customer_request');
   assert.match(db.state.order.cancellation_request_note, /^Customer cancel: not picked up/);
+});
+
+// Owner, 2 Jan 2027: "cod orders shall be cancelled if customer says on whatsapp
+// (provided order is not in transit)".
+const cod = (over = {}) => prepaidBooked({ razorpay_payment_id: null, shipment_payment_type: 'cod', created_at: daysAgo(1), ...over });
+
+test('codNow: an unpaid COD order is cancellable from the first day, booked or not', () => {
+  assert.deepEqual(quoteUnpickedCancel(cod(), NOW, { codNow: true }), { eligible: true, refundPaise: 0, partialCod: false, hasAwb: true, cod: true });
+  const unbooked = cod({ status: 'cod_pending', tracking_id: null, courier_name: null, shipment_payment_type: null, created_at: daysAgo(0.01) });
+  assert.deepEqual(quoteUnpickedCancel(unbooked, NOW, { codNow: true }), { eligible: true, refundPaise: 0, partialCod: false, hasAwb: false, cod: true });
+  assert.equal(quoteUnpickedCancel(cod(), NOW).reason, 'nothing_paid', 'only where it is asked for');
+});
+
+test('codNow: never once the courier has it, never twice, never for paid orders', () => {
+  const why = (over) => quoteUnpickedCancel(cod(over), NOW, { codNow: true }).reason;
+  assert.equal(why({ shipment_moved_at: daysAgo(0.1) }), 'moved');
+  assert.equal(why({ last_courier_status: 'in transit' }), 'moved');
+  assert.equal(why({ status: 'delivered' }), 'closed');
+  assert.equal(why({ status: 'cancelled' }), 'closed');
+  assert.equal(why({ cancellation_requested_at: daysAgo(0.1) }), 'already_requested');
+  assert.equal(why({ razorpay_payment_id: 'pay_X', shipment_payment_type: 'prepaid' }), 'too_soon', 'a paid order keeps the 7 days');
+  const deposit = [{ title: 'A', qty: 1, price: 507, _payment: { mode: 'partial_cod', deposit: 51 } }];
+  assert.equal(why({ razorpay_payment_id: 'OM26X', shipment_payment_type: 'partial_cod', cart_items: deposit }), 'too_soon', 'so does a part-paid one');
+});
+
+test('unpaid COD means nothing was paid: not prepaid, part paid or Pay Later', () => {
+  assert.equal(isUnpaidCod(cod()), true);
+  assert.equal(isUnpaidCod(null), false);
+  assert.equal(isUnpaidCod(cod({ razorpay_payment_id: 'pay_X' })), false);
+  assert.equal(isUnpaidCod(cod({ shipment_payment_type: 'prepaid' })), false);
+  assert.equal(isUnpaidCod(cod({ shipment_payment_type: null, cart_items: [{ title: 'A', _payment: { mode: 'partial_cod', deposit: 51 } }] })), false);
+  assert.equal(isUnpaidCod(cod({ shipment_payment_type: null, cart_items: [{ title: 'A', _payment: { mode: 'pay_later' } }] })), false);
+  assert.equal(isUnpaidCod(cod({ source: 'clone', razorpay_order_id: 'IC-20260930-AAAAA-N2', amount_paise: 0 })), false, 'a free copy of an order that was paid');
 });

@@ -661,6 +661,13 @@
 [functions."pickup-complaints-scheduled"]
   schedule = "10,40 * * * *"
 
+# 9:50-20:50 IST, hourly: unpaid COD orders whose customer asked on WhatsApp to
+# cancel (owner, 2 Jan 2027). 15:50 falls between the reading of the shop's own
+# number (15:19) and the 16:00 labels. Own slot: an AI reads each chat once, and the
+# couriers are asked before every cancel.
+[functions."cod-chat-cancel-scheduled"]
+  schedule = "20 4-15 * * *"
+
 # 16:00 IST: their labels to the owner by email + WhatsApp. 16:15 only retries a
 # run that sent nothing. Own slot (up to 150 courier lookups, 1.3 s apart).
 [functions."complaint-labels-scheduled"]

@@ -86,6 +86,46 @@ test('order context marks a 7-day unpicked order as cancellable on WhatsApp', ()
   assert.doesNotMatch(bot.formatOrderContext(unpicked({ created_at: new Date(Date.now() - 2 * DAY).toISOString() })), /7\+ DAYS/);
 }));
 
+// Owner, 2 Jan 2027: "cod orders shall be cancelled if customer says on whatsapp
+// (provided order is not in transit)".
+const codOrder = (over = {}) => unpicked({ razorpay_order_id: 'IC-20270101-DDDDD', razorpay_payment_id: null, shipment_payment_type: 'cod', created_at: new Date(Date.now() - DAY).toISOString(), ...over });
+
+test('unpaid COD before pickup: the bot cancels it on the first day, nothing to refund', async () => withFlag(undefined, async () => {
+  for (const o of [codOrder(), codOrder({ status: 'cod_pending', tracking_id: null, courier_name: null })]) {
+    let deps = null;
+    const r = await bot.unpicked7ViaBot({}, o, { reason: 'ordered by mistake', cancelUnpickedOrder: async (db, order, d) => { deps = d; return { status: 200, body: { success: true, outcome: 'cancelled', message: 'Order cancelled.' } }; } });
+    assert.deepEqual([r.ok, r.was_prepaid, deps.codNow, deps.reason], [true, false, true, 'ordered by mistake'], o.status);
+    assert.match(bot.formatOrderContext(o), /CASH ON DELIVERY, NOT PICKED UP YET — cancellable on WhatsApp: YES/);
+  }
+}));
+
+test('COD on its way, or any paid order in its first week: the bot cancels nothing', async () => withFlag(undefined, async () => {
+  const fake = async () => assert.fail('must not cancel');
+  for (const o of [codOrder({ shipment_moved_at: new Date(Date.now() - 3600e3).toISOString() }), codOrder({ last_courier_status: 'in transit' }), codOrder({ status: 'delivered' }),
+    codOrder({ razorpay_payment_id: 'pay_x', shipment_payment_type: 'prepaid' })]) {
+    const r = await bot.unpicked7ViaBot({}, o, { cancelUnpickedOrder: fake });
+    assert.equal(r.ok, false);
+    assert.match(r.message, /\[ESCALATE\]/);
+    assert.doesNotMatch(bot.formatOrderContext(o), /cancellable on WhatsApp: YES/);
+  }
+}));
+
+test('two orders that can be cancelled and none named: the customer is asked which', () => withFlag(undefined, () => {
+  const a = codOrder({ cart_items: [{ title: 'Ikigai', qty: 1 }] });
+  const b = codOrder({ razorpay_order_id: 'IC-20270101-EEEEE', cart_items: [{ title: 'Dune', qty: 1 }] });
+  const r = bot.whichToCancel([a, b, codOrder({ razorpay_order_id: 'IC-20270101-FFFFF', status: 'delivered' })]);
+  assert.deepEqual([r.ok, r.error], [false, 'which-order']);
+  assert.match(r.message, /You have 2 orders .*\n• IC-20270101-DDDDD: .*Ikigai.*\n• IC-20270101-EEEEE: .*Dune.*\nWhich one .* say "both"/);
+  assert.equal(bot.whichToCancel([a]), null);
+  assert.equal(bot.whichToCancel([]), null);
+}));
+
+test('the prompt allows exactly the orders marked cancellable, after a YES that names the order', () => withFlag(undefined, () => {
+  const s = bot.buildSystemContent('', null, '');
+  assert.match(s, /THE EXCEPTION: an order whose ORDER CONTEXT has a line with "cancellable on WhatsApp: YES"/);
+  assert.match(s, /You cannot cancel any other order/);
+}));
+
 test('the prompt tells the bot to hand cancels and refunds to the team, last', () => withFlag(undefined, () => {
   const s = bot.buildSystemContent('Store rule: cancel within 30 minutes.', null, 'Cancellable now: YES');
   const i = s.indexOf('CANCELLATIONS AND REFUNDS ARE NOT DONE ON WHATSAPP');

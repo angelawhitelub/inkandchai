@@ -85,7 +85,7 @@ test('no label for a cancel request, an unbooked order, or a parcel already coll
   const html = s.log.emails[0].html;
   assert.match(html, /No courier yet: 1</);
   assert.match(html, /The courier cancelled the booking: 1</);
-  assert.match(html, /Asked to cancel or for a refund: 1/);
+  assert.match(html, /Asked to cancel or for a refund, needs you: 1/);
   assert.match(html, /1 more order had a complaint but the courier has just picked it up/);
 });
 
@@ -208,6 +208,43 @@ test('signed out of support@: the email says so, and whether the emails were rea
   await s.go();
   assert.match(s.log.emails[1].html, /Not picked up yet.*Email, 9 Jan/s);
   assert.match(s.log.emails[1].html, /read on the shop's computer/);
+});
+
+// Owner, 2 Jan 2027: unpaid COD orders are cancelled when the customer asks on WhatsApp, and customers
+// on the shop's own number are told "today or tomorrow".
+test('the email says what the website cancelled, and lists everyone else who asked, with the reason', async () => {
+  const only = (more) => ({ times: 0, via: [], seen: {}, cancel: true, cancel_at: FOUR - DAY, cancel_text: 'pls cancel <now>', cancel_via: 'Team WhatsApp', ...more });
+  const s = setup({ orders: [raw('AAAAA'), raw('BBBBB'), raw('CCCCC')], marks: { [id('AAAAA')]: only(), [id('BBBBB')]: only(), [id('CCCCC')]: mark({ cancel: true }) } });
+  const done = (outcome, at, more = {}) => ({ at, outcome, words: 'cancel my order', asked_at: at - DAY, via: 'WhatsApp', amount_rs: 499, books: 'Ikigai', ...more });
+  s.kv.m['cod-cancel'] = {
+    people: { 9000000001: { fp: 'x', at: 1, cancel: [{ order_id: id('CCCCC'), words: 'cancel', at: 1, via: 'WhatsApp', wait_until: FOUR + DAY }], left: { [id('BBBBB')]: 'two equal orders, not clear which' } } },
+    done: { [id('DDDDD')]: done('cancelled', FOUR - 3600e3), [id('EEEEE')]: done('moved', FOUR - 3600e3), [id('FFFFF')]: done('cancelled', FOUR - 3 * DAY), [id('AAAAA')]: done('requested', FOUR - 3600e3, { note: 'needs_manual: no courier answered' }) },
+  };
+  const r = await s.go();
+  assert.deepEqual([r.labels, r.counts.decide, r.cod_cancelled], [0, 3, [id('DDDDD')]]);
+  const html = s.log.emails[0].html;
+  assert.match(html, /needs you: 3<.*two equal orders, not clear which.*pls cancel &lt;now&gt;.*Team WhatsApp, 9 Jan/s);
+  assert.match(html, /could not be cancelled by itself \(needs_manual: no courier answered\): please cancel it by hand/);
+  assert.match(html, /cancelled by itself on 11 Jan if they stay silent/);
+  assert.match(html, /Cancelled by the website, as the customer asked on WhatsApp: 1<.*IC-20270101-DDDDD.*COD ₹499.*cancel my order.*Ikigai/s);
+  assert.ok(!html.includes(id('FFFFF')), 'older than the last list');
+  assert.match(html, /courier already has the parcel: IC-20270101-EEEEE/);
+});
+
+test('told "today or tomorrow" on the shop\'s own number: shown, and in red when they write again or it is over', async () => {
+  const labels = { last_at: FOUR - DAY, orders: Object.fromEntries(['AAAAA', 'BBBBB', 'CCCCC'].map((c) => [id(c), { at: FOUR - DAY, awb: `AWB${c}1234567` }])) };
+  const orders = [raw('AAAAA'), raw('BBBBB', { customer_phone: '9000000002' }), raw('CCCCC', { customer_phone: '9000000003' })];
+  const s = setup({ orders, marks: Object.fromEntries(orders.map((o) => [o.razorpay_order_id, mark()])), labels });
+  s.kv.m.replied = { [id('AAAAA')]: { at: FOUR - 3600e3, known: 1 }, [id('BBBBB')]: { at: FOUR - 3600e3, known: 1 }, [id('CCCCC')]: { at: FOUR - 3 * DAY, known: 1 } };
+  s.kv.m.heard = { read_at: FOUR, list: [{ phone: '9000000001', at: FOUR - DAY, text: 'not picked up yet' }, { phone: '9000000002', at: FOUR - DAY, text: 'not picked up yet' }, { phone: '9000000002', at: FOUR - 60e3, text: 'still not picked up' }] };
+  const r = await s.go();
+  assert.deepEqual([r.told_on_whatsapp, r.wrote_again], [2, [id('BBBBB')]]);
+  const html = s.log.emails[0].html;
+  const part = (code) => html.slice(html.indexOf(id(code)), html.indexOf(id(code)) + 400);
+  assert.match(part('AAAAA'), /label sent 9 Jan · told “today or tomorrow” on 10 Jan</);
+  assert.match(part('BBBBB'), /<strong style="color:#b02020;">told “today or tomorrow” on 10 Jan, wrote again since<\/strong>/);
+  assert.match(part('CCCCC'), /<strong style="color:#b02020;">told “today or tomorrow” on 7 Jan<\/strong>/);
+  assert.match(html, /Told on the shop's own WhatsApp number since the last list that the order is picked up today or tomorrow: 2 orders/);
 });
 
 test('nobody complained: the owner still hears that the run happened', async () => {

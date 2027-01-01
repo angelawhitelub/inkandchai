@@ -23,6 +23,11 @@
  * They are listed apart in the email. An order with no courier yet has no label;
  * the 9 PM run books those first.
  *
+ * Owner, 2 Jan 2027: unpaid COD orders are cancelled when the customer asks on
+ * WhatsApp (cod-chat-cancel-scheduled), and customers on the shop's own number are
+ * told "today or tomorrow" (utils/team-replies). The email says what was done, and
+ * lists everyone else who asked to cancel, also those who never complained.
+ *
  * Config (Worker vars/secrets; the repository is public, so no numbers here):
  *   COMPLAINT_LABEL_EMAILS  default NPU_REPORT_EMAILS, then DAILY_REPORT_EMAIL, then STORE_OWNER_EMAIL
  *   COMPLAINT_LABEL_PHONES  default STORE_OWNER_PHONE
@@ -37,7 +42,7 @@
 const { createClient } = require('@supabase/supabase-js');
 const { requireAdmin } = require('./utils/admin-auth');
 const { listNotPicked, REPORT_DAYS } = require('./utils/not-picked-up-list');
-const { checkPickups } = require('./utils/pickup-live');
+const { checkPickups, gentle } = require('./utils/pickup-live');
 const C = require('./utils/pickup-complaints');
 
 const CORS = {
@@ -51,7 +56,6 @@ const json = (statusCode, body) => ({ statusCode, headers: CORS, body: JSON.stri
 const DAY = 86400e3;
 const KEEP_LABELS = 60 * DAY;
 const SCAN_FRESH = DAY;                 // a saved scan older than this says nothing about today
-const XB_GAP_MS = 1300;                 // faster than this and XpressBees blocks the shop
 const MAX_LABELS = 120;                 // about 8 MB, so it still fits in an email; the rest go tomorrow, longest wait first
 const TEAM_FRESH = 20 * 3600e3;         // the shop's own WhatsApp counts as read today
 const MAIL_LIMIT = 9 * 1024 * 1024;     // bigger attachments are refused by the mail companies
@@ -96,40 +100,19 @@ function groups(rows, marks, now = Date.now()) {
 /** The courier's saved scan says "not picked up" and is from the last 24 hours. */
 const waitingAtLastScan = (r, now) => r.confirmed === true && now - Date.parse(r.checked_at || 0) < SCAN_FRESH;
 
-/** XpressBees one at a time with a pause; after a refusal it is not asked again. */
-function gentle(xb = require('./utils/xpressbees'), gap = XB_GAP_MS) {
-  let line = Promise.resolve();
-  let next = 0;
-  let refused = false;
-  return {
-    track: (awb) => {
-      const turn = line.then(async () => {
-        if (refused) throw new Error('XpressBees refused an earlier lookup');
-        const wait = next - Date.now();
-        if (wait > 0) await new Promise((r) => { setTimeout(r, wait); });
-        next = Date.now() + gap;
-        try { return await xb.track(awb); } catch (e) {
-          if (/HTTP (?:403|429)|web page|too many|rate limit|blocked/i.test(String((e && e.message) || e))) refused = true;
-          throw e;
-        }
-      });
-      line = turn.catch(() => {});
-      return turn;
-    },
-  };
-}
-
 // ── the email ────────────────────────────────────────────────────────────────
 
 const waited = (r) => plural(Math.max(1, Math.floor(Number(r.age_hours || 0) / 24)), 'day');
 const payName = { prepaid: 'paid', cod: 'COD', partial_cod: 'part paid', replacement: 'replacement' };
 const box = (title, note, body) => `<h3 style="margin:22px 0 2px;font-size:16px;color:#222;">${title}</h3>${note ? `<p style="margin:0 0 8px;color:#666;font-size:13px;">${note}</p>` : ''}${body}`;
 
-function rowHtml(r, extra = '') {
+function rowHtml(r, extra = '', { cancel = false } = {}) {
   const m = r.mark;
   const who = [r.customer_name, r.customer_phone].filter(Boolean).map(esc).join(' · ');
-  const said = m.text ? `“${esc(m.text)}”` : 'Marked by hand';
-  const where = `${esc((m.via || []).join(', '))}, ${dayName(m.text_at || m.last_at)}${m.times > 1 ? ` (${m.times} messages)` : ''}${m.ticket ? ` · ${esc(m.ticket)}` : ''}`;
+  const words = (cancel && m.cancel_text) || m.text;
+  const said = words ? `“${esc(words)}”` : cancel ? 'Asked to cancel or for the money back' : 'Marked by hand';
+  const where = cancel && m.cancel_text ? `${esc(m.cancel_via)}, ${dayName(m.cancel_at)}`
+    : `${esc((m.via || []).join(', '))}${(m.via || []).length ? ', ' : ''}${dayName(m.text_at || m.last_at || m.cancel_at)}${m.times > 1 ? ` (${m.times} messages)` : ''}${m.ticket ? ` · ${esc(m.ticket)}` : ''}`;
   return `<div style="border-top:1px solid #e6e0d6;padding:9px 0;">
     <div><strong>${esc(r.order_id)}</strong> · <strong style="color:#b02020;">${waited(r)}</strong> · ${esc(payName[r.payment] || r.payment || '')} ₹${esc(r.amount_rs)}${extra ? ` · ${extra}` : ''}</div>
     <div style="color:#333;">${said} <span style="color:#888;">${where}</span></div>
@@ -138,13 +121,40 @@ function rowHtml(r, extra = '') {
   </div>`;
 }
 
-function emailHtml({ g, labelled, missing, cancelled, unsure = [], moved, when, attached, more, errors, team = 0, mailAt = 0, now = Date.now() }) {
+/** Pure. What the website did since then about unpaid COD orders whose customer asked to cancel, and why it left the rest. */
+function codNews(doc = {}, since = 0, now = Date.now()) {
+  const done = Object.entries(doc.done || {}).map(([order_id, d]) => ({ order_id, ...d })).sort((a, b) => a.at - b.at);
+  const why = {};
+  for (const p of Object.values(doc.people || {})) {
+    Object.assign(why, p.left);
+    for (const c of p.cancel || []) why[c.order_id] = c.wait_until > now ? `we asked them to confirm; cancelled by itself on ${dayName(c.wait_until)} if they stay silent` : 'will be cancelled by itself within a few hours';
+  }
+  for (const d of done) if (d.outcome === 'requested') why[d.order_id] = `could not be cancelled by itself (${d.note || 'the courier did not confirm'}): please cancel it by hand`;
+  return { cancelled: done.filter((d) => d.outcome === 'cancelled' && d.at > since), moved: done.filter((d) => d.outcome === 'moved' && d.at > since), why };
+}
+const codRow = (d) => `<div style="border-top:1px solid #e6e0d6;padding:7px 0;">
+    <div><strong>${esc(d.order_id)}</strong> · COD ₹${esc(d.amount_rs)}</div>
+    <div style="color:#333;">“${esc(d.words)}” <span style="color:#888;">${esc(d.via)}, ${dayName(d.asked_at || d.at)}</span></div>
+    <div style="color:#666;font-size:13px;">${esc(d.books)}</div>
+  </div>`;
+
+function emailHtml({ g, labelled, missing, cancelled, unsure = [], moved, when, attached, more, errors, team = 0, mailAt = 0, now = Date.now(), cod = codNews(), again = [], answered = 0 }) {
   const parts = [];
+  const wrote = new Set(again);
+  // "told today or tomorrow" on the shop's own number: in red once that is over, or they wrote again.
+  const promise = (r) => {
+    const at = r.mark.told_at;
+    if (!at) return '';
+    const late = now - at > 2 * DAY || wrote.has(r.order_id);
+    const words = `told “today or tomorrow” on ${dayName(at)}${wrote.has(r.order_id) ? ', wrote again since' : ''}`;
+    return late ? `<strong style="color:#b02020;">${words}</strong>` : words;
+  };
+  const tags = (...t) => t.filter(Boolean).join(' · ');
   const why = new Map(missing.map((x) => [x.order, x.reason]));
   if (labelled.length) {
     parts.push(box(`Labels to pack first: ${labelled.length}`,
       `${attached ? 'The PDF is attached: pick list first, then the labels.' : 'The PDF was too big for email. It is on your WhatsApp; or use Admin → Not Picked Up → Customer complained → Labels.'} These labels were also in the daily label files, so check the parcel is not already packed.`,
-      labelled.map((r) => rowHtml(r)).join('')));
+      labelled.map((r) => rowHtml(r, promise(r))).join('')));
   } else {
     parts.push(`<p style="margin:12px 0;">No new labels today.</p>`);
   }
@@ -155,12 +165,18 @@ function emailHtml({ g, labelled, missing, cancelled, unsure = [], moved, when, 
   }
   if (unsure.length) parts.push(box(`No scan from the courier: ${unsure.length}`, 'No label was made, because the courier does not say whether it has the parcel. Check these by hand.', unsure.map((r) => rowHtml(r)).join('')));
   if (g.unbooked.length) parts.push(box(`No courier yet: ${g.unbooked.length}`, 'The 9 PM run books orders up to 7 days old, these first. An older one, or one still here tomorrow, must be booked by hand or needs a fix: address, pincode or release date.', g.unbooked.map((r) => rowHtml(r)).join('')));
-  if (g.sent.length) parts.push(box(`Label already sent, still not picked up: ${g.sent.length}`, 'Check whether these parcels are packed and handed over.', g.sent.map((r) => rowHtml(r, `label sent ${dayName(r.mark.label_at)}`)).join('')));
+  if (g.sent.length) parts.push(box(`Label already sent, still not picked up: ${g.sent.length}`, 'Check whether these parcels are packed and handed over.', g.sent.map((r) => rowHtml(r, tags(`label sent ${dayName(r.mark.label_at)}`, promise(r)))).join('')));
   const gone = [...g.voided, ...cancelled];
   if (gone.length) parts.push(box(`The courier cancelled the booking: ${gone.length}`, 'No label was made. Book a new one or refund.', gone.map((r) => rowHtml(r)).join('')));
-  if (g.decide.length) parts.push(box(`Asked to cancel or for a refund: ${g.decide.length}`, 'No label was made. Call the customer, then cancel or pack.', g.decide.map((r) => rowHtml(r)).join('')));
+  if (g.decide.length) {
+    parts.push(box(`Asked to cancel or for a refund, needs you: ${g.decide.length}`, 'No label was made. Cash on Delivery orders are cancelled by the website when the customer clearly asks on WhatsApp; these are paid orders, and requests that are not clear.',
+      g.decide.map((r) => rowHtml(r, esc(cod.why[r.order_id] || ''), { cancel: true })).join('')));
+  }
+  if (cod.cancelled.length) parts.push(box(`Cancelled by the website, as the customer asked on WhatsApp: ${cod.cancelled.length}`, 'Cash on Delivery, nothing was paid, not picked up yet. The customer got the usual cancellation message. If a parcel is already packed, do not hand it over.', cod.cancelled.map(codRow).join('')));
   if (g.old.length) parts.push(box(`Older than ${C.MAX_DAYS} days: ${g.old.length}`, 'No label was made. Refund these customers, or send the order by hand.', g.old.map((r) => rowHtml(r)).join('')));
   const notes = [];
+  if (answered) notes.push(`Told on the shop's own WhatsApp number since the last list that the order is picked up today or tomorrow: ${plural(answered, 'order')}.`);
+  if (cod.moved.length) notes.push(`Asked to cancel, but the courier already has the parcel: ${cod.moved.map((d) => esc(d.order_id)).join(', ')}.`);
   if (moved) notes.push(`${plural(moved, 'more order')} had a complaint but the courier has just picked ${moved === 1 ? 'it' : 'them'} up.`);
   const names = { chats: 'WhatsApp chats', tickets: 'Support tickets' };
   for (const [k, v] of Object.entries(errors || {})) {
@@ -190,10 +206,15 @@ async function run({ mode, now = Date.now() }, deps = {}) {
   const { orders, rows } = await (deps.listNotPicked || listNotPicked)(db, { minHours: 0, days: REPORT_DAYS, now });
   const dry = mode === 'look' || mode === 'dry';
   const { marks, read, errors, team_read_at: team, mail_read_at: mailAt } = await C.scan({ db, kv, orders, now, mail: deps.mail }, { dryRun: dry });
-  const g = groups(rows, C.joinMarks({ marks, manual: await C.readJSON(kv, 'manual'), labels }), now);
+  const [manual, replied, codDoc, heard] = await Promise.all(['manual', 'replied', 'cod-cancel', 'heard'].map((k) => C.readJSON(kv, k)));
+  const g = groups(rows, C.joinMarks({ marks, manual, labels, replied, cancels: true }), now);
+  const last = labels.last_at || now - DAY;
+  const cod = codNews(codDoc, last, now);
+  const answered = Object.values(replied).filter((r) => r.at > last).length;
+  const again = require('./utils/team-replies').wroteAgain({ replied, heard: heard.list, orders });
   const counts = Object.fromEntries(Object.entries(g).map(([k, v]) => [k, v.length]));
   const to = deps.to || recipients();
-  const out = { mode, counts, read, errors, team_read_at: team, to: { emails: to.emails.length, phones: to.phones.length } };
+  const out = { mode, counts, cod_cancelled: cod.cancelled.map((d) => d.order_id), told_on_whatsapp: answered, wrote_again: again, read, errors, team_read_at: team, to: { emails: to.emails.length, phones: to.phones.length } };
   const brief = (r) => ({ order_id: r.order_id, days: Math.floor(Number(r.age_hours || 0) / 24), payment: r.payment, courier: r.courier, awb: r.tracking_id || '', ...r.mark });
   if (mode === 'look') return { ...out, orders: Object.fromEntries(Object.entries(g).map(([k, v]) => [k, v.map(brief)])) };
 
@@ -232,7 +253,7 @@ async function run({ mode, now = Date.now() }, deps = {}) {
   const filename = `complaint-labels-${today}.pdf`;
   const when = `${ist(now).toLocaleDateString('en-IN', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}, ${ist(now).toLocaleTimeString('en-IN', { timeZone: 'UTC', hour: 'numeric', minute: '2-digit' })}`;
   const waiting = labelled.length + missing.length + cancelled.length + unsure.length + Object.entries(g).reduce((n, [k, v]) => n + (k === 'fresh' ? 0 : v.length), 0);
-  const html = emailHtml({ g, labelled, missing, cancelled, unsure, moved: moved.length, when, attached, more, errors, team, mailAt, now });
+  const html = emailHtml({ g, labelled, missing, cancelled, unsure, moved: moved.length, when, attached, more, errors, team, mailAt, now, cod, again, answered });
   const subject = labelled.length ? `📣 Pickup complaints: ${plural(labelled.length, 'label')} to pack first · ${dayName(now)}`
     : waiting ? `📣 Pickup complaints: no new labels, ${plural(waiting, 'order')} waiting · ${dayName(now)}` : `📣 Pickup complaints: none waiting · ${dayName(now)}`;
 
@@ -286,4 +307,4 @@ exports.handler = async (event = {}) => {
   }
 };
 
-exports._test = { run, groups, gentle, emailHtml, recipients, istMinutes };
+exports._test = { run, groups, gentle, emailHtml, codNews, recipients, istMinutes };

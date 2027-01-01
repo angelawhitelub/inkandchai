@@ -26,6 +26,8 @@
  *   marks    { scanned_at, read_to, orders: { <order id>: mark } }   the scan
  *   manual   { <order id>: { at, text, by } | { off_at, by } }        the admin button
  *   labels   { last_day, orders: { <order id>: { at, awb } } }        the 4 PM email
+ *   replied  { <order id>: { at, known } }   told "today or tomorrow" on the shop's own number (utils/team-replies)
+ *   cod-cancel                               unpaid COD orders cancelled on request (cod-chat-cancel-scheduled)
  */
 
 const STORE = 'pickup-complaints';
@@ -319,7 +321,10 @@ function fold(mark, events) {
       if (!m.via.includes(e.via)) m.via = [...m.via, e.via];
       if (e.ticket) m.ticket = e.ticket;
     }
-    if (e.cancel !== null && e.at >= (m.cancel_at || 0)) { m.cancel = e.cancel; m.cancel_at = e.at; }
+    if (e.cancel !== null && e.at >= (m.cancel_at || 0)) {
+      m.cancel = e.cancel; m.cancel_at = e.at;
+      if (e.cancel) { m.cancel_text = e.text; m.cancel_via = e.via; }
+    }
   }
   return m;
 }
@@ -503,7 +508,7 @@ function bothMarks(a, b) {
     times: (a.times || 0) + (b.times || 0),
     via: [...new Set([...(a.via || []), ...(b.via || [])])],
     ...(said.length ? { first_at: Math.min(...times), last_at: Math.max(...said.map((m) => m.last_at)) } : {}),
-    ...(stop ? { cancel: stop.cancel, cancel_at: stop.cancel_at } : {}),
+    ...(stop ? { cancel: stop.cancel, cancel_at: stop.cancel_at, ...(stop.cancel_text ? { cancel_text: stop.cancel_text, cancel_via: stop.cancel_via } : {}) } : {}),
     ...(a.ticket || b.ticket ? { ticket: a.ticket || b.ticket } : {}),
   };
 }
@@ -562,13 +567,14 @@ async function scan({ db, kv = store(), orders, now = Date.now(), mail, heard },
  * first_at, last_at, times, cancel, ticket, label_at, label_awb } }. The admin
  * button's marks lie over the scan's; switching one off hides what was written
  * before that moment, not what the customer writes afterwards.
+ * `cancels`: also the orders whose customer only asked to cancel.
  */
-function joinMarks({ marks = {}, manual = {}, labels = {} }) {
+function joinMarks({ marks = {}, manual = {}, labels = {}, replied = {}, cancels = false }) {
   const out = {};
   const team = marks.heard || {};
   for (const id of new Set([...Object.keys(marks.orders || {}), ...Object.keys(team)])) {
     const m = bothMarks((marks.orders || {})[id], team[id]);
-    if (!m.last_at) continue;         // only asked to cancel: not a complaint
+    if (!m.last_at && !(cancels && m.cancel === true)) continue;         // only asked to cancel: not a complaint
     const { seen, ...rest } = m;
     out[id] = rest;
   }
@@ -582,6 +588,7 @@ function joinMarks({ marks = {}, manual = {}, labels = {} }) {
     }
   }
   for (const [id, l] of Object.entries((labels && labels.orders) || {})) if (out[id]) Object.assign(out[id], { label_at: l.at, label_awb: l.awb });
+  for (const [id, r] of Object.entries(replied || {})) if (out[id]) out[id].told_at = r.at;
   return out;
 }
 
@@ -630,5 +637,5 @@ function complaintsFirst(list, marks, idOf = (x) => x.order_id) {
 
 module.exports = {
   STORE, readMessage, orderRefs, refOf, ownWords, mailText, eventsFrom, fold, foldAll, joinMarks,
-  readChats, readTickets, readMail, mailDeps, addHeard, bothMarks, TEAM, scan, readMarks, setByHand, goesFirst, tooOld, MAX_DAYS, withComplaints, complaintsFirst, store, readJSON,
+  readChats, readTickets, readMail, mailDeps, addHeard, heardSaid, bothMarks, TEAM, last10, scan, readMarks, setByHand, goesFirst, tooOld, MAX_DAYS, withComplaints, complaintsFirst, store, readJSON,
 };

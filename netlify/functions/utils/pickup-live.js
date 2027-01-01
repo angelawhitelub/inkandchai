@@ -263,6 +263,30 @@ async function trackXpressbees(awbs, deps = {}) {
   return out;
 }
 
+const XB_GAP_MS = 1300;                 // faster than this and XpressBees blocks the shop
+/** XpressBees one at a time with a pause; after a refusal it is not asked again. */
+function gentle(xb = require('./xpressbees'), gap = XB_GAP_MS) {
+  let line = Promise.resolve();
+  let next = 0;
+  let refused = false;
+  return {
+    track: (awb) => {
+      const turn = line.then(async () => {
+        if (refused) throw new Error('XpressBees refused an earlier lookup');
+        const wait = next - Date.now();
+        if (wait > 0) await new Promise((r) => { setTimeout(r, wait); });
+        next = Date.now() + gap;
+        try { return await xb.track(awb); } catch (e) {
+          if (/HTTP (?:403|429)|web page|too many|rate limit|blocked/i.test(String((e && e.message) || e))) refused = true;
+          throw e;
+        }
+      });
+      line = turn.catch(() => {});
+      return turn;
+    },
+  };
+}
+
 /** Which systems may know this order's AWB, most authoritative first. */
 function channelsFor(order) {
   const courier = String(order.courier_name || '');
@@ -384,4 +408,4 @@ async function cancelAtCourier(order, live, deps = {}) {
   }
 }
 
-module.exports = { debugNimbus, nimbusDates, plainFields, checkPickups, cancelAtCourier, pickupState, channelsFor, amazonState, trackDelhivery, trackIthink, scanTime, ITHINK_TRACK_URL };
+module.exports = { debugNimbus, nimbusDates, plainFields, checkPickups, gentle, cancelAtCourier, pickupState, channelsFor, amazonState, trackDelhivery, trackIthink, scanTime, ITHINK_TRACK_URL };

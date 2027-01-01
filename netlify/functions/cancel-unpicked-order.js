@@ -45,16 +45,17 @@ const NOTE = `Customer cancel: not picked up ${UNPICKED_DAYS}+ days after orderi
 const EARLY_NOTE = 'Customer cancel: not picked up — before shipping, while the cancellation window was open (full refund).';
 const STOCK_NOTE = 'Customer cancel: not picked up — book out of stock (we sent the stock notice), cancelled from My Orders (full refund).';
 const PICKUP_NOTE = 'Customer cancel: not picked up yet (booked, waiting for pickup) — cancelled on WhatsApp.';
+const COD_NOTE = 'Customer cancel: not picked up yet (Cash on Delivery, nothing paid) — cancelled on WhatsApp.';
 const cancelWindow = require('./utils/cancel-window');
 const { xbPanelIndex, baseOrderNumber } = require('./utils/booking-guard');
 
-async function alertOwner(order, line, { early = false, pickupPending = false, stockNotice = false } = {}) {
+async function alertOwner(order, line, { early = false, pickupPending = false, stockNotice = false, cod = false } = {}) {
   const id = order.razorpay_order_id || order.id;
-  const why = stockNotice ? 'book out of stock, stock notice sent' : pickupPending ? 'booked, pickup not done yet' : early ? 'before shipping, cancellation window open' : `not picked up in ${UNPICKED_DAYS}+ days`;
+  const why = cod ? 'Cash on Delivery, not picked up yet' : stockNotice ? 'book out of stock, stock notice sent' : pickupPending ? 'booked, pickup not done yet' : early ? 'before shipping, cancellation window open' : `not picked up in ${UNPICKED_DAYS}+ days`;
   const text = `⏳ ${id}: customer cancelled (${why})\n${line}\n`
     + `${order.customer_name || ''} ${order.customer_phone || ''}\n`
     + `${order.tracking_id ? `AWB ${order.courier_name || ''} ${order.tracking_id}\n` : ''}`
-    + 'Admin → Not Picked Up: cancel & refund it there once the courier panel is sorted.';
+    + `Admin → Not Picked Up: cancel ${cod ? '' : '& refund '}it there once the courier panel is sorted.`;
   const jobs = [];
   if (process.env.STORE_OWNER_PHONE) jobs.push(sendText(process.env.STORE_OWNER_PHONE, text).catch(() => {}));
   if (process.env.STORE_OWNER_EMAIL) {
@@ -70,8 +71,9 @@ async function alertOwner(order, line, { early = false, pickupPending = false, s
 const flat = (s) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 300);
 
 /** How the customer could cancel, for the owner's record (utils/refund-log.js). */
-function howText(order, q) {
+function howText(order, q, where = 'WhatsApp') {
   const age = refundLog.ageText(order, new Date()) || 'after ordering';
+  if (q.cod) return `Customer cancelled their Cash on Delivery order on ${where} before the courier picked it up, ${age}`;
   if (q.stockNotice) return `Customer cancelled after our out-of-stock message, ${age}`;
   if (q.pickupPending) return `Customer cancelled before the courier picked it up, ${age}`;
   if (q.early) return `Customer cancelled before it was shipped, ${age}`;
@@ -101,20 +103,21 @@ async function cancelUnpickedOrder(supabase, order, deps = {}) {
   let stockNotice = false;
   if (deps.stockNotice !== undefined) stockNotice = !!deps.stockNotice;
   else { const sn = require('./utils/stock-notice'); stockNotice = sn.told(await sn.ledgerOrEmpty(), order); }
-  const q = quoteUnpickedCancel(order, Date.now(), { untilShipped, pickupPending: !!deps.pickupPending, stockNotice, anyPayment: !!deps.anyPayment });
+  const q = quoteUnpickedCancel(order, Date.now(), { untilShipped, pickupPending: !!deps.pickupPending, stockNotice, anyPayment: !!deps.anyPayment, codNow: !!deps.codNow });
   if (!q.eligible) {
     return out(422, { error: q.reason === 'already_requested'
       ? 'We already have a cancellation for this order and are working on it.'
       : 'This order can no longer be cancelled here. Please refresh your orders.', reason: q.reason });
   }
 
-  // Early (window open, no AWB): the XpressBees panel may have booked it with
-  // the AWB not back yet. Ask it first; a booked row means it is shipping.
+  // No AWB yet (window open, stock notice, or unpaid COD): the XpressBees panel
+  // may have booked it with the AWB not back yet. Ask it first; a booked row
+  // means it is shipping.
   // A queued row is safe to leave: if it is booked after we cancel,
   // woo-channel cancels that AWB at once. Panel unreadable: the order still
   // carries its feed stamp, so handleOne leaves it to the owner.
   let target = order;
-  if ((q.early || (q.stockNotice && !String(order.tracking_id || '').trim())) && order.xpressbees_feed_at) {
+  if ((q.early || ((q.stockNotice || q.cod) && !String(order.tracking_id || '').trim())) && order.xpressbees_feed_at) {
     try {
       const row = (await (deps.xbPanelIndex || xbPanelIndex)()).get(baseOrderNumber(order.razorpay_order_id || order.id));
       if (row && row.state === 'booked') {
@@ -134,7 +137,7 @@ async function cancelUnpickedOrder(supabase, order, deps = {}) {
   // how the note starts.
   const at = new Date().toISOString();
   const why = flat(deps.reason);
-  const base = q.pickupPending ? PICKUP_NOTE : q.stockNotice ? STOCK_NOTE : q.early ? EARLY_NOTE : NOTE;
+  const base = q.cod ? COD_NOTE : q.pickupPending ? PICKUP_NOTE : q.stockNotice ? STOCK_NOTE : q.early ? EARLY_NOTE : NOTE;
   const { data: claimed, error: claimErr } = await supabase.from('orders')
     .update({ cancellation_requested_at: at, cancellation_request_note: (why ? `${base} Reason: ${why}` : base).slice(0, 500) })
     .eq('id', order.id).is('cancellation_requested_at', null).select('id');
@@ -149,7 +152,7 @@ async function cancelUnpickedOrder(supabase, order, deps = {}) {
   const id = order.razorpay_order_id || order.id;
   let r;
   try {
-    r = await refundLog.scope({ customer: true, how: howText(order, q), reason: why }, () => (deps.handleOne || handleOne)(internalEvent(), supabase, { ...target, cancellation_requested_at: at },
+    r = await refundLog.scope({ customer: true, how: howText(order, q, deps.where), reason: why }, () => (deps.handleOne || handleOne)(internalEvent(), supabase, { ...target, cancellation_requested_at: at },
       { dryRun: false, confirmManual: false, cancelReason: 'customer_request', cancelNote: why, byCustomer: true }));
   } catch (e) {
     console.error('[cancel-unpicked-order]', id, e);
@@ -177,7 +180,7 @@ async function cancelUnpickedOrder(supabase, order, deps = {}) {
   }
 
   // Could not stop the parcel on our own: the owner finishes it.
-  await (deps.alertOwner || alertOwner)(order, `${r.outcome}: ${r.reason || 'no reason given'}${why ? `\nCustomer's reason: ${why}` : ''}`, { early: !!q.early, pickupPending: !!q.pickupPending, stockNotice: !!q.stockNotice });
+  await (deps.alertOwner || alertOwner)(order, `${r.outcome}: ${r.reason || 'no reason given'}${why ? `\nCustomer's reason: ${why}` : ''}`, { early: !!q.early, pickupPending: !!q.pickupPending, stockNotice: !!q.stockNotice, cod: !!q.cod });
   return out(202, {
     success: true, outcome: 'requested',
     message: q.refundPaise > 0
