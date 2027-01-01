@@ -6,6 +6,7 @@
  *         check the keys and that Cashfree has approved this website.
  *         + order: 'IC-…'  instead reads that order's payment and refunds at Cashfree
  *         + hooks: true    instead lists the webhook events that have reached us
+ *         + offers: 499    instead lists the offers Cashfree shows on a payment of that many rupees
  *
  * Prices, coupons, address and COD rules are phonepe-create-order's own code, so
  * the two gateways can never charge different totals.
@@ -29,6 +30,10 @@ exports.handler = async (event) => {
     if (!cf.configured()) return json(200, { ok: false, error: 'CASHFREE_APP_ID / CASHFREE_SECRET_KEY are not set' });
     try {
       if (body.hooks) return json(200, { ok: true, hooks: await cf.hooksSeen() });
+      if (body.offers) {
+        const r = await cf.offersFor(Number(body.offers) || 499);
+        return json(200, { ok: r.ok, status: r.status, offers: r.data });
+      }
       if (body.order) {
         const s = await cf.getOrderStatus(String(body.order));
         if (!s.ok) return json(200, { ok: false, error: s.data.message || `HTTP ${s.status}` });

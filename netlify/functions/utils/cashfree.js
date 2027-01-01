@@ -143,6 +143,8 @@ async function orderSession(orderId) {
   const r = await call('GET', `/orders/${encodeURIComponent(orderId)}`);
   return (r.ok && r.data.order_status === 'ACTIVE' && r.data.payment_session_id) || '';
 }
+/** The bank and app offers open on a payment of this many rupees (Cashfree's "eligible offers"). */
+const offersFor = (rupees) => call('POST', '/eligibility/offers', { queries: { amount: Number(rupees) } });
 /** Closes an unpaid order so that its page takes no more money. Throws when Cashfree does not do it. */
 async function closeOrder(orderId) {
   const r = await call('PATCH', `/orders/${encodeURIComponent(orderId)}`, { order_status: 'TERMINATED' });
@@ -238,6 +240,6 @@ function toPhonePeEvent(body) {
 
 module.exports = {
   configured, checkoutOn, mode, isCashfreeId, gatewayOf, gatewayLabel, gatewayFor, remember, orderOfRefund,
-  createOrder, getOrderStatus, orderSession, closeOrder, issueRefund, getRefundStatus, listRefunds, noteHook, hooksSeen, verifySignature, toPhonePeEvent, ORDER_MINUTES,
+  createOrder, getOrderStatus, orderSession, offersFor, closeOrder, issueRefund, getRefundStatus, listRefunds, noteHook, hooksSeen, verifySignature, toPhonePeEvent, ORDER_MINUTES,
   _forget: () => known.clear(),
 };
