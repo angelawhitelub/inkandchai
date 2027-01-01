@@ -87,6 +87,7 @@ export const ENABLED_JOBS = new Set([
   'unpicked-auto-cancel-scheduled', // hourly: not picked up 10+ days -> cancel + refund (KV switch, default OFF)
   'pay-later-offer-scheduled',      // hourly 10-20 IST: Pay Later offer to checkouts left 48 h ago (KV switch, default OFF)
   'pay-later-scheduled',            // hourly: Pay Later link on delivery, paid check, overdue alert (no-op until orders exist)
+  'packing-run-scheduled',          // 21:37 IST: starts the packing list on GitHub; 21:52 only if it has not gone out (off until PACKING_RUN_GITHUB_TOKEN is set)
   'xpressbees-auto-ship',           // 21:00 IST: clear panel, price, recharge from COD remittance, book, rest to NimbusPost (KV switch, default OFF)
   // auto-mark-delivered is deliberately absent: delivered now comes from the
   // NimbusPost webhook. Run it by hand if orders stick in out_for_delivery.

@@ -665,3 +665,8 @@
 # run that sent nothing. Own slot (up to 150 courier lookups, 1.3 s apart).
 [functions."complaint-labels-scheduled"]
   schedule = "30,45 10 * * *"
+
+# 21:37 IST: starts the nightly packing list on GitHub, whose own schedule runs hours
+# late; 21:52 only if the list has not gone out. Off until PACKING_RUN_GITHUB_TOKEN is set.
+[functions."packing-run-scheduled"]
+  schedule = "7,22 16 * * *"

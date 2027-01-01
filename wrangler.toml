@@ -112,6 +112,7 @@ crons = [
   "30 5 * * *",    # xb-late-report-scheduled (11:00 IST, not on Sundays, own slot: up to 750 tracking calls)
   "10,40 * * * *", # pickup-complaints-scheduled (own slot: reads up to 400 emails)
   "30,45 10 * * *", # complaint-labels-scheduled (16:00 IST, 16:15 if nothing went out; own slot)
+  "7,22 16 * * *", # packing-run-scheduled (21:37 IST, 21:52 if the list has not gone out; own slot)
 ]
 
 # The handlers build data-file paths with path.join(__dirname, ...), which does
