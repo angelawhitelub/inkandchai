@@ -153,6 +153,7 @@ const KEEP_IT = [
 // "Please deliver it", said after a cancel request, takes the request back.
 const SEND_IT = [
   `${W('please|pls+|plz+|kindly|jaldi|just')}${GAP(15)}${W('deliver|dispatch|ship')}`,
+  `${W('help')}${GAP(15)}${W('with')}${GAP(12)}${W('delivery|deliver|delivering|shipping|dispatch')}`,
   `${W('deliver|delivery|dispatch|ship')}${GAP(25)}${W('asap|as soon as|soon|earliest|faster|fast|quick|quickly|urgently|immediately|jaldi')}`,
 ].map(re);
 const DONT_SEND = re(`${NO}${GAP(10)}${W('deliver|delivery|dispatch|ship')}`);

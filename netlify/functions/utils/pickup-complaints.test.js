@@ -38,7 +38,7 @@ test('asks to cancel, says to keep it, or neither', () => {
     'why is there no cancellation option']) assert.equal(cancel(t), true, t);
   for (const t of ["I don't want to cancel", 'No cancellation please', "I don't want a refund, I want the books", 'deliver it asap or refund my money', 'i want my order', 'Please do not cancel my order',
     'Dispatch my order immediately and tell me within 24 hours, or process a full refund', 'Either cancel it or deliver it', 'mujhe cancel ni karna', 'cancel mat karo', 'I want shipment, not refund',
-    'Can you cancel this courier and send it from another courier service?', 'pls deliver it earliest dont delay', 'Please deliver as soon as possible']) assert.equal(cancel(t), false, t);
+    'Can you cancel this courier and send it from another courier service?', 'pls deliver it earliest dont delay', 'Please deliver as soon as possible', 'It is not picked up. Can you help me with the delivery of this order']) assert.equal(cancel(t), false, t);
   for (const t of ['Where is my order', 'Just want to know if all orders are cancelled or only one', 'By mistake my order is cancelled, can you order it again', 'What is your refund policy?', 'Kya hamara order cancel ho gaya hai?', 'book cancel kyu hua hai', 'Should I cancel the order?', 'Did you cancel my order?', 'please do not deliver on Sunday', 'You did not deliver it', 'If I return it, will the refund be full?']) assert.equal(cancel(t), null, t);
   // Both at once: still a complaint, and someone must decide first.
   assert.deepEqual(P.readMessage('Order is not picked up since 6 days, kindly cancel and refund'), { kind: 'pickup', cancel: true });
