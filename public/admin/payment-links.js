@@ -72,7 +72,7 @@
       const body = { action: 'create', days: $('lkDays').value };
       for (const k of Object.keys(FIELDS)) body[k] = $(FIELDS[k]).value;
       const { link } = await ask(body);
-      st.made = link; st.links.unshift(link);
+      st.made = link; st.links = [link, ...st.links.filter((l) => l.id !== link.id)];
       clear(); drawMade(); changed(true);
       $('lkMade').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     } catch (e) { say(e.message); }
@@ -157,7 +157,8 @@
     b.disabled = true;
     try {
       const d = await ask({ action: what, id: l.id });
-      st.links = what === 'remove' ? st.links.filter((x) => x !== l) : st.links.map((x) => (x === l ? d.link : x));
+      // By number: the list may have been loaded again while we waited.
+      st.links = what === 'remove' ? st.links.filter((x) => x.id !== l.id) : st.links.map((x) => (x.id === l.id ? d.link : x));
       if (st.made && st.made.id === l.id) { st.made = null; drawMade(); }
       changed();
       if (d.link && d.link.state === 'paid') alert('This link has just been paid, so it was not cancelled.');
