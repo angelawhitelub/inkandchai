@@ -7708,7 +7708,7 @@ let adminPerms = null;    // an employee's tick boxes (Admin Access); the server
 // Not known yet (a session from before this): show what was always there; the server still decides.
 function staffCan(id) {
   if (adminRole === 'owner') return true;
-  return adminPerms ? !!adminPerms[id] : ['refunds', 'replacements', 'clone_orders', 'returns', 'cancel_orders', 'edit_orders', 'tickets', 'bot_inbox', 'reels'].includes(id);
+  return adminPerms ? !!adminPerms[id] : ['refunds', 'payment_links', 'replacements', 'clone_orders', 'returns', 'cancel_orders', 'edit_orders', 'tickets', 'bot_inbox', 'reels'].includes(id);
 }
 let adminIdleTimer = null;
 const ADMIN_TOKEN_TTL_MS = 8 * 60 * 60 * 1000;  // mirrors server-side default

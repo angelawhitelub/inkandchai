@@ -82,8 +82,10 @@ const STAFF_ENDPOINT_PERMISSIONS = {
   'admin-apply-store-credit': 'store_credit.issue',
   'phonepe-reconcile': 'refunds.issue',
   'razorpay-reconcile': 'refunds.issue',
-  // Off until the owner ticks the matching box for that login. Every one of
-  // these must have a rule in utils/staff-permissions NEEDS (tested).
+  // Opened by the owner's box for that login, which starts off for all but
+  // payment links. Every one of these must have a rule in
+  // utils/staff-permissions NEEDS (tested).
+  'admin-payment-links': 'ticked',
   'admin-screenshot-order': 'ticked',
   'push-book-request': 'ticked',
   'admin-cod-block': 'ticked',

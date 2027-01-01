@@ -8,6 +8,7 @@
  * (`catalog:<key>`), which pages and checkout read. No SQL migration.
  *
  * `shape(doc)` turns the stored document into clean items.
+ * `mirror: false` skips the KV copy, for a list only the admin reads (payment links).
  */
 let blobs = null;
 try { blobs = require('@netlify/blobs'); } catch { blobs = null; }
@@ -27,7 +28,7 @@ async function stubCall(stub, body) {
   return data;
 }
 
-function docList(key, shape) {
+function docList(key, shape, { mirror = true } = {}) {
   const stub = () => {
     const ns = bindings.get('DOC_STORE');
     return ns ? ns.get(ns.idFromName(key)) : null;
@@ -53,7 +54,7 @@ function docList(key, shape) {
           continue;
         }
       }
-      await getStore(STORE).setJSON(key, doc);
+      if (mirror || rev === null) await getStore(STORE).setJSON(key, doc);
       return doc.items;
     }
   }

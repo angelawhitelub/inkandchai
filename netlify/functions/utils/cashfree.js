@@ -84,13 +84,19 @@ async function call(method, path, body) {
 }
 const reason = (r) => r.data.message || r.data.code || `HTTP ${r.status}`;
 
-/** Opens an order at Cashfree; the browser opens the payment page with the session id. */
-async function createOrder({ orderId, amountPaise, name, phone, email, returnUrl, notifyUrl }) {
-  const customer = { customer_id: `c${String(phone).replace(/\D/g, '')}`, customer_phone: String(phone) };
+/** Cashfree insists on the phone number. A name or email it would refuse is left out. */
+function customerFields({ name, phone, email }) {
+  const customer = { customer_phone: String(phone) };
   const n = String(name || '').trim().slice(0, 100);
   if (n.length >= 3) customer.customer_name = n;
   const e = String(email || '').trim();
   if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) && e.length <= 100) customer.customer_email = e;
+  return customer;
+}
+
+/** Opens an order at Cashfree; the browser opens the payment page with the session id. */
+async function createOrder({ orderId, amountPaise, name, phone, email, returnUrl, notifyUrl }) {
+  const customer = { customer_id: `c${String(phone).replace(/\D/g, '')}`, ...customerFields({ name, phone, email }) };
   const r = await call('POST', '/orders', {
     order_id: orderId,
     order_amount: amountPaise / 100,
@@ -172,6 +178,48 @@ async function listRefunds(orderId) {
   return (Array.isArray(r.data) ? r.data : []).map((d) => ({ refund_id: d.refund_id, gateway_state: d.refund_status, processed_at: d.processed_at || null, ...refundShape(d) }));
 }
 
+// ── Payment links ───────────────────────────────────────────────────────────
+// A page hosted by Cashfree where one customer pays one amount, for anything
+// (owner, 2 Jan 2027; made and remembered by utils/payment-links).
+const LINK_STATE = { ACTIVE: 'open', PARTIALLY_PAID: 'open', PAID: 'paid', EXPIRED: 'expired', CANCELLED: 'cancelled' };
+const linkPath = (id) => `/links/${encodeURIComponent(id)}`;
+function linkShape(r) {
+  if (!r.ok) throw new Error(reason(r));
+  const state = LINK_STATE[String(r.data.link_status || '').toUpperCase()];
+  if (!state) throw new Error(`Cashfree gave an unknown link state: ${r.data.link_status || 'none'}`);
+  return { id: r.data.link_id, url: r.data.link_url || '', state, paidPaise: toPaise(r.data.link_amount_paid) };
+}
+
+/** until = when it stops working (ms). Cashfree texts or emails the customer only when asked to. */
+async function createLink({ linkId, amountPaise, purpose, name, phone, email, until, notifyUrl, sms, mail }) {
+  const link = linkShape(await call('POST', '/links', {
+    link_id: linkId,
+    link_amount: amountPaise / 100,
+    link_currency: 'INR',
+    link_purpose: purpose,
+    customer_details: customerFields({ name, phone, email }),
+    link_partial_payments: false,
+    link_auto_reminders: false,
+    link_notify: { send_sms: !!sms, send_email: !!mail },
+    link_expiry_time: new Date(until).toISOString(),
+    link_meta: { notify_url: notifyUrl },
+  }));
+  if (!/^https:\/\//.test(link.url)) throw new Error('Cashfree sent no link');
+  return link;
+}
+const getLink = async (linkId) => linkShape(await call('GET', linkPath(linkId)));
+/** Cashfree refuses this unless the link is still open. */
+const cancelLink = async (linkId) => linkShape(await call('POST', `${linkPath(linkId)}/cancel`));
+/** The payment behind a paid link, or null. A refund at Cashfree names `order`. */
+async function linkPayment(linkId) {
+  const rows = (r) => (r.ok && Array.isArray(r.data) ? r.data : []);
+  const is = (v, want) => String(v || '').toUpperCase() === want;
+  const order = rows(await call('GET', `${linkPath(linkId)}/orders?status=PAID`)).find((o) => is(o.order_status, 'PAID'));
+  if (!order) return null;
+  const p = rows(await call('GET', `/orders/${encodeURIComponent(order.order_id)}/payments`)).find((x) => is(x.payment_status, 'SUCCESS')) || {};
+  return { order: order.order_id, payment: String(p.cf_payment_id || ''), utr: String(p.bank_reference || ''), at: Date.parse(p.payment_completion_time || p.payment_time || '') || 0 };
+}
+
 // What Cashfree has sent us, per kind of event: how many, when, and what came
 // of the last one. The only way to see that a webhook set up in the Cashfree
 // dashboard really arrives (owner, 25 Dec 2026). Never stops the event itself.
@@ -224,6 +272,7 @@ function toPhonePeEvent(body) {
 
 module.exports = {
   configured, checkoutOn, mode, isCashfreeId, gatewayOf, gatewayLabel, gatewayFor, remember, orderOfRefund,
+  createLink, getLink, cancelLink, linkPayment,
   createOrder, getOrderStatus, issueRefund, getRefundStatus, listRefunds, noteHook, hooksSeen, verifySignature, toPhonePeEvent, ORDER_MINUTES,
   _forget: () => known.clear(),
 };

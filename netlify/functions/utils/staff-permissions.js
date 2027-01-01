@@ -11,7 +11,8 @@
  *
  * A login with no saved ticks has the defaults below, which are exactly what
  * customer care could do before the boxes existed. Anything newly possible
- * starts off.
+ * starts off, except payment links: the owner asked for those "for me and my
+ * employee" (2 Jan 2027). They bring money in and can send none out.
  */
 
 const STORE = 'admin';
@@ -31,6 +32,7 @@ const PERMISSIONS = [
   { group: 'Orders', id: 'cod_block', label: 'Block a customer from COD', on: false, hint: 'The 🚫 Block COD button on an order. They can still pay online' },
 
   { group: 'Money', id: 'refunds', label: 'Issue refunds', on: true, hint: 'Full and part refunds, UPI refunds, and paying a received return' },
+  { group: 'Money', id: 'payment_links', label: 'Create payment links', on: true, hint: 'A Cashfree link for any amount to any customer, and the list of who paid' },
   { group: 'Money', id: 'store_credit', label: 'Give store credit', on: false, hint: 'The 🎟️ Store credit button: they choose the amount' },
   { group: 'Money', id: 'refund_notice', label: 'Send a refund notice', on: false, hint: 'Tells the customer about a refund you made by hand. Sends no money' },
 
@@ -103,6 +105,7 @@ const NEEDS = {
   'admin-clone-order': all('clone_orders'),
   'admin-issue-store-credit': all('store_credit'),
   'admin-apply-store-credit': all('store_credit'),
+  'admin-payment-links': unless((b) => b.action === 'probe', 'payment_links'),
   'admin-support-tickets': (b) => (b.action === 'close' && b.quiet ? [['tickets'], ['close_quietly']] : [['tickets']]),
   'bot-inbox': all('bot_inbox'),
   'retry-missed-bot-replies': all('bot_inbox'),
