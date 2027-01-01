@@ -23,11 +23,11 @@ test('a pickup complaint, in the words customers use', () => {
 test('late or not received', () => {
   for (const t of ['Where is my order', 'Wher is my book? where is my book', 'Where is it?', 'it is 6 days now, where is it', 'I have not received my books yet', 'did not recieved the parcel', 'abhi tak nahi aaya', 'mera order kaha hai', 'Mera order kb tk aayega',
     'मेरा ऑर्डर कब आएगा', 'it is very delayed', 'whats the status??', 'Which date you deliver', 'Book deliver ni hui abhi tak', 'Please let me know books arrival', 'Kbtk book milegi', 'aur kitne din lagenge', 'It has been more than 10 days', "it's 9 days now", 'You told me 3-5 days', 'I ordered on 20/12/2026', 'When will.i receive my order', 'please give me update',
-    'delivery already past the promised date', 'Please deliver it fast', 'I need it ASAP', 'missing book not received yet', 'kafi din ho gaye']) assert.equal(kind(t), 'late', t);
+    'delivery already past the promised date', 'Please deliver it fast', 'I need it ASAP', 'missing book not received yet', 'kafi din ho gaye', 'What happened?', 'What happened to my order', 'mere order ka kya hua']) assert.equal(kind(t), 'late', t);
 });
 
 test('what is no complaint about a parcel that has not left', () => {
-  for (const t of ['', 'Hi', 'ok', 'Thanks!', '[📷 Photo]', '[❤️ Reaction]', 'Future delivery', 'Nobody came', 'I want this order', 'Do you have this book in Hindi?', 'Where is it printed?', 'Which book should I pick?', 'Can I pick it up from your shop?',
+  for (const t of ['', 'Hi', 'ok', 'Thanks!', '[📷 Photo]', '[❤️ Reaction]', 'Future delivery', 'Nobody came', 'I want this order', 'Do you have this book in Hindi?', 'Where is it printed?', 'What happened to my refund?', 'What happened in the last chapter?', 'Which book should I pick?', 'Can I pick it up from your shop?',
     'Can someone come to pick this book for return?', 'I want to return the book', 'The book came damaged, not happy', 'My pick up is done', 'It is out for delivery but not delivered', 'OTP was not received', 'us number par call nahi aayega, sim band hai', 'I have not received my refund', 'please extend the delivery time',
     'Please refund as soon as possible', 'When will I get the refund', 'Hi Asha, your Ink & Chai order is confirmed! Order ID: IC-20261220-AAAAA. Not shipped yet.', '📦 Asha, your order just shipped! When will it arrive?']) assert.equal(kind(t), '', t);
 });

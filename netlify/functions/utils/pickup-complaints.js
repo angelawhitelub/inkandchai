@@ -104,6 +104,9 @@ const LATE_TOO = [
   `${W(SPAN)}${GAP(15)}${W('passed|over|since|ago|ho ga\\w*|hog\\w*|ho gy\\w*|beet|से|हो')}`,
   `${W('kafi|itne|bahut')}\\s+${W('din+|time')}`,
   `${W('kitn[aei]')}${GAP(12)}${W('time|din+|days?|samay')}`,
+  // "What happened?", "what happened to my order", "order ka kya hua"
+  `${W('what happened')}(?:${GAP(20)}${W(THING)}|\\s*(?:[?.!,]|$))`,
+  `${W(THING)}${GAP(12)}${W('kya hua|kya ho ?gaya')}|${W('kya hua|kya ho ?gaya')}${GAP(12)}${W(THING)}`,
   // "I ordered on 20/12", "I placed my order on 17th Dec"
   `${W('ordered|placed|order kia|order kiya|booked')}${GAP(25)}${W('on')}\\s+(?:the\\s+)?\\d`,
   // "when will it come", "kab tak aayega", "how many days will it take", "delivery date"
