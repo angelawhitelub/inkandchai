@@ -54,7 +54,7 @@ test('no customer ever gets the team number: it is swapped for the agent line an
   assert.equal(guard.scrub('Your order is out for delivery 📦'), 'Your order is out for delivery 📦');
   assert.doesNotMatch(guard.scrub('Call +91 92171 75546 between 4 and 5 PM.'), /9217|92171/);
   // The posted-returns phone is allowed.
-  assert.match(guard.scrub('Send it to 6, Ansari Road, Delhi - 110002 (phone 92175 87201).'), /92175 87201/);
+  assert.match(guard.scrub('Send it to 2969, Kucha Mai Dass, Sitaram Bazar, Chaurasi Ghanta Mandir, Delhi - 110006 (phone 92175 87201).'), /92175 87201/);
 });
 
 test('out of credits is told apart from a passing rate limit; one email per 3 hours', async () => {

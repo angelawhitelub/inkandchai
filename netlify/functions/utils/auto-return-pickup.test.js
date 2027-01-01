@@ -137,10 +137,13 @@ test('the India Post email names the address, the order and that we pay', () => 
   assert.match(html, /UPI/);
 });
 
-test('the posted-return address is the owner-chosen one, never the courier pickup address', () => {
+test('posted returns go to the warehouse, with the returns phone and never the private one; the bot says the same', () => {
   const { returnAddress } = require('../auto-return-pickup-background');
   const a = returnAddress({});
-  assert.equal(a.line, 'Ink and Chai, 6, Ansari Road, Delhi - 110002. Phone 9217587201');
-  assert.ok(!/kucha|2969|9625836117/i.test(JSON.stringify(a)));
+  assert.equal(a.line, 'Ink and Chai, 2969, Kucha Mai Dass, Sitaram Bazar, Chaurasi Ghanta Mandir, Delhi - 110006. Phone 9217587201');
+  assert.ok(!/9625836117|ansari/i.test(JSON.stringify(a)));
+  const bot = require('fs').readFileSync(require('path').join(__dirname, '../whatsapp-bot.js'), 'utf8');
+  assert.ok(bot.includes(`${a.name}, ${a.address}, ${a.city} - ${a.pincode} (phone 92175 87201)`));
+  assert.ok(!/Ansari Road/i.test(bot));
   assert.equal(returnAddress({ RETURN_POST_PHONE: '+91 98765 43210' }).phone, '9876543210');
 });

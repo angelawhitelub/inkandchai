@@ -37,20 +37,22 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&
 const firstName = (n) => String(n || '').trim().split(/\s+/)[0] || 'there';
 
 /**
- * Where the customer posts it. NOT the courier pickup address: that is the
- * owner's own address and personal number, and it went out in this notice to
- * 29 customers (25 Oct - 10 Nov 2026) until the owner set a separate one.
+ * Where the customer posts it: the warehouse, the same address the website
+ * shows (owner, 1 Jan 2027; it was 6, Ansari Road, 110002 from 10 Nov 2026).
+ * Written out here, not taken from the courier pickup settings: those carry
+ * the owner's private phone number, which must never reach a customer.
+ * The WhatsApp bot names the same address (whatsapp-bot.js SYSTEM_PROMPT).
  * Env overrides: RETURN_POST_ADDRESS, RETURN_POST_CITY, RETURN_POST_STATE,
  * RETURN_POST_PINCODE, RETURN_POST_PHONE.
  */
 function returnAddress(env = process.env) {
   const p = {
     name: 'Ink and Chai',
-    address: String(env.RETURN_POST_ADDRESS || '6, Ansari Road').trim(),
+    address: String(env.RETURN_POST_ADDRESS || '2969, Kucha Mai Dass, Sitaram Bazar, Chaurasi Ghanta Mandir').trim(),
     address_2: '',
     city: String(env.RETURN_POST_CITY || 'Delhi').trim(),
     state: String(env.RETURN_POST_STATE || 'Delhi').trim(),
-    pincode: String(env.RETURN_POST_PINCODE || '110002').trim(),
+    pincode: String(env.RETURN_POST_PINCODE || '110006').trim(),
     phone: String(env.RETURN_POST_PHONE || '9217587201').replace(/\D/g, '').slice(-10),
   };
   return { line: `${p.name}, ${p.address}, ${p.city} - ${p.pincode}. Phone ${p.phone}`, ...p };
