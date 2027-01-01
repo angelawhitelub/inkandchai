@@ -440,9 +440,10 @@ function mailDeps(db, env = process.env) {
   };
 }
 
-// ── the shop's own WhatsApp number ───────────────────────────────────────────
-// People answer it in the WhatsApp Business app, which the website cannot read.
-// A daily job on the shop's computer hands in what customers wrote there
+// ── what the website cannot read itself ──────────────────────────────────────
+// People answer the shop's own WhatsApp number in the WhatsApp Business app. A
+// daily job on the shop's computer hands in what customers wrote there, and the
+// newest emails to support@ for when the website is signed out of that mailbox
 // (POST pickup-complaints-scheduled {heard}). Kept as messages, not as marks, so
 // they are read again whenever the rules or the list of orders change.
 
@@ -450,25 +451,38 @@ const TEAM = 'Team WhatsApp';
 const HEARD_KEEP = 60 * DAY;
 const HEARD_MAX = 4000;
 
-const heardKey = (m) => `${m.phone}|${new Date(m.at + 5.5 * 3600e3).toISOString().slice(0, 10)}|${m.text.slice(0, 80).toLowerCase()}`;
-const heardSaid = (list) => (list || []).map((m) => ({ via: TEAM, who: `w:${m.phone}`, phone: m.phone, at: m.at, text: m.text }));
+const heardKey = (m) => `${m.phone || m.email}|${new Date(m.at + 5.5 * 3600e3).toISOString().slice(0, 10)}|${m.text.slice(0, 80).toLowerCase()}`;
+const heardSaid = (list) => (list || []).map((m) => (m.email
+  ? { via: 'Email', who: `m:${m.email}`, email: m.email, refs: m.refs, at: m.at, text: m.text }
+  : { via: TEAM, who: `w:${m.phone}`, phone: m.phone, at: m.at, text: m.text }));
+/** An email shown on one line, without the letter quoted behind it. */
+const beforeQuote = (t) => String(t || '').replace(/(?:^|\s)On (?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\b|\d{1,2} [A-Z][a-z]{2}|[A-Z][a-z]{2,8} \d).{0,60}?(?:Ink\s*(?:&|and)?\s*Chai|wrote:|[\w.]+@|\d{1,2}[:.]\d\d).*$/s, '').replace(/(?:^|\s)> .*$/s, '').trim();
 
 /**
  * Pure. The saved messages plus those handed in, each once (same person, same
  * day, same words) and only what matters here: a message that complains, asks to
  * cancel or names an order, from someone with an order still waiting.
+ *   messages: [{ phone, at, text }] or, for an email, [{ email, at, subject, text }]
  */
-function addHeard(saved, messages, orders, now = Date.now()) {
+function addHeard(saved, messages, orders, now = Date.now(), { team = [] } = {}) {
   const keep = new Map((saved || []).filter((m) => now - m.at < HEARD_KEEP).map((m) => [heardKey(m), m]));
   const before = keep.size;
-  const phones = new Set((orders || []).map((o) => last10(o.customer_phone)).filter(Boolean));
-  const refs = new Set((orders || []).map((o) => refOf(o.razorpay_order_id)));
+  const ix = indexOrders(orders);
   for (const raw of Array.isArray(messages) ? messages.slice(0, HEARD_MAX) : []) {
-    const m = { phone: last10(raw && raw.phone), at: Date.parse(raw && raw.at), text: String((raw && raw.text) || '').replace(/\s+/g, ' ').trim().slice(0, 600) };
-    if (!m.phone || !m.text || !(m.at <= now + DAY) || now - m.at >= HEARD_KEEP) continue;
-    const named = orderRefs(m.text);
-    if (!phones.has(m.phone) && !named.some((r) => refs.has(r))) continue;
-    const says = readMessage(m.text);
+    const email = mailOf(raw && raw.email);
+    const subject = String((raw && raw.subject) || '').trim();
+    // The subject of a reply is ours: it says which order, not what they think.
+    const about = email && !/^\s*(?:re|fwd?)\s*:/i.test(subject) ? `${subject}. ` : '';
+    const words = String((raw && raw.text) || '');
+    const text = `${about}${email ? beforeQuote(words) : words}`.replace(/\s+/g, ' ').trim().slice(0, 600);
+    const m = { ...(email ? { email, refs: orderRefs(subject) } : { phone: last10(raw && raw.phone) }), at: Date.parse(raw && raw.at), text };
+    if (!(m.phone || email) || text.length < 2 || !(m.at <= now + DAY) || now - m.at >= HEARD_KEEP || team.includes(email)) continue;
+    const named = [...orderRefs(text), ...(m.refs || [])];
+    const known = email ? ix.email.has(email) : ix.phone.has(m.phone);
+    // Anyone may write about an order from another phone; an email from a company is no customer.
+    const person = !email || require('./support-mail-forward').isCustomerMail({ from: email, subject }, { support: '' }).ok;
+    if (!known && !(person && (named.some((r) => ix.ref.has(r)) || awbsIn(text).some((a) => ix.awb.has(a))))) continue;
+    const says = readMessage(text);
     if (!says.kind && says.cancel === null && !named.length) continue;
     if (!keep.has(heardKey(m))) keep.set(heardKey(m), m);
   }
@@ -531,10 +545,13 @@ async function scan({ db, kv = store(), orders, now = Date.now(), mail, heard },
   ])).flat();
   const marks = foldAll(saved.orders, eventsFrom(said, orders), orders, now);
   const team = heard || await readJSON(kv, 'heard');
-  const heardMarks = foldAll({}, eventsFrom(heardSaid(team.list), orders), orders, now);
+  // Emails handed in count only while the website cannot read the mailbox itself.
+  const list = (team.list || []).filter((m) => !m.email || errors.mail || m.at < now - FIRST_LOOK.mail);
+  const heardMarks = foldAll({}, eventsFrom(heardSaid(list), orders), orders, now);
   const doc = { scanned_at: now, read_to: readTo, orders: marks, heard: heardMarks };
   if (!dryRun) await kv.setJSON('marks', doc);
-  return { marks: doc, read: { ...counts, team: (team.list || []).length }, errors, team_read_at: team.read_at || 0 };
+  const fromMail = list.filter((m) => m.email).length;
+  return { marks: doc, read: { ...counts, team: list.length - fromMail, ...(fromMail ? { mail_by_hand: fromMail } : {}) }, errors, team_read_at: team.read_at || 0, mail_read_at: team.mail_at || 0 };
 }
 
 /**
@@ -587,7 +604,20 @@ async function setByHand({ order_id, on, text = '', by = '' }, kv = store(), now
 }
 
 /** Goes in front of other orders? Not when the customer asked to cancel: someone decides that first. */
-const goesFirst = (mark) => !!mark && mark.cancel !== true;
+const goesFirst = (mark) => !!mark && mark.cancel !== true && mark.old !== true;
+
+// Owner, 1 Jan 2027: "filter orders which are either cancelled / too old (past 20 days)".
+// Counted in whole days, the number every list shows.
+const MAX_DAYS = 20;
+const tooOld = (createdAt, now = Date.now()) => Math.floor((now - Date.parse(createdAt)) / DAY) > MAX_DAYS;
+
+/** Pure. Not Picked Up rows with their complaint; one on an order past 20 days is marked `old` and does not go first. */
+function withComplaints(rows, marks, now = Date.now()) {
+  return rows.map((r) => {
+    const mark = (marks || {})[r.order_id];
+    return mark ? { ...r, complaint: { ...mark, ...(tooOld(r.created_at, now) ? { old: true } : {}) } } : r;
+  });
+}
 
 /** Pure. Complaints first, each group keeping the order it came in. */
 function complaintsFirst(list, marks, idOf = (x) => x.order_id) {
@@ -597,5 +627,5 @@ function complaintsFirst(list, marks, idOf = (x) => x.order_id) {
 
 module.exports = {
   STORE, readMessage, orderRefs, refOf, ownWords, mailText, eventsFrom, fold, foldAll, joinMarks,
-  readChats, readTickets, readMail, mailDeps, addHeard, bothMarks, TEAM, scan, readMarks, setByHand, goesFirst, complaintsFirst, store, readJSON,
+  readChats, readTickets, readMail, mailDeps, addHeard, bothMarks, TEAM, scan, readMarks, setByHand, goesFirst, tooOld, MAX_DAYS, withComplaints, complaintsFirst, store, readJSON,
 };

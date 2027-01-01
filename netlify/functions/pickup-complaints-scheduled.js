@@ -14,9 +14,11 @@
  *   POST {days}    run now and save
  *   {fresh:true} or ?fresh=1  read everything anew instead of adding to the saved
  *                  marks: after a change of the reading rules. Marks set by hand stay.
- *   POST {heard: [{ phone, at, text }]}  what customers wrote to the shop's own
- *                  WhatsApp number, which the website cannot read; a daily job on
- *                  the shop's computer hands it in. Add dry_run:true to only look.
+ *   POST {heard: [{ phone, at, text }, { email, at, subject, text }]}  what
+ *                  customers wrote to the shop's own WhatsApp number, which the
+ *                  website cannot read, and to support@ for when it is signed out
+ *                  of that mailbox; a daily job on the shop's computer hands both
+ *                  in. Add dry_run:true to only look.
  */
 
 const { createClient } = require('@supabase/supabase-js');
@@ -41,16 +43,17 @@ async function run({ dryRun, days, fresh, heard }, deps = {}) {
   let handedIn;
   if (heard) {
     const saved = await C.readJSON(kv, 'heard');
-    const { list, added } = C.addHeard(saved.list, heard, orders, now);
-    team = { read_at: now, list };
+    const { list, added } = C.addHeard(saved.list, heard, orders, now, { team: C.mailDeps(db).team });
+    const any = (k) => heard.some((m) => m && m[k]);
+    team = { read_at: any('phone') ? now : saved.read_at, mail_at: any('email') ? now : saved.mail_at, list };
     handedIn = { messages: heard.length, new_and_kept: added };
     if (!dryRun) await kv.setJSON('heard', team);
   }
-  const { marks, read, errors, team_read_at } = await C.scan({ db, kv, orders, now, mail: deps.mail, heard: team }, { dryRun, days, fresh });
+  const { marks, read, errors, team_read_at, mail_read_at } = await C.scan({ db, kv, orders, now, mail: deps.mail, heard: team }, { dryRun, days, fresh });
   const waiting = new Set(orders.map((o) => o.razorpay_order_id));
   const list = Object.entries(C.joinMarks({ marks })).filter(([id]) => waiting.has(id));
   return {
-    dry_run: !!dryRun, not_picked_up: orders.length, read, errors, team_read_at, ...(handedIn ? { heard: handedIn } : {}),
+    dry_run: !!dryRun, not_picked_up: orders.length, read, errors, team_read_at, mail_read_at, ...(handedIn ? { heard: handedIn } : {}),
     marked: list.length, about_pickup: list.filter(([, m]) => m.kind === 'pickup').length, asked_to_cancel: list.filter(([, m]) => m.cancel).length,
     orders: list.sort((a, b) => b[1].last_at - a[1].last_at).map(([order_id, m]) => ({ order_id, ...m })),
   };

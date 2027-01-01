@@ -54,7 +54,7 @@ exports.handler = async (event) => {
     const db = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
     // A customer who complains is listed from the first day, whatever min_hours says.
     const [{ rows }, marks] = await Promise.all([listNotPicked(db, { minHours: Math.min(minHours, 24), days, now }), complaints.readMarks()]);
-    const orders = rows.map((r) => (marks[r.order_id] ? { ...r, complaint: marks[r.order_id] } : r)).filter((r) => r.complaint || r.age_hours >= minHours);
+    const orders = complaints.withComplaints(rows, marks, now).filter((r) => r.complaint || r.age_hours >= minHours);
     return json(200, { generated_at: new Date(now).toISOString(), min_hours: minHours, days, counts: summarize(orders), orders });
   } catch (e) {
     console.error('[admin-not-picked-up]', e.message);

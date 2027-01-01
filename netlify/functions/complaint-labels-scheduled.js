@@ -11,8 +11,17 @@
  *
  * Each label goes out once per AWB: a second copy is how an order gets packed
  * twice. Orders still waiting stay in the email's list with the day their label
- * went out. No label for a customer who asked to cancel or for the money back,
- * or for an order with no courier yet (the 9 PM run books those first).
+ * went out.
+ *
+ * Owner, same night: "filter orders which are either cancelled / too old (past
+ * 20 days) / still not picked after last scan". So no label when
+ *   - the order or its booking is cancelled, or the customer asked for that or
+ *     for the money back (cancelled orders are not on the list at all);
+ *   - the order is older than 20 days;
+ *   - the courier's latest scan does not say "not picked up": asked now, or
+ *     its saved scan of the last 24 hours when it gives no answer.
+ * They are listed apart in the email. An order with no courier yet has no label;
+ * the 9 PM run books those first.
  *
  * Config (Worker vars/secrets; the repository is public, so no numbers here):
  *   COMPLAINT_LABEL_EMAILS  default NPU_REPORT_EMAILS, then DAILY_REPORT_EMAIL, then STORE_OWNER_EMAIL
@@ -41,6 +50,7 @@ const json = (statusCode, body) => ({ statusCode, headers: CORS, body: JSON.stri
 
 const DAY = 86400e3;
 const KEEP_LABELS = 60 * DAY;
+const SCAN_FRESH = DAY;                 // a saved scan older than this says nothing about today
 const XB_GAP_MS = 1300;                 // faster than this and XpressBees blocks the shop
 const MAX_LABELS = 120;                 // about 8 MB, so it still fits in an email; the rest go tomorrow, longest wait first
 const TEAM_FRESH = 20 * 3600e3;         // the shop's own WhatsApp counts as read today
@@ -64,15 +74,17 @@ function recipients(env = process.env) {
 }
 
 /** Pure. The marked rows, sorted by what has to happen with them. Said "pickup" first, then longest wait. */
-function groups(rows, marks) {
-  const g = { fresh: [], sent: [], unbooked: [], decide: [] };
+function groups(rows, marks, now = Date.now()) {
+  const g = { fresh: [], sent: [], unbooked: [], voided: [], decide: [], old: [] };
   for (const r of rows) {
     const mark = marks[r.order_id];
     if (!mark) continue;
     const x = { ...r, mark };
     const awb = String(r.tracking_id || '').trim();
     if (mark.cancel === true) g.decide.push(x);
+    else if (C.tooOld(r.created_at, now)) g.old.push(x);
     else if (!awb || r.bucket === 'not_booked') g.unbooked.push(x);
+    else if (r.courier_cancelled) g.voided.push(x);
     else if (mark.label_awb === awb) g.sent.push(x);
     else g.fresh.push(x);
   }
@@ -80,6 +92,9 @@ function groups(rows, marks) {
   for (const l of Object.values(g)) l.sort(first);
   return g;
 }
+
+/** The courier's saved scan says "not picked up" and is from the last 24 hours. */
+const waitingAtLastScan = (r, now) => r.confirmed === true && now - Date.parse(r.checked_at || 0) < SCAN_FRESH;
 
 /** XpressBees one at a time with a pause; after a refusal it is not asked again. */
 function gentle(xb = require('./utils/xpressbees'), gap = XB_GAP_MS) {
@@ -119,11 +134,11 @@ function rowHtml(r, extra = '') {
     <div><strong>${esc(r.order_id)}</strong> · <strong style="color:#b02020;">${waited(r)}</strong> · ${esc(payName[r.payment] || r.payment || '')} ₹${esc(r.amount_rs)}${extra ? ` · ${extra}` : ''}</div>
     <div style="color:#333;">${said} <span style="color:#888;">${where}</span></div>
     <div style="color:#666;font-size:13px;">${esc(r.books)}</div>
-    <div style="color:#888;font-size:12px;">${who}${r.tracking_id ? ` · ${esc(r.courier)} ${esc(r.tracking_id)}` : ''}</div>
+    <div style="color:#888;font-size:12px;">${who}${r.tracking_id ? ` · ${esc(r.courier)} ${esc(r.tracking_id)}` : ''}${r.last_scan && r.checked_at ? ` · last scan “${esc(r.last_scan)}”, ${dayName(Date.parse(r.checked_at))}` : ''}</div>
   </div>`;
 }
 
-function emailHtml({ g, labelled, missing, cancelled, moved, when, attached, more, errors, team = 0, now = Date.now() }) {
+function emailHtml({ g, labelled, missing, cancelled, unsure = [], moved, when, attached, more, errors, team = 0, mailAt = 0, now = Date.now() }) {
   const parts = [];
   const why = new Map(missing.map((x) => [x.order, x.reason]));
   if (labelled.length) {
@@ -138,14 +153,21 @@ function emailHtml({ g, labelled, missing, cancelled, moved, when, attached, mor
     parts.push(box(`Label not found: ${missing.length}`, 'No courier had a label for these. Open the order in the admin panel.',
       g.fresh.filter((r) => why.has(r.order_id)).map((r) => rowHtml(r, esc(why.get(r.order_id)))).join('')));
   }
-  const noCourier = [...g.unbooked.map((r) => [r, '']), ...cancelled.map((r) => [r, 'the courier cancelled its booking'])];
-  if (noCourier.length) parts.push(box(`No courier yet: ${noCourier.length}`, 'The 9 PM run books these first. One that is still here tomorrow needs a fix: address, pincode or release date.', noCourier.map(([r, x]) => rowHtml(r, x)).join('')));
-  if (g.decide.length) parts.push(box(`Asked to cancel or for a refund: ${g.decide.length}`, 'No label was made. Call the customer, then cancel or pack.', g.decide.map((r) => rowHtml(r)).join('')));
+  if (unsure.length) parts.push(box(`No scan from the courier: ${unsure.length}`, 'No label was made, because the courier does not say whether it has the parcel. Check these by hand.', unsure.map((r) => rowHtml(r)).join('')));
+  if (g.unbooked.length) parts.push(box(`No courier yet: ${g.unbooked.length}`, 'The 9 PM run books orders up to 7 days old, these first. An older one, or one still here tomorrow, must be booked by hand or needs a fix: address, pincode or release date.', g.unbooked.map((r) => rowHtml(r)).join('')));
   if (g.sent.length) parts.push(box(`Label already sent, still not picked up: ${g.sent.length}`, 'Check whether these parcels are packed and handed over.', g.sent.map((r) => rowHtml(r, `label sent ${dayName(r.mark.label_at)}`)).join('')));
+  const gone = [...g.voided, ...cancelled];
+  if (gone.length) parts.push(box(`The courier cancelled the booking: ${gone.length}`, 'No label was made. Book a new one or refund.', gone.map((r) => rowHtml(r)).join('')));
+  if (g.decide.length) parts.push(box(`Asked to cancel or for a refund: ${g.decide.length}`, 'No label was made. Call the customer, then cancel or pack.', g.decide.map((r) => rowHtml(r)).join('')));
+  if (g.old.length) parts.push(box(`Older than ${C.MAX_DAYS} days: ${g.old.length}`, 'No label was made. Refund these customers, or send the order by hand.', g.old.map((r) => rowHtml(r)).join('')));
   const notes = [];
   if (moved) notes.push(`${plural(moved, 'more order')} had a complaint but the courier has just picked ${moved === 1 ? 'it' : 'them'} up.`);
-  const names = { chats: 'WhatsApp chats', tickets: 'Support tickets', mail: 'Emails' };
-  for (const [k, v] of Object.entries(errors || {})) notes.push(names[k] ? `${names[k]} could not be read today (${esc(v)}), so a complaint may be missing.` : esc(v));
+  const names = { chats: 'WhatsApp chats', tickets: 'Support tickets' };
+  for (const [k, v] of Object.entries(errors || {})) {
+    if (k === 'mail') {
+      notes.push(`<strong style="color:#b02020;">The website is signed out of support@</strong>, so customers' emails reach nobody. ${now - mailAt <= TEAM_FRESH ? 'For this list they were read on the shop\'s computer.' : 'A complaint sent by email may be missing here.'} To fix it: Admin → More → Admin Access → Connect Gmail.`);
+    } else notes.push(names[k] ? `${names[k]} could not be read today (${esc(v)}), so a complaint may be missing.` : esc(v));
+  }
   // The shop's own WhatsApp number is read by a job on the shop's computer, which may have been off.
   if (now - team > TEAM_FRESH) notes.push(`The shop's own WhatsApp number was ${team ? `last read on ${dayName(team)}` : 'not read yet'}, so a newer complaint there may be missing.`);
   return `<div style="font-family:Helvetica,Arial,sans-serif;font-size:14px;line-height:1.45;color:#222;max-width:680px;">
@@ -167,21 +189,22 @@ async function run({ mode, now = Date.now() }, deps = {}) {
   const db = deps.db || createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
   const { orders, rows } = await (deps.listNotPicked || listNotPicked)(db, { minHours: 0, days: REPORT_DAYS, now });
   const dry = mode === 'look' || mode === 'dry';
-  const { marks, read, errors, team_read_at: team } = await C.scan({ db, kv, orders, now, mail: deps.mail }, { dryRun: dry });
-  const g = groups(rows, C.joinMarks({ marks, manual: await C.readJSON(kv, 'manual'), labels }));
+  const { marks, read, errors, team_read_at: team, mail_read_at: mailAt } = await C.scan({ db, kv, orders, now, mail: deps.mail }, { dryRun: dry });
+  const g = groups(rows, C.joinMarks({ marks, manual: await C.readJSON(kv, 'manual'), labels }), now);
   const counts = Object.fromEntries(Object.entries(g).map(([k, v]) => [k, v.length]));
   const to = deps.to || recipients();
   const out = { mode, counts, read, errors, team_read_at: team, to: { emails: to.emails.length, phones: to.phones.length } };
   const brief = (r) => ({ order_id: r.order_id, days: Math.floor(Number(r.age_hours || 0) / 24), payment: r.payment, courier: r.courier, awb: r.tracking_id || '', ...r.mark });
   if (mode === 'look') return { ...out, orders: Object.fromEntries(Object.entries(g).map(([k, v]) => [k, v.map(brief)])) };
 
-  // Ask the couriers now: a parcel collected an hour ago needs no label.
+  // Ask the couriers now: a label only where the latest scan still says "not picked up".
   const raw = new Map(orders.map((o) => [o.razorpay_order_id, o]));
   const live = g.fresh.length ? await (deps.checkPickups || checkPickups)(g.fresh.map((r) => raw.get(r.order_id)), { xb: gentle(deps.xb, deps.gap) }) : new Map();
   const state = (r) => (live.get(raw.get(r.order_id).id) || {}).state || 'unknown';
   const moved = g.fresh.filter((r) => state(r) === 'moved');
   const cancelled = g.fresh.filter((r) => state(r) === 'cancelled');
-  g.fresh = g.fresh.filter((r) => !moved.includes(r) && !cancelled.includes(r));
+  const unsure = g.fresh.filter((r) => state(r) === 'unknown' && !waitingAtLastScan(r, now));
+  g.fresh = g.fresh.filter((r) => !moved.includes(r) && !cancelled.includes(r) && !unsure.includes(r));
   const batch = g.fresh.slice(0, MAX_LABELS);
   const more = g.fresh.length - batch.length;
 
@@ -199,7 +222,7 @@ async function run({ mode, now = Date.now() }, deps = {}) {
   }
   const without = new Set(missing.map((x) => x.order));
   const labelled = pdf ? batch.filter((r) => !without.has(r.order_id)) : [];
-  Object.assign(out, { labels: labelled.length, books: summary.units, pdf_bytes: pdf ? pdf.length : 0, picked_up_since: moved.map((r) => r.order_id), courier_cancelled: cancelled.map((r) => r.order_id), missing, more });
+  Object.assign(out, { labels: labelled.length, books: summary.units, pdf_bytes: pdf ? pdf.length : 0, picked_up_since: moved.map((r) => r.order_id), courier_cancelled: cancelled.map((r) => r.order_id), no_scan: unsure.map((r) => r.order_id), missing, more });
   if (mode === 'dry') return { ...out, orders: labelled.map(brief) };
   // The couriers' label service was down: let the 16:15 run try before sending a list without labels.
   if (batch.length && !pdf && mode === 'cron' && istMinutes(now) < LAST_TRY) return { ...out, sent: false, reason: `no labels could be made, trying again at 16:15: ${labelError || 'no courier had one'}` };
@@ -207,8 +230,8 @@ async function run({ mode, now = Date.now() }, deps = {}) {
   const attached = !!pdf && pdf.length <= MAIL_LIMIT;
   const filename = `complaint-labels-${today}.pdf`;
   const when = `${ist(now).toLocaleDateString('en-IN', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}, ${ist(now).toLocaleTimeString('en-IN', { timeZone: 'UTC', hour: 'numeric', minute: '2-digit' })}`;
-  const waiting = labelled.length + g.sent.length + g.unbooked.length + cancelled.length + g.decide.length + missing.length;
-  const html = emailHtml({ g, labelled, missing, cancelled, moved: moved.length, when, attached, more, errors, team, now });
+  const waiting = labelled.length + missing.length + cancelled.length + unsure.length + Object.entries(g).reduce((n, [k, v]) => n + (k === 'fresh' ? 0 : v.length), 0);
+  const html = emailHtml({ g, labelled, missing, cancelled, unsure, moved: moved.length, when, attached, more, errors, team, mailAt, now });
   const subject = labelled.length ? `📣 Pickup complaints: ${plural(labelled.length, 'label')} to pack first · ${dayName(now)}`
     : waiting ? `📣 Pickup complaints: no new labels, ${plural(waiting, 'order')} waiting · ${dayName(now)}` : `📣 Pickup complaints: none waiting · ${dayName(now)}`;
 

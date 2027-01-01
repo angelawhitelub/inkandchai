@@ -3191,13 +3191,14 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
           Orders placed at least <strong id="npuHoursLabel">48</strong> hours ago that no courier has picked up yet — either <strong>not booked</strong> (no AWB) or
           <strong>booked, awaiting pickup</strong> (AWB created, parcel has not moved). An AWB alone sets the order to "shipped"; pickup is the courier's first scan.
           Most couriers send us no scans, so on opening this tab every AWB not checked in the last 6 hours is checked live with its courier (XpressBees, Delhivery, iThink, NimbusPost); parcels already picked up or delivered drop off. Tick rows to cancel &amp; refund them in bulk — each courier is asked again first, and a parcel that has moved is never cancelled.
-          <strong>📣 Customer complained</strong>: they wrote on WhatsApp, in a ticket or by email that it is not picked up or late. These come first here, in the pick app and in the 9 PM booking run, and their labels go to the owner at 4 PM. For a phone call or the other WhatsApp number, press 📣 on the row.
+          <strong>📣 Customer complained</strong>: they wrote on WhatsApp, in a ticket or by email that it is not picked up or late. These come first here, in the pick app and in the 9 PM booking run, and their labels go to the owner at 4 PM. Not when they asked to cancel, the courier cancelled the booking, or the order is older than 20 days: the filter <strong>📣 Complained, but no label</strong> shows those. For a phone call, press 📣 on the row.
         </div>
       </div>
       <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;">
         <select id="npuBucket" onchange="renderNotPicked()" style="background:var(--bg3);border:1px solid var(--border);color:var(--white);padding:0.5rem 0.8rem;font-size:0.72rem;border-radius:6px;outline:none;">
           <option value="all">All</option>
-          <option value="complaint">📣 Customer complained</option>
+          <option value="complaint">📣 Customer complained, pack first</option>
+          <option value="complaint_left">📣 Complained, but no label (cancelled or over 20 days)</option>
           <option value="awaiting_pickup">Booked — awaiting pickup</option>
           <option value="not_booked">Not booked yet</option>
           <option value="confirmed">Courier confirms not picked up</option>
@@ -4954,11 +4955,13 @@ function npuSortBy(key) {
   try { localStorage.setItem('iac_npu_sort', JSON.stringify(npuSort)); } catch {}
   renderNotPicked();
 }
+// The same rule as the 4 PM labels: not cancelled, not past 20 days (r.complaint.old comes from the server).
+const npuFirst = (r) => !!r.complaint && !r.complaint.cancel && !r.complaint.old && !r.courier_cancelled;
 function npuSorted(rows) {
   const f = NPU_SORT_KEYS[npuSort.key];
   if (!f) return rows;
   // By age (the normal view), customers who complained stay on top.
-  if (npuSort.key === 'age' && rows.some(r => r.complaint) && rows.some(r => !r.complaint)) return [...npuSorted(rows.filter(r => r.complaint)), ...npuSorted(rows.filter(r => !r.complaint))];
+  if (npuSort.key === 'age' && rows.some(npuFirst) && !rows.every(npuFirst)) return [...npuSorted(rows.filter(npuFirst)), ...npuSorted(rows.filter(r => !npuFirst(r)))];
   const m = npuSort.dir === 'desc' ? -1 : 1;
   return rows.map((r, i) => [f(r), i, r]).sort((a, b) => (a[0] < b[0] ? -m : a[0] > b[0] ? m : a[1] - b[1])).map((x) => x[2]);
 }
@@ -4971,7 +4974,8 @@ function npuVisibleRows() {
   return npuSorted(npuData.orders.filter(r =>
     (!pay || npuPayMatches(r, pay)) &&
     (bucket === 'all' || r.bucket === bucket
-      || (bucket === 'complaint' && r.complaint)
+      || (bucket === 'complaint' && npuFirst(r))
+      || (bucket === 'complaint_left' && r.complaint && !npuFirst(r))
       || (bucket === 'courier_cancelled' && r.courier_cancelled)
       || (bucket === 'confirmed' && r.confirmed && !r.courier_cancelled))
     && (!courier || r.courier === courier)
@@ -5230,21 +5234,22 @@ function npuComplaintHtml(r) {
   if (!m) return '';
   const day = (t) => new Date(t).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' });
   return '<div style="margin-top:.4rem;max-width:270px;font-size:.7rem;line-height:1.45;">'
-    + '<strong style="color:#c98a36;">📣 Customer complained</strong>' + (m.cancel ? ' <strong style="color:#e06060;">· asked to cancel</strong>' : '')
+    + '<strong style="color:#c98a36;">📣 Customer complained</strong>' + (m.cancel ? ' <strong style="color:#e06060;">· asked to cancel</strong>' : '') + (m.old ? ' <strong style="color:#e06060;">· over 20 days</strong>' : '')
     + (m.text ? '<div>“' + esc(m.text) + '”</div>' : '')
     + '<div class="hint">' + esc((m.via || []).join(', ')) + ' · ' + day(m.text_at || m.last_at) + (m.times > 1 ? ' · ' + m.times + ' messages' : '') + (m.ticket ? ' · ' + esc(m.ticket) : '') + (m.label_at ? ' · label sent ' + day(m.label_at) : '') + '</div></div>';
 }
 async function npuComplaint(id, on, btn) {
   const r = ((npuData && npuData.orders) || []).find(x => String(x.id) === String(id));
   if (!r) return;
-  const text = on ? prompt('What did the customer of ' + r.order_id + ' say? (optional)\nThe order goes first, and its label comes in the 4 PM email.', '') : '';
+  const old = Math.floor((Number(r.age_hours) || 0) / 24) > 20;
+  const text = on ? prompt('What did the customer of ' + r.order_id + ' say? (optional)\n' + (old ? 'The order is older than 20 days, so it does not go first and gets no label in the 4 PM email. It is listed there to refund or send by hand.' : 'The order goes first, and its label comes in the 4 PM email.'), '') : '';
   if (text === null) return;
   if (btn) btn.disabled = true;
   try {
     const res = await fetch('/.netlify/functions/admin-not-picked-up', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Admin-Key': adminKey }, body: JSON.stringify({ action: 'complaint', order_id: r.order_id, on, text }) });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
-    if (on) r.complaint = { text, via: ['Marked by hand'], last_at: Date.now(), times: 1 }; else delete r.complaint;
+    if (on) r.complaint = { text, via: ['Marked by hand'], last_at: Date.now(), times: 1, old }; else delete r.complaint;
     renderNotPicked();
   } catch (e) {
     alert('Not saved: ' + e.message);
@@ -5263,7 +5268,7 @@ function renderNotPicked() {
     + '<strong>' + c.awaiting_pickup + '</strong> booked, awaiting pickup (' + c.awaiting_confirmed + ' confirmed by the courier'
     + (voided ? ', ' + voided + ' voided by the courier' : '') + ') · '
     + '<strong>' + c.not_booked + '</strong> not booked'
-    + ' · 📣 <strong>' + npuData.orders.filter(r => r.complaint).length + '</strong> customers complained'
+    + ' · 📣 <strong>' + npuData.orders.filter(npuFirst).length + '</strong> customers complained, pack first'
     + (rows.length !== c.total ? ' · showing ' + rows.length : '');
   const bar = document.getElementById('npuBulkBar');
   const nSel = rows.filter(r => npuSel.has(r.id)).length;

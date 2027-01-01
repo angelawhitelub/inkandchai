@@ -190,7 +190,7 @@ function allocate(rows, inventory, { extracted = {}, skipDtdc = true } = {}) {
       order_id: r.order_id, created_at: r.created_at, courier: r.courier || '', awb: r.tracking_id || '',
       customer: r.customer_name || '', payment: r.payment || '', age_hours: r.age_hours,
       units: items.reduce((n, i) => n + i.qty, 0), lines,
-      ...(r.complaint ? { complaint: { text: r.complaint.text, cancel: r.complaint.cancel === true } } : {}),
+      ...(r.complaint && !r.complaint.old ? { complaint: { text: r.complaint.text, cancel: r.complaint.cancel === true } } : {}),
     };
     if (r.bucket !== 'awaiting_pickup' || !r.tracking_id) {
       out.missing = lines.filter((l) => !l.key || left[l.key] < l.qty).map((l) => ({ title: l.title, qty: l.qty }));

@@ -194,6 +194,35 @@ test('the bot chat and the shop\'s own number make one mark; the later word on c
   assert.equal(P.bothMarks(undefined, m), m);
 });
 
+const mailed = (day, subject, text, email = 'Asha@example.test') => ({ email, at: new Date(T0 + day * DAY).toISOString(), subject, text });
+
+test('emails handed in: the customer\'s words only, and no company\'s', () => {
+  const orders = [order('AAAAA'), order('BBBBB', { customer_email: '', tracking_id: '143000000000001' })];
+  const now = T0 + 8 * DAY;
+  const add = (...messages) => P.addHeard([], messages, orders, now, { team: ['owner@gmail.com'] }).list;
+  assert.deepEqual(add(mailed(5, 'Re: Your Ink Chai order IC-20261220-AAAAA has shipped', 'abhi tk pickup not done ..ye ky h On Mon, 21 Dec 2026, 9:02 pm Ink Chai, wrote: > Ink Chai > > inkandchai')),
+    [{ email: 'asha@example.test', refs: ['20261220-AAAAA'], at: T0 + 5 * DAY, text: 'abhi tk pickup not done ..ye ky h' }]);
+  assert.equal(add(mailed(5, 'Order not picked up', 'Please look into it'))[0].text, 'Order not picked up. Please look into it');
+  const none = [mailed(5, 'Re: Your Ink Chai order has shipped', '> > Tracking number: *143* > Track your parcel'), mailed(5, 'Not picked up', 'IC-20261220-AAAAA', 'owner@gmail.com'),
+    mailed(5, 'Pickup not done: IC-20261220-BBBBB', 'see the panel', 'noreply@courier.example'), mailed(5, 'Order not picked up', 'hello', 'someone@gmail.com')];
+  assert.deepEqual(add(...none), []);
+  assert.equal(add(mailed(5, 'Not picked up', '143000000000001 is still waiting', 'someone@gmail.com')).length, 1, 'the tracking number names the order');
+  assert.equal(add(mailed(5, 'Late', 'On 25 Dec I asked you and it is not picked up yet'))[0].text, 'Late. On 25 Dec I asked you and it is not picked up yet');
+});
+
+test('handed-in emails count only while the website cannot read the mailbox', async () => {
+  const orders = [order('AAAAA')];
+  const now = T0 + 9 * DAY;
+  const heard = { mail_at: now, list: P.addHeard([], [mailed(5, 'Re: order', 'not picked up yet')], orders, now).list };
+  const db = { from: () => { const b = new Proxy({}, { get: (_, k) => (k === 'then' ? (ok) => ok({ data: [] }) : () => b) }); return b; } };
+  const look = (connect, at = now) => P.scan({ db, kv: memory(), orders, now: at, heard, mail: { connect, gmail: async () => ({}), hasOrder: async () => false } });
+  const out = await look(async () => { throw new Error('signed out'); });
+  assert.deepEqual([P.joinMarks({ marks: out.marks })['IC-20261220-AAAAA'].via, out.read.mail_by_hand, out.read.team, out.mail_read_at], [['Email'], 1, 0, now]);
+  const signedIn = async () => ({ token: 't', support: 's' });
+  assert.deepEqual(P.joinMarks({ marks: (await look(signedIn)).marks }), {}, 'it reads the mailbox itself again');
+  assert.equal(P.joinMarks({ marks: (await look(signedIn, now + 11 * DAY)).marks })['IC-20261220-AAAAA'].kind, 'pickup', 'older than its own first look: kept');
+});
+
 test('marks that cannot be read never break a list', async () => {
   assert.deepEqual(await P.readMarks({ get: async () => { throw new Error('KV down'); } }), {});
 });
@@ -203,6 +232,14 @@ test('complaints go first, unless the customer asked to cancel', () => {
   assert.deepEqual(P.complaintsFirst(['a', 'b', 'c', 'd'], marks, (x) => x), ['b', 'd', 'a', 'c']);
 });
 
+test('an order past 20 days keeps its mark but does not go first', () => {
+  const at = Date.parse('2027-01-01T12:00:00Z');
+  const rows = [['a', '2026-12-12T11:00:00Z'], ['b', '2026-12-11T11:00:00Z'], ['c', '2026-12-30T11:00:00Z']].map(([order_id, created_at]) => ({ order_id, created_at }));
+  const out = P.withComplaints(rows, { a: { text: 'late' }, b: { text: 'late' } }, at);
+  assert.deepEqual(out.map((r) => r.complaint), [{ text: 'late' }, { text: 'late', old: true }, undefined], '20 days is still in, 21 is out');
+  assert.deepEqual(out.map((r) => P.goesFirst(r.complaint)), [true, false, false]);
+});
+
 test('the pick app and the 9 PM run serve them first', async () => {
   const wp = require('./warehouse-pick');
   const { inventory } = wp.applyToInventory({}, [{ title: 'The Test Book of Patience', qty: 1 }]);
@@ -210,6 +247,7 @@ test('the pick app and the 9 PM run serve them first', async () => {
   const got = (c) => wp.allocate([row('old', '2026-12-01'), row('new', '2026-12-20', c)], inventory).ready.map((o) => o.order_id);
   assert.deepEqual(got({ text: 'not picked up' }), ['new']);
   assert.deepEqual(got({ text: 'cancel it', cancel: true }), ['old']);
+  assert.deepEqual(got({ text: 'not picked up', old: true }), ['old']);
   assert.deepEqual(got(null), ['old']);
   const auto = require('../xpressbees-auto-ship').lib;
   const c = await auto.candidates({ db: {}, listCandidates: async () => ({ ready: [{ order_id: 'x' }, { order_id: 'y' }, { order_id: 'z' }], held: [] }), readMarks: async () => ({ z: { kind: 'pickup' } }) });

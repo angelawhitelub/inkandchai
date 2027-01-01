@@ -83,14 +83,38 @@ test('no label for a cancel request, an unbooked order, or a parcel already coll
   assert.deepEqual([r.picked_up_since, r.courier_cancelled], [[id('DDDDD')], [id('EEEEE')]]);
   assert.ok(!s.log.asked.includes(id('BBBBB')));
   const html = s.log.emails[0].html;
-  assert.match(html, /No courier yet: 2/);
+  assert.match(html, /No courier yet: 1</);
+  assert.match(html, /The courier cancelled the booking: 1</);
   assert.match(html, /Asked to cancel or for a refund: 1/);
   assert.match(html, /1 more order had a complaint but the courier has just picked it up/);
 });
 
-test('a courier that does not answer does not hold the label back', async () => {
-  const s = setup({ orders: [raw('AAAAA')], marks: { [id('AAAAA')]: mark() }, live: { [id('AAAAA')]: 'unknown' } });
-  assert.equal((await s.go()).labels, 1);
+// Owner, 1 Jan 2027: "filter orders which are either cancelled / too old (past 20 days) / still not picked after last scan".
+test('an order older than 20 days gets no label and is listed apart, even when its label went out before', async () => {
+  const days = (n) => new Date(FOUR - n * DAY - 3600e3).toISOString();
+  const orders = [raw('AAAAA', { created_at: days(20) }), raw('BBBBB', { created_at: days(21) }), raw('CCCCC', { created_at: days(40) }), raw('DDDDD', { created_at: days(40), tracking_id: '' }), raw('EEEEE', { created_at: days(40) })];
+  const s = setup({ orders, marks: { [id('AAAAA')]: mark(), [id('BBBBB')]: mark(), [id('CCCCC')]: mark(), [id('DDDDD')]: mark(), [id('EEEEE')]: mark({ cancel: true }) }, labels: { orders: { [id('CCCCC')]: { at: FOUR - DAY, awb: 'AWBCCCCC1234567' } } } });
+  const r = await s.go();
+  assert.deepEqual(s.log.made.map((x) => x.order), [id('AAAAA')], 'day 20 still gets one');
+  assert.deepEqual([r.counts.old, r.counts.decide, r.counts.sent, r.counts.unbooked], [3, 1, 0, 0]);
+  assert.deepEqual(s.log.asked, [id('AAAAA')], 'no courier is asked about the old ones');
+  assert.match(s.log.emails[0].html, /Older than 20 days: 3<.*No label was made/s);
+});
+
+test('a label only when the latest scan still says "not picked up"', async () => {
+  const at = (h) => new Date(FOUR - h * 3600e3).toISOString();
+  const saved = { AAAAA: { confirmed: true, last_scan: 'pending pickup', checked_at: at(3) }, BBBBB: { confirmed: true, last_scan: 'pending pickup', checked_at: at(30) }, CCCCC: { confirmed: false, last_scan: '', checked_at: null }, DDDDD: { confirmed: false }, EEEEE: { confirmed: false, courier_cancelled: true, last_scan: 'cancelled', checked_at: at(3) } };
+  const orders = Object.keys(saved).map((c) => raw(c));
+  const s = setup({ orders, marks: Object.fromEntries(orders.map((o) => [o.razorpay_order_id, mark()])), live: { [id('AAAAA')]: 'unknown', [id('BBBBB')]: 'unknown', [id('CCCCC')]: 'unknown' } });
+  s.deps.listNotPicked = async () => ({ orders, rows: orders.map((o) => row(o, saved[o.razorpay_order_id.slice(-5)])) });
+  const r = await s.go();
+  assert.deepEqual(s.log.made.map((x) => x.order).sort(), [id('AAAAA'), id('DDDDD')], 'no answer now but a scan from today, and a courier that confirms it now');
+  assert.deepEqual(r.no_scan.sort(), [id('BBBBB'), id('CCCCC')]);
+  assert.ok(!s.log.asked.includes(id('EEEEE')), 'the courier had already cancelled this booking');
+  const html = s.log.emails[0].html;
+  assert.match(html, /No scan from the courier: 2</);
+  assert.match(html, /The courier cancelled the booking: 1</);
+  assert.match(html, /last scan “pending pickup”, 10 Jan/);
 });
 
 test('label service down at 4:00: quiet, then 4:15 tries again and tells the owner either way', async () => {
@@ -160,6 +184,18 @@ test('the shop\'s own WhatsApp number: its complaints get labels, and the email 
   const never = setup({ orders: [], marks: {} });
   await never.go();
   assert.match(never.log.emails[0].html, /own WhatsApp number was not read yet/);
+});
+
+test('signed out of support@: the email says so, and whether the emails were read another way', async () => {
+  const s = setup({ orders: [raw('AAAAA', { customer_email: 'asha@example.test' })], marks: {} });
+  s.deps.mail.connect = async () => { throw new Error('token revoked'); };
+  await s.go('cron', FOUR - DAY);
+  assert.match(s.log.emails[0].html, /signed out of support@.*may be missing here.*Connect Gmail/s);
+  const r = await S._test.run({ heard: [{ email: 'asha@example.test', at: '2027-01-09T12:00:00+05:30', subject: 'Re: your order', text: 'Not picked up yet' }] }, { ...s.deps, now: FOUR - DAY / 24 });
+  assert.deepEqual([r.marked, r.mail_read_at, r.team_read_at], [1, FOUR - DAY / 24, 0]);
+  await s.go();
+  assert.match(s.log.emails[1].html, /Not picked up yet.*Email, 9 Jan/s);
+  assert.match(s.log.emails[1].html, /read on the shop's computer/);
 });
 
 test('nobody complained: the owner still hears that the run happened', async () => {
