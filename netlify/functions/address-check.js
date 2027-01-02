@@ -78,7 +78,7 @@ async function pinQuestion({ address, pincode, street, city, state }, ip, deps) 
   const p = street ? { street: String(street).slice(0, 400), city: String(city || '').slice(0, 60), state: String(state || '').slice(0, 60), pincode } : parts(address);
   if (!p) return null;
   const allow = async () => !(await (deps.overLimit || overLimit)(ip, 'pin', PIN_LIMIT));
-  const r = await (deps.checkPincode || checkPincode)(p, { allow });
+  const r = await (deps.checkPincode || checkPincode)(p, { allow, later: deps.later });
   return r && r.ask ? r : null;
 }
 
@@ -133,5 +133,5 @@ async function handle(event, deps = {}) {
   return reply(pin ? { ...google, pin } : google);
 }
 
-exports.handler = (event) => handle(event);
+exports.handler = (event, context) => handle(event, { later: context && context.waitUntil });
 exports._handle = handle;

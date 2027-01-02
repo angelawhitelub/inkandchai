@@ -577,7 +577,8 @@ exports.handler = async (event) => {
 
   // Does this PIN actually EXIST in India Post's directory?
   //   true  → confirmed real
-  //   false → India Post explicitly reports no such PIN (a typo like 782417)
+  //   false → India Post reports no such PIN (a typo like 782417) and we have
+  //           not delivered there either
   //   null  → we couldn't reach India Post, so we simply don't know
   // Tiers 2 and 3 below can always produce a plausible city/state from the
   // 3-digit prefix, which is why a non-existent PIN used to sail through
@@ -596,8 +597,9 @@ exports.handler = async (event) => {
       return { statusCode: 200, headers: CORS, body: JSON.stringify({ city, state: po.s, exists: true, verified: true }) };
     }
   } else if (offices) {
-    // India Post answered and said this PIN does not exist.
-    exists = false;
+    // India Post has no record of it. Its free list lacks some newer pincodes
+    // (201318, 560114): one we have delivered to three times is real.
+    exists = !!((await require('./utils/cod-weak-address').readPins()) || {})[pin];
   }   // no answer: exists stays null (unknown)
 
   // ── Tier 2: Built-in city table (instant) ─────────────────────────────────

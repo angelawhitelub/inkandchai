@@ -33,7 +33,10 @@ const FIT_TTL = 30 * DAY;
 const POST_TIMEOUT = 2500;
 const AI_TIMEOUT = 5000;
 const AI_DAILY_MAX = 800;
-const MODEL = 'gpt-5.1';
+// 2 Jan 2027, 774 past addresses: gpt-4.1 found 16 wrong pincodes in 700 where
+// gpt-5.1 found 12, and its slowest answers came 1.5 s sooner. The second one
+// is asked when OpenAI has retired the first.
+const MODELS = ['gpt-4.1', 'gpt-5.1'];
 
 /** Lower case, a-z 0-9 words. */
 const norm = (s) => String(s || '').normalize('NFKC').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -316,31 +319,40 @@ async function askAi({ text, pin, offices, usual }, deps = {}) {
     india_post: first.d ? { district: first.d, state: first.s, post_offices: offices.slice(0, 20).map((o) => o.n) } : 'has no record of this pincode',
     ...(usual ? { our_deliveries: `${usual.seen} other addresses with "${usual.name}" mostly had pincode ${usual.pin}` } : {}),
   };
-  try {
-    const res = await (deps.fetch || fetch)('https://api.openai.com/v1/chat/completions', {
-      method: 'POST', signal: AbortSignal.timeout(deps.aiTimeout || AI_TIMEOUT),
-      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        ...chatPayload(deps.model || process.env.PINCODE_MODEL || MODEL, { messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: JSON.stringify(question) }], maxTokens: 200, temperature: 0 }),
-        store: false, response_format: { type: 'json_schema', json_schema: { name: 'pincode_fit', strict: true, schema: SCHEMA } },
-      }),
-    });
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) { console.warn('[pincode-match] AI', res.status, String((body.error && body.error.message) || '').slice(0, 160)); return null; }
-    if (deps.usage) deps.usage.push(body.usage);
-    return JSON.parse(body.choices[0].message.content);
-  } catch (e) { console.warn('[pincode-match] AI', e.name === 'TimeoutError' ? 'too slow' : e.message); return null; }
+  const signal = AbortSignal.timeout(deps.aiTimeout || AI_TIMEOUT);
+  for (const model of deps.model ? [deps.model] : MODELS) {
+    try {
+      const res = await (deps.fetch || fetch)('https://api.openai.com/v1/chat/completions', {
+        method: 'POST', signal,
+        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...chatPayload(model, { messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: JSON.stringify(question) }], maxTokens: 200, temperature: 0 }),
+          store: false, response_format: { type: 'json_schema', json_schema: { name: 'pincode_fit', strict: true, schema: SCHEMA } },
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (res.ok) {
+        if (deps.usage) deps.usage.push(body.usage);
+        return JSON.parse(body.choices[0].message.content);
+      }
+      console.warn('[pincode-match] AI', model, res.status, String((body.error && body.error.message) || '').slice(0, 160));
+      if (res.status !== 404) return null;
+    } catch (e) { console.warn('[pincode-match] AI', e.name === 'TimeoutError' ? 'too slow' : e.message); return null; }
+  }
+  return null;
 }
-/** One AI question off today's allowance. Cannot be counted = not asked. */
+/** A write the customer does not have to wait for (the Worker finishes it). */
+const write = (p, deps) => (deps.later ? void deps.later(p.catch((e) => console.warn('[pincode-match] save:', e.message))) : p);
+/** One AI question off today's allowance. No count to read = not asked. */
 async function takeAi(deps = {}) {
-  if (deps.allow && !(await deps.allow())) return false;
   const store = kv(deps);
   if (!store) return false;
   try {
     const key = `ai:${new Date(deps.now || Date.now()).toISOString().slice(0, 10)}`;
-    const n = Number(((await store.get(key, { type: 'json' })) || {}).n) || 0;
-    if (n >= (Number(process.env.PINCODE_AI_DAILY_MAX) || AI_DAILY_MAX)) return false;
-    await store.setJSON(key, { n: n + 1 }, { ttl: 40 * DAY });
+    const [allowed, day] = await Promise.all([deps.allow ? deps.allow() : true, store.get(key, { type: 'json' })]);
+    const n = Number((day || {}).n) || 0;
+    if (!allowed || n >= (Number(process.env.PINCODE_AI_DAILY_MAX) || AI_DAILY_MAX)) return false;
+    await write(store.setJSON(key, { n: n + 1 }, { ttl: 40 * DAY }), deps);
     return true;
   } catch { return false; }
 }
@@ -355,12 +367,14 @@ function liesIn(o, where) {
 }
 // "Mudhol Hospital", "Jaipur Road", "Bank of Baroda": what something is called, not where it stands.
 const CALLED = new RegExp(`^[\\s.-]*(?:(?:[a-z]+ )?(?:highway|hwy|expressway)|road|rd|marg|gate|hospital|hosp|nursing|clinic|medicals?|medicos|pharmacy|chemist|bank|atm|hotel|lodge|restaurant|dhaba|biryani|sweets?|bakery|bakers|cafe|stores?|mart|traders|textiles?|garments|fashions?|jewell?ers|opticals?|electronics|tailors?|school|college|university|academy|institute|classes|transport|travels|roadlines|express|house|bhava?n|bhawan)\\b`);
-function onlyAName(text, area) {
+// "Balagarh Main Road": the road to Balagarh, or one in it.
+const MAIN_ROAD = /^[\s.-]*(?:main|mn|link|ring|trunk|bypass)[\s.-]+(?:road|rd)\b/;
+function onlyAName(text, area, called = CALLED) {
   const t = text.toLowerCase(); const a = area.toLowerCase();
   let found = 0;
   for (let i = t.indexOf(a); i >= 0; i = t.indexOf(a, i + 1)) {
     found += 1;
-    if (!CALLED.test(t.slice(i + a.length)) && !/\b(bank|university) of\s*$/.test(t.slice(0, i))) return false;
+    if (!called.test(t.slice(i + a.length)) && !/\b(bank|university) of\s*$/.test(t.slice(0, i))) return false;
   }
   return found > 0;
 }
@@ -382,16 +396,19 @@ async function confirm({ text, pin, offices, places, usual }, ai, deps = {}) {
   const enough = pin.endsWith('001') ? 0.25 : 0.05;
   if (ours.some((x) => times(x, pin) >= 2 && share(x, pin) >= enough && !overruled(x, ours, pin))) return null;
   const here = offices && offices[0];
-  // The same city or district, whatever the AI calls it.
-  const near = ai.verdict === 'same_city' || !!(here && (liesIn(here, where) || (metro(where) >= 0 && metro(where) === metro(here.d))));
+  const aiPin = /^[1-9]\d{5}$/.test(ai.pincode) && ai.pincode !== pin ? ai.pincode : '';
+  const own = usual || usualOf(ours, pin) || usualOf(ourPlaces(area, places, true), pin);
+  // The same city or district, whatever the AI calls it. India Post's free list
+  // lacks newer pincodes (500103, next to 500062): then the first three digits tell.
+  const heads = [ai.pincode, own && own.pin].filter((p) => /^\d{3}/.test(p || '')).map((p) => p.slice(0, 3));
+  const near = ai.verdict === 'same_city' || (here ? liesIn(here, where) || (metro(where) >= 0 && metro(where) === metro(here.d)) : !heads.length || heads.includes(pin.slice(0, 3)));
   // "Jaipur Road, Ajmer" with a pincode of Ajmer.
   if (!near && here && names(text, here.d)) return null;
 
-  const aiPin = /^[1-9]\d{5}$/.test(ai.pincode) && ai.pincode !== pin ? ai.pincode : '';
   const short = norm(area).replace(DIRECTION, ' ').replace(/\s+/g, ' ').trim();
-  const own = usual || usualOf(ours, pin) || usualOf(ourPlaces(area, places, true), pin);
   // Our deliveries and the AI agree on the pincode: no need to wait for India Post.
   const agreed = near && !!own && own.pin === aiPin;
+  if (!agreed && onlyAName(text, area, MAIN_ROAD)) return null;
   const asks = agreed ? [] : [...new Set([norm(area), short, canon(short)])].filter((q) => q.length >= 4 && placey(q));
   const [byPin, , ...byName] = await Promise.all([aiPin ? officesOf(aiPin, deps) : null, own ? officesOf(own.pin, deps) : null, ...asks.map((q) => officesNamed(q, deps))]);
   const named = byName.flat().filter((o) => o && names(area, o.n));
@@ -432,6 +449,7 @@ const question = async (q, pin, offices, deps) => ({
  *   deps.ai / officesOf / officesNamed / places / store: for tests
  *   deps.fresh: owner's test, no stored answers; deps.noAi: only the free parts
  *   deps.trace: also say what each source said
+ *   deps.later: takes the writes that need not be waited for
  */
 async function checkPincode({ street, city, state, pincode } = {}, deps = {}) {
   const pin = String(pincode || '').replace(/\D/g, '');
@@ -444,6 +462,8 @@ async function checkPincode({ street, city, state, pincode } = {}, deps = {}) {
     // City and State are filled from the pincode; typed over, they are part of the address.
     const [offices, places] = await Promise.all([officesOf(pin, deps), deps.places !== undefined ? deps.places : readPlaces()]);
     if (!offices) return no('India Post not reachable');
+    // Not on India Post's free list, but we have delivered there three times: a newer one (201318).
+    if (!offices.length && ((await (deps.readPins || require('./cod-weak-address').readPins)()) || {})[pin]) return no('delivered there before');
     const own = offices.length ? String(offices[0].d) : '';
     const text = city && (!own || !(names(own, city) || names(city, own) || (metro(own) >= 0 && metro(own) === metro(city)))) ? `${line}, ${city}${state ? `, ${state}` : ''}` : line;
     const key = `fit:${createHash('sha256').update(`${flat(text)}|${pin}`).digest('hex').slice(0, 24)}`;
@@ -451,7 +471,7 @@ async function checkPincode({ street, city, state, pincode } = {}, deps = {}) {
       try { const hit = store && await store.get(key, { type: 'json' }); if (hit && typeof hit.ask === 'boolean') return { ...hit, id: key.slice(4) }; } catch { /* work it out */ }
     }
     const done = async (r) => {
-      try { if (store && !deps.fresh) await store.setJSON(key, r, { ttl: FIT_TTL }); } catch { /* next time */ }
+      try { if (store && !deps.fresh) await write(store.setJSON(key, r, { ttl: FIT_TTL }), deps); } catch { /* next time */ }
       return { ...r, id: key.slice(4), ...(deps.trace ? { trace } : {}) };
     };
 

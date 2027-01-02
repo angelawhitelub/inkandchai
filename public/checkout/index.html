@@ -2604,7 +2604,7 @@ function pincodeQuestion(q) {
     const lead = el('p', 'cc-lead');
     if (q.kind === 'same_city' && q.use) lead.append('Your address says ', b(q.area), '. Its pincode is usually ', b(q.use), ', but you entered ', b(q.typed), '.');
     else {
-      lead.append('You entered ', b(q.typed), q.typed_place ? ', which is in ' : ', which India Post does not know', q.typed_place ? b(q.typed_place) : '', '. Your address says ', b(q.area),
+      lead.append('You entered ', b(q.typed), q.typed_place ? ', which is in ' : ', which is not on India Post’s list', q.typed_place ? b(q.typed_place) : '', '. Your address says ', b(q.area),
         q.where && !q.area.toLowerCase().includes(q.where.split(',')[0].toLowerCase()) ? ` (${q.where})` : '', '.');
     }
     const points = el('p', 'cc-points', 'With a wrong pincode the parcel goes to the wrong place first, or comes back to us.');

@@ -34,7 +34,7 @@ const officesNamed = async (q) => NAMES[q] || [];
 const memStore = () => { const m = new Map(); return { m, get: async (k) => m.get(k) ?? null, setJSON: async (k, v, o) => { m.set(k, v); if (o && o.ttl) m.ttl = o.ttl; }, list: async () => ({ blobs: [...m.keys()].map((key) => ({ key })) }) }; };
 /** One check with a given AI answer; `asked` counts how often the AI was used. */
 async function ask(q, ai, more = {}) {
-  const deps = { officesOf, officesNamed, places: null, store: memStore(), asked: 0, ...more };
+  const deps = { officesOf, officesNamed, places: null, readPins: async () => null, store: memStore(), asked: 0, ...more };
   deps.ai = async (x) => { deps.asked += 1; deps.seen = x; return ai || { area: '', verdict: 'cannot_tell', where: '', pincode: '' }; };
   const r = await pm.checkPincode(q, deps);
   return { r, deps };
@@ -197,6 +197,50 @@ test('a hospital, a road or a bank named after a place is not in that place', as
   for (const street of ['5 Lake View, Jaipur', 'Jaipur Hospital, Jaipur']) assert.equal((await ask({ street, pincode: '400018' }, ai)).r.ask, true, street);
 });
 
+test('a main road named after a town needs our deliveries behind it', async () => {
+  const q = { street: '12 Rose Flats, Juhapura Main Road, near church', city: 'Ahmedabad', state: 'Gujarat', pincode: '380001' };
+  const ai = { area: 'Juhapura', verdict: 'same_city', where: 'Ahmedabad, Gujarat', pincode: '380055' };
+  assert.equal((await ask(q, ai)).r.ask, false);
+  const places = pm.buildPlaces(Array.from({ length: 12 }, (_, i) => `${i + 1} House, Juhapura, Ahmedabad, Gujarat, 380055`));
+  assert.equal((await ask(q, ai, { places })).r.use, '380055');
+  assert.equal((await ask({ ...q, street: '12 Rose Flats, Juhapura' }, ai)).r.use, '380055');
+});
+
+test('a newer pincode that India Post does not list', async () => {
+  const ai = { area: 'Gachibowli', verdict: 'elsewhere', where: 'Hyderabad, Telangana', pincode: '500032' };
+  const q = { street: '7 Lake Flats, Gachibowli', pincode: '500199' };
+  // We have delivered there: real, and the AI is not needed.
+  const known = await ask(q, ai, { readPins: async () => ({ 500199: [3, 0] }) });
+  assert.deepEqual([known.r.by, known.deps.asked], ['delivered there before', 0]);
+  // Next to the place's own pincode: only asked when our deliveries say so too.
+  assert.equal((await ask(q, ai)).r.ask, false);
+  const places = pm.buildPlaces(Array.from({ length: 12 }, (_, i) => `${i + 1} House, Gachibowli, Hyderabad, Telangana, 500032`));
+  const near = (await ask(q, ai, { places })).r;
+  assert.deepEqual([near.kind, near.use], ['same_city', '500032']);
+  // Far away: asked.
+  const far = (await ask({ ...q, pincode: '382999' }, ai)).r;
+  assert.deepEqual([far.kind, far.use, far.typed_place], ['elsewhere', '500032', '']);
+  assert.equal((await ask({ ...q, pincode: '382999' }, { ...ai, area: 'Gachibowli', pincode: '' })).r.ask, false, 'no pincode at all to compare with');
+
+  pm._mem.clear(); pm._mem.set('off:201318', []); pm._mem.set('off:201399', []);
+  const weak = require('./cod-weak-address'); const was = weak.readPins;
+  weak.readPins = async () => ({ 201318: [20, 0] });
+  try {
+    const look = async (pin) => JSON.parse((await require('../pincode-lookup').handler({ httpMethod: 'GET', queryStringParameters: { pin } })).body);
+    assert.deepEqual(await look('201318'), { city: 'Noida', state: 'Uttar Pradesh', exists: true, verified: false });
+    assert.equal((await look('201399')).exists, false);
+  } finally { weak.readPins = was; pm._mem.clear(); }
+});
+
+test('the customer does not wait for what is only saved', async () => {
+  const q = { street: 'A 14, Malviya Nagar', city: 'Gandhi Nagar', state: 'Gujarat', pincode: '382001' };
+  const ai = { area: 'Malviya Nagar', verdict: 'elsewhere', where: 'Jaipur, Rajasthan', pincode: '302017' };
+  const slow = { ...memStore(), setJSON: () => new Promise(() => {}) };
+  const jobs = [];
+  assert.equal((await ask(q, ai, { store: slow, later: (p) => jobs.push(p) })).r.use, '302017');
+  assert.equal(jobs.length, 2, 'the count and the answer');
+});
+
 test('answers are kept without the address; the limits and failures mean no question', async () => {
   const q = { street: 'A 14, Malviya Nagar, 9876543210', city: 'Gandhi Nagar', state: 'Gujarat', pincode: '382001' };
   const ai = { area: 'Malviya Nagar', verdict: 'elsewhere', where: 'Jaipur, Rajasthan', pincode: '302017' };
@@ -228,8 +272,15 @@ test('what is sent to the AI, and its answer, in the format OpenAI uses', async 
     assert.equal(r.use, '302017');
     const said = JSON.parse(sent.body.messages[1].content);
     assert.deepEqual(said, { address: 'A 14, Malviya Nagar, call', pincode: '382001', india_post: { district: 'Gandhi Nagar', state: 'Gujarat', post_offices: ['Gandhinagar Sector 6'] } });
-    assert.equal(sent.body.store, false);
+    assert.deepEqual([sent.body.store, sent.body.model, sent.body.temperature], [false, 'gpt-4.1', 0]);
+    // OpenAI has retired the first model: the second one answers. Any other refusal = no question.
+    const models = [];
+    const gone = (status) => async (url, o) => { const m = JSON.parse(o.body).model; models.push(m); return m === 'gpt-4.1' ? { ok: false, status, json: async () => ({ error: { message: 'no such model' } }) } : fetch(url, o); };
+    const q = { street: 'B 9, Malviya Nagar', pincode: '382001' };
+    assert.equal((await pm.checkPincode(q, { officesOf, officesNamed, places: null, store: memStore(), fetch: gone(404) })).use, '302017');
     assert.equal(sent.body.reasoning_effort, 'none');
+    assert.equal((await pm.checkPincode(q, { officesOf, officesNamed, places: null, store: memStore(), fetch: gone(429) })).by, 'AI not reachable');
+    assert.deepEqual(models, ['gpt-4.1', 'gpt-5.1', 'gpt-4.1']);
   } finally { if (key === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = key; }
 });
 
