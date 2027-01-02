@@ -19,6 +19,12 @@
  *     the split can never collect twice.
  * Revenue, units sold and refunds stay on the original; the child only moves
  * books (and their counted stock) from one parcel to another.
+ *
+ * BOOKS STILL TO COME (owner, 2 Jan 2027): a parcel can also be split after it
+ * was picked up, when it left with only the books that stay (partSent, the
+ * owner says so). And a new shipment can wait for its books: `_split.wait` on
+ * the child is the day they are expected, or 'open' while no day is known. No
+ * courier path books it before that (utils/preorder-hold).
  */
 
 const UNSHIPPED = ['paid', 'confirmed', 'cod_pending', 'partial_cod_pending'];
@@ -28,8 +34,14 @@ const MAX_ID = 20; // XpressBees' order_number limit
 
 const qtyOf = (i) => Math.max(1, Math.floor(Number(i && (i.qty || i.quantity)) || 1));
 // Line flags that describe the BOOK (pre-order release etc.) travel with it;
-// order-level metadata (_payment, _split, claims) stays with the order.
-const ORDER_META = new Set(['_payment', '_split', '_replacement', '_missing', '_missing_at', '_missing_qty', '_missing_photos']);
+// order-level metadata (payment, coupon, gateway, claims) stays with the order.
+// All of it rides on the first line, whichever book that is: without the coupon
+// here, moving the first book took the discount off the paid order's record.
+const ORDER_META = new Set(['_payment', '_split', '_replacement',
+  '_coupon', '_store_credit', '_gateway', '_addr_check', '_dup_ack', '_ship_country', '_ship_grams',
+  '_missing', '_missing_at', '_missing_qty', '_missing_photos', '_missing_comment', '_missing_via', '_refund_upi_id']);
+// Where the parcel goes: every parcel needs it (utils/international shipCountry).
+const EVERY_PARCEL = ['_ship_country'];
 
 function parseCart(cart) {
   if (Array.isArray(cart)) return cart;
@@ -48,8 +60,22 @@ const splitMeta = (order) => parseCart(order && order.cart_items)[0]?._split || 
 const isSplitChild = (order) => String(order && order.source || '').toLowerCase() === 'split' || !!splitMeta(order)?.of;
 const splitChildren = (order) => (splitMeta(order)?.children || []).map(String);
 
-/** Can this order be split at all? Returns a reason string, or '' when it can. */
-function splitRefusal(order) {
+/** 'YYYY-MM-DD' (a real day) or 'open'; anything else is '' = nothing to wait for. */
+function waitValue(v) {
+  const s = String(v == null ? '' : v).trim().toLowerCase();
+  if (s === 'open') return s;
+  const t = /^\d{4}-\d{2}-\d{2}$/.test(s) ? Date.parse(`${s}T00:00:00Z`) : NaN;
+  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === s ? s : '';
+}
+/** What a split shipment still waits for: the day its books are expected, 'open', or ''. */
+const splitWait = (order) => (isSplitChild(order) ? waitValue(splitMeta(order)?.wait) : '');
+
+/**
+ * Can this order be split at all? Returns a reason string, or '' when it can.
+ * partSent: the owner says the parcel was handed over with only the books that
+ * stay, so the others can go in a new one although the courier has it.
+ */
+function splitRefusal(order, { partSent = false } = {}) {
   if (!order) return 'Order not found';
   const status = String(order.status || '').toLowerCase();
   if (String(order.source || '').toLowerCase() === 'replacement' || status === 'replacement_pending') return 'Replacement orders cannot be split.';
@@ -58,7 +84,8 @@ function splitRefusal(order) {
   if (units < 2) return 'Only an order with two or more books can be split.';
   if (UNSHIPPED.includes(status)) return '';
   if (BOOKED.includes(status) && String(order.tracking_id || '').trim()) {
-    if (order.shipment_moved_at || order.delivered_at) return 'The parcel has already been picked up, so its books cannot be moved to another shipment.';
+    if (order.delivered_at) return 'The parcel has been delivered. For a book that was not in it, use Replace book.';
+    if (order.shipment_moved_at && !partSent) return 'The parcel has already been picked up. It can only be split if it left without the books you are moving: tick that box to confirm it.';
     return '';
   }
   return `An order that is "${status || 'unknown'}" cannot be split.`;
@@ -89,6 +116,7 @@ function planSplit(order, shipments) {
       out.push(line);
     }
     if (!out.length) throw new Error(`New shipment ${s + 1} has no books.`);
+    for (const k of EVERY_PARCEL) if (cart[0][k] !== undefined) out[0][k] = cart[0][k];
     return out;
   });
   if (left.every((q) => q === 0)) throw new Error('At least one book must stay in the original order.');
@@ -155,8 +183,18 @@ function splitCancelBlock(order) {
   return '';
 }
 
+/** For the WhatsApp bot's order facts: which parcel this is ('' for an order that was not split). */
+function splitContextLine(order) {
+  if (isSplitChild(order)) {
+    return `\nSeparate parcel: these books belong to order ${splitMeta(order)?.of || '(not recorded)'}, which we send in several parcels. Nothing to pay for it.`
+      + (splitWait(order) ? ' Its books are still on their way to our shop and it is sent as soon as all of them are here. No day is known: do not promise one.' : '');
+  }
+  const kids = splitChildren(order);
+  return kids.length ? `\nSent in ${kids.length + 1} parcels: this one has only the books listed here. The customer's other books are NOT missing, they come as ${kids.join(', ')} with their own tracking and nothing more to pay.` : '';
+}
+
 module.exports = {
-  splitCancelBlock,
+  splitContextLine, splitCancelBlock, waitValue, splitWait,
   UNSHIPPED, BOOKED, parseCart, qtyOf, lineSlug, splitMeta, isSplitChild, splitChildren,
   splitRefusal, planSplit, childIdFor, splitStockMoves,
 };

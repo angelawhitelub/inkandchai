@@ -186,6 +186,17 @@ html[data-theme="light"] .r-track{background:rgba(138,106,31,0.06)}
 .r-row{font-size:0.78rem;color:var(--cream-dim);line-height:1.7}
 .r-row b{color:var(--cream)}
 
+/* An order sent in several parcels */
+.r-parcel{padding:0.9rem 1rem;margin-bottom:0.6rem;background:var(--bg3);border:1px solid var(--border)}
+html[data-theme="light"] .r-parcel{background:rgba(138,106,31,0.05)}
+.r-parcel.here{border-color:var(--gold)}
+.r-parcel-top{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem}
+.r-parcel-top b{font-weight:600;color:var(--cream);font-size:0.85rem}
+.r-parcel-top .r-status{padding:0.25rem 0.6rem;font-size:0.52rem;letter-spacing:0.14em}
+.r-parcel ul{margin:0.6rem 0 0;padding-left:1.1rem;font-size:0.78rem;line-height:1.7;color:var(--cream-dim)}
+.r-parcel p{margin-top:0.5rem;font-size:0.75rem;line-height:1.6;color:var(--cream-dim)}
+.r-parcel button{margin-top:0.7rem;background:transparent;border:1px solid var(--gold);color:var(--gold);padding:0.5rem 0.9rem;font-size:0.6rem;letter-spacing:0.14em;text-transform:uppercase;cursor:pointer;font-family:'Montserrat',sans-serif}
+
 .r-items{margin-top:0.5rem}
 .r-item{display:flex;justify-content:space-between;padding:0.7rem 0;border-bottom:1px solid var(--border);font-size:0.8rem}
 .r-item:last-child{border-bottom:none}
@@ -426,6 +437,7 @@ function renderOrder(o) {
     ${stepsHtml}
     ${refundBlockHtml(o)}
     ${trackBlock}
+    ${parcelsHtml(o)}
     <div class="r-section">
       <div class="r-section-h">Delivery to</div>
       <div class="r-row"><b>${esc(o.name || '—')}</b></div>
@@ -438,7 +450,7 @@ function renderOrder(o) {
       <div class="r-section-h">Order Items</div>
       <div class="r-items">${items}</div>
       ${o.payment_method === 'free' ? '<div class="r-total"><span class="r-total-label">Prepaid, to pay on delivery</span><span class="r-total-amt">₹0</span></div>'
-        : o.total ? `<div class="r-total"><span class="r-total-label">${o.payment_method === 'cod' ? 'Cash on Delivery' : 'Total Paid'}</span><span class="r-total-amt">₹${o.total.toLocaleString('en-IN')}</span></div>` : ''}
+        : o.total ? `<div class="r-total"><span class="r-total-label">${o.payment_method === 'cod' ? 'Cash on Delivery' : 'Total Paid'}${(o.parcels || []).length > 1 ? `, all ${o.parcels[0].of} parcels` : ''}</span><span class="r-total-amt">₹${o.total.toLocaleString('en-IN')}</span></div>` : ''}
     </div>
     ${reportBlockHtml(o)}
     <div class="r-section" style="font-size:0.78rem;line-height:1.7;">Something wrong with this order? <a href="/support/?order=${encodeURIComponent(o.order_id || document.getElementById('oid').value.trim())}" style="color:var(--gold);">Raise a support ticket →</a></div>`;
@@ -446,6 +458,36 @@ function renderOrder(o) {
   const result = document.getElementById('result');
   result.innerHTML = html;
   result.classList.add('show');
+}
+
+// ── An order sent in several parcels (admin-split-order) ────────────────────
+// The list above it has only the books of the parcel being looked at, so say
+// where the others are, and let the customer open each parcel's own tracking.
+function parcelsHtml(o) {
+  const list = o.parcels || [];
+  if (list.length < 2) return '';
+  const waiting = (p) => p.n > 1 && ['confirmed', 'paid'].includes(p.status);
+  const count = (p) => p.books.reduce((n, b) => n + b.qty, 0);
+  return `
+    <div class="r-section">
+      <div class="r-section-h">This order comes in ${list[0].of} parcels</div>
+      ${list.map(p => `
+        <div class="r-parcel${p.here ? ' here' : ''}">
+          <div class="r-parcel-top">
+            <b>Parcel ${p.n} · ${count(p)} book${count(p) === 1 ? '' : 's'}</b>
+            <span class="r-status s-${esc(p.status)}">${waiting(p) ? 'Not sent yet' : esc(STATUS_LABELS[p.status] || p.status)}</span>
+          </div>
+          ${p.here ? '<p>This is the parcel shown on this page.</p>' : `<ul>${p.books.map(b => `<li>${esc(b.title)}${b.qty > 1 ? ` ×${b.qty}` : ''}</li>`).join('')}</ul>`}
+          ${waiting(p) ? '<p>We send it as soon as all of its books are ready. Nothing to pay for this parcel.</p>' : ''}
+          ${p.here ? '' : `<button type="button" data-oid="${esc(p.order_id)}" onclick="showParcel(this)">Show this parcel →</button>`}
+        </div>`).join('')}
+    </div>`;
+}
+function showParcel(btn) {
+  document.getElementById('oid').value = btn.dataset.oid;
+  if (lastTracked) document.getElementById('oq').value = lastTracked.q;
+  doTrack();
+  document.getElementById('trackForm').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 // ── Refund detail ───────────────────────────────────────────────────────────

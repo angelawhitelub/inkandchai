@@ -8,6 +8,12 @@
  *   order_id   the original order (razorpay_order_id or uuid)          REQUIRED
  *   shipments  [[{ index, qty }, ...], ...]  one array per NEW shipment;
  *              index = position in the order's current cart_items.    REQUIRED
+ *   waits      one entry per new shipment, for books that are not at the shop
+ *              yet: the day they are expected ('YYYY-MM-DD'), 'open' when no day
+ *              is known, '' to ship like any order. No courier books the
+ *              shipment before that (utils/preorder-hold).
+ *   part_sent  true = the original parcel was already picked up, with only the
+ *              books that stay in it. Without it such an order is refused.
  *   notify     tell the customer by email + WhatsApp (default true)
  *   dry_run    DEFAULTS TO TRUE: only a real run needs dry_run:false. The
  *              preview runs every check and the XpressBees serviceability
@@ -25,6 +31,10 @@
  *     channel feed, as every unshipped order does); XpressBees does not ->
  *     pushed to the NimbusPost panel. Unknown -> left for the owner, said so.
  *     An unshipped original's split shipments flow like any unshipped order.
+ *
+ * On a split shipment itself (owner, 2 Jan 2027), books nothing:
+ *   { order_id: "<order>-S2", set_wait: "" | "open" | "YYYY-MM-DD" }
+ *   = its books are here / still to come / expected that day.
  */
 const crypto = require('crypto');
 const { createClient } = require('@supabase/supabase-js');
@@ -42,6 +52,14 @@ const json = (statusCode, body) => ({ statusCode, headers: CORS, body: JSON.stri
 const DOUBLE_SUBMIT_MS = 2 * 60 * 1000;
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const titleOf = (i) => String((i && (i.title || i.name)) || 'Book').trim();
+const dayText = (iso) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+/** For the admin: why a new shipment is not booked yet, or ''. */
+function waitNote(child) {
+  const w = split.splitWait(child);
+  if (!w) return '';
+  return w === 'open' ? 'Waits for its books: no courier is booked until you press "Books are here" on it.'
+    : `Waits for its books, expected ${dayText(w)}: no courier is booked before the evening of the day before.`;
+}
 const linesText = (cart) => cart.map((i) => `${titleOf(i)}${split.qtyOf(i) > 1 ? ` ×${split.qtyOf(i)}` : ''}`).join(', ');
 
 /** What the customer still pays at the door on the original parcel, in rupees. */
@@ -58,7 +76,9 @@ function emailHtml(order, parentCart, children, collect) {
       ${cart.map((i) => `<p style="color:#f0e8d8;margin:2px 0;font-size:14px;">📕 ${esc(titleOf(i))}${split.qtyOf(i) > 1 ? ` × ${split.qtyOf(i)}` : ''}</p>`).join('')}
       <p style="color:#a09080;margin:8px 0 0;font-size:12px;">${note}</p>
     </div>`;
-  const payParent = collect > 0 ? `Pay ₹${collect} for your order with this parcel, as before.` : 'Already paid — nothing to pay on delivery.';
+  const payParent = (order.shipment_moved_at ? 'Already on its way to you. ' : '')
+    + (collect > 0 ? `Pay ₹${collect} for your order with this parcel, as before.` : 'Already paid — nothing to pay on delivery.');
+  const childNote = (c) => (c.waits ? 'We are getting these books ready and send them as soon as all of them are here. ' : '') + 'Part of the same order — nothing extra to pay.';
   return `
     <div style="background:#0d0b08;color:#f0e8d8;font-family:Georgia,serif;max-width:600px;margin:0 auto;padding:32px;">
       <h1 style="color:#c9a84c;font-size:24px;font-weight:400;margin-bottom:4px;">Ink &amp; Chai</h1>
@@ -69,7 +89,7 @@ function emailHtml(order, parentCart, children, collect) {
         <strong style="color:#c9a84c;">${pid}</strong> in separate parcels. Each one gets its own tracking.
       </p>
       ${box(`Parcel 1 · ${order.razorpay_order_id || order.id}`, parentCart, payParent)}
-      ${children.map((c, k) => box(`Parcel ${k + 2} · ${c.id}`, c.cart, 'Part of the same order — nothing extra to pay.')).join('')}
+      ${children.map((c, k) => box(`Parcel ${k + 2} · ${c.id}`, c.cart, childNote(c))).join('')}
       <p style="color:#a09080;font-size:13px;line-height:1.8;">You'll get tracking for each parcel as it is dispatched. You can see all of them under My Orders.</p>
       <hr style="border:none;border-top:1px solid #2a2a2a;margin:28px 0;"/>
       <p style="color:#7a6330;font-size:11px;">Ink &amp; Chai · Reply to this email or message us on WhatsApp with any question.</p>
@@ -99,8 +119,8 @@ async function notifyCustomer(order, parentCart, children, deps = {}) {
       const ids = children.map((c) => c.id).join(', ');
       const pay = collect > 0 ? ` Please pay ₹${collect} with the parcel for ${pid}; the other parcel${children.length > 1 ? 's have' : ' has'} nothing to pay.` : ' Nothing extra to pay.';
       const text = `Hi ${first}, an update on your Ink & Chai order ${pid}: so the books we have ready reach you sooner, we're sending it in ${children.length + 1} parcels.\n\n`
-        + `📦 ${pid}: ${linesText(parentCart)}\n`
-        + children.map((c) => `📦 ${c.id}: ${linesText(c.cart)}`).join('\n')
+        + `📦 ${pid}${order.shipment_moved_at ? ' (already on its way)' : ''}: ${linesText(parentCart)}\n`
+        + children.map((c) => `📦 ${c.id}${c.waits ? ' (sent as soon as its books are here)' : ''}: ${linesText(c.cart)}`).join('\n')
         + `\n\nEach parcel gets its own tracking.${pay} You can see them all under My Orders on inkandchai.in.`;
       const wa = template
         ? await sendWhatsApp({ to: order.customer_phone, template, params: [first, pid, ids] })
@@ -164,6 +184,25 @@ async function routeChild(event, child, deps = {}) {
   return { courier: null, done: false, note: `Could not tell whether XpressBees serves it (${v.reason || 'no answer'}). It is in the unshipped list — choose the courier yourself.` };
 }
 
+/** Its books are here ('' = book it like any order), or expected another day. */
+async function setWait(supabase, ref, value) {
+  const wait = value ? split.waitValue(value) : '';
+  if (value && !wait) return json(400, { error: 'Give the day the books are expected (YYYY-MM-DD), "open" when no day is known, or nothing when they are here.' });
+  const child = await loadOrder(supabase, ref);
+  if (!child) return json(404, { error: 'Order not found' });
+  if (!split.isSplitChild(child)) return json(409, { error: 'Only a split shipment (-S2, -S3 …) can wait for its books.' });
+  if (String(child.tracking_id || '').trim()) return json(409, { error: `This shipment already has AWB ${child.tracking_id}.` });
+  if (!split.UNSHIPPED.includes(String(child.status || '').toLowerCase())) return json(409, { error: `This shipment is "${child.status}".` });
+  const cart = split.parseCart(child.cart_items).map((l) => ({ ...l }));
+  const { wait: _was, ready_at: _then, ...rest } = cart[0]._split || {};
+  cart[0]._split = { ...rest, ...(wait ? { wait } : { ready_at: new Date().toISOString() }) };
+  const { data, error } = await supabase.from('orders').update({ cart_items: cart }).eq('id', child.id).is('tracking_id', null).select('id');
+  if (error) return json(500, { error: `Could not save it: ${error.message}` });
+  if (!data || !data.length) return json(409, { error: 'This shipment was booked in the meantime. Refresh the orders list.' });
+  const id = child.razorpay_order_id || child.id;
+  return json(200, { success: true, order: id, wait, note: waitNote({ ...child, cart_items: cart }) || 'Its books are here: it is booked like any order, by the next 9 PM run or now with 🚀 Ship via XpressBees.' });
+}
+
 exports.handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: CORS, body: '' };
   if (event.httpMethod !== 'POST') return json(405, { error: 'POST only' });
@@ -179,12 +218,17 @@ exports.handler = async (event) => {
 
   const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY, { auth: { autoRefreshToken: false, persistSession: false } });
   try {
+    if (body.set_wait !== undefined) return await setWait(supabase, ref, body.set_wait);
+
     const parent = await loadOrder(supabase, ref);
-    const refusal = split.splitRefusal(parent);
+    const refusal = split.splitRefusal(parent, { partSent: body.part_sent === true });
     if (refusal) return json(parent ? 409 : 404, { error: refusal });
 
     let plan;
     try { plan = split.planSplit(parent, body.shipments); } catch (e) { return json(400, { error: e.message }); }
+    const waits = plan.childCarts.map((_, k) => (Array.isArray(body.waits) && body.waits[k]) || '');
+    const badWait = waits.find((w) => w && !split.waitValue(w));
+    if (badWait) return json(400, { error: `"${String(badWait).slice(0, 40)}" is not a day the books can be expected (YYYY-MM-DD).` });
 
     const meta = split.splitMeta(parent) || {};
     if (meta.at && Date.now() - Date.parse(meta.at) < DOUBLE_SUBMIT_MS && !dryRun) {
@@ -196,14 +240,16 @@ exports.handler = async (event) => {
     const ids = await allocateIds(supabase, parent, plan.childCarts.length);
     const now = new Date().toISOString();
     const warnings = [];
-    if (booked) warnings.push(`${pid} already has AWB ${parent.tracking_id}: its label and the courier's item list still show every book. Pack only the books listed for ${pid} here.`);
+    if (booked && parent.shipment_moved_at) warnings.push(`${pid} is already with the courier (AWB ${parent.tracking_id}). You confirm that only the books listed for ${pid} here were in that parcel.`);
+    else if (booked) warnings.push(`${pid} already has AWB ${parent.tracking_id}: its label and the courier's item list still show every book. Pack only the books listed for ${pid} here.`);
     else if (parent.nimbus_pushed_at || parent.xpressbees_feed_at) warnings.push(`${pid} is already in a courier panel with all its books listed. Pack by the website order, not the panel's item list.`);
     const collect = collectOnParent(parent);
     if (collect > 0) warnings.push(`${pid} is cash on delivery: its parcel still collects the full ₹${collect}. The new shipments collect nothing.`);
 
     const children = ids.map((id, k) => {
       const cart = plan.childCarts[k].map((l) => ({ ...l }));
-      cart[0]._split = { of: pid, n: Number(id.match(/-S(\d+)$/)[1]), at: now, parent_awb: booked ? String(parent.tracking_id) : null };
+      const wait = split.waitValue(waits[k]);
+      cart[0]._split = { of: pid, n: Number(id.match(/-S(\d+)$/)[1]), at: now, parent_awb: booked ? String(parent.tracking_id) : null, ...(wait ? { wait } : {}) };
       return {
         id: crypto.randomUUID(),
         razorpay_order_id: id,
@@ -237,22 +283,26 @@ exports.handler = async (event) => {
       order: pid,
       booked_awb: booked ? String(parent.tracking_id) : null,
       keeps: plan.parentCart.map((l) => ({ title: titleOf(l), qty: split.qtyOf(l) })),
-      new_shipments: children.map((c) => ({ order: c.razorpay_order_id, books: c.cart_items.map((l) => ({ title: titleOf(l), qty: split.qtyOf(l) })) })),
+      new_shipments: children.map((c) => ({ order: c.razorpay_order_id, wait: split.splitWait(c), books: c.cart_items.map((l) => ({ title: titleOf(l), qty: split.qtyOf(l) })) })),
       collect_on_original_rs: collect,
       warnings,
     };
 
+    const held = children.filter((c) => waitNote(c)).map((c) => `${c.razorpay_order_id}: ${waitNote(c)}`);
     if (dryRun) {
-      if (booked) {
+      if (held.length === children.length) {
+        preview.courier_plan = '';
+      } else if (booked) {
         // Read-only rate check, so the preview can say where the new parcel goes.
         const check = require('./admin-xb-serviceability').orderServiceability;
-        const v = await check({ ...children[0], amount_paise: 0 });
+        const v = await check({ ...children.find((c) => !waitNote(c)), amount_paise: 0 });
         preview.courier_plan = v.serviceable === true ? `XpressBees serves ${v.pincode}: the new shipment will wait in the XpressBees queue.`
           : v.serviceable === false ? `XpressBees does not serve ${v.pincode}: the new shipment will be pushed to the NimbusPost panel.`
             : `Could not tell whether XpressBees serves it (${v.reason || 'no answer'}): it will wait in the unshipped list for you.`;
       } else {
         preview.courier_plan = 'The new shipment joins the unshipped list and ships like any order.';
       }
+      preview.courier_plan = [preview.courier_plan, ...held].filter(Boolean).join('\n');
       return json(200, { dry_run: true, ...preview });
     }
 
@@ -299,11 +349,12 @@ exports.handler = async (event) => {
 
     const routes = [];
     for (const c of children) {
+      if (waitNote(c)) { routes.push({ order: c.razorpay_order_id, courier: null, done: true, note: waitNote(c) }); continue; }
       routes.push({ order: c.razorpay_order_id, ...(booked ? await routeChild(event, c) : { courier: null, done: true, note: 'In the unshipped list — ships like any order.' }) });
     }
 
     const notified = body.notify === false ? { skipped: true }
-      : await notifyCustomer(parent, parentCart, children.map((c) => ({ id: c.razorpay_order_id, cart: c.cart_items })));
+      : await notifyCustomer(parent, parentCart, children.map((c) => ({ id: c.razorpay_order_id, cart: c.cart_items, waits: !!waitNote(c) })));
 
     return json(200, { success: true, ...preview, routes, notified, stock_moved: movesOk });
   } catch (err) {

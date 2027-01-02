@@ -87,6 +87,37 @@ function refundView(data) {
   };
 }
 
+/**
+ * Every parcel of an order the shop split (utils/order-split), for the person who
+ * owns them. Many customers order without an account, so this page is where they
+ * see that the rest of their books comes separately.
+ */
+async function parcelsView(supabase, order, owns) {
+  const S = require('./utils/order-split');
+  const firstId = S.isSplitChild(order) ? String(S.splitMeta(order)?.of || '') : '';
+  if (!firstId && !S.splitChildren(order).length) return {};
+  const read = async (ids) => {
+    const { data, error } = await supabase.from('orders')
+      .select('razorpay_order_id,status,source,customer_email,customer_phone,cart_items').in('razorpay_order_id', ids);
+    if (error) throw new Error(error.message);
+    return data || [];
+  };
+  const first = firstId ? (await read([firstId]))[0] : order;
+  if (!first || !owns(first)) return {};
+  const ids = S.splitChildren(first);
+  const rest = ids.length ? await read(ids) : [];
+  return {
+    parcels: [first, ...ids.map((id) => rest.find((o) => o.razorpay_order_id === id))].map((o, i) => (o && owns(o) ? {
+      order_id: o.razorpay_order_id,
+      n: i + 1,
+      of: ids.length + 1,
+      status: o.status,
+      here: o.razorpay_order_id === order.razorpay_order_id,
+      books: S.parseCart(o.cart_items).filter((l) => l && (l.title || l.name)).map((l) => ({ title: l.title || l.name, qty: S.qtyOf(l) })),
+    } : null)).filter(Boolean),
+  };
+}
+
 exports.handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: CORS, body: '' };
 
@@ -135,6 +166,7 @@ exports.handler = async (event) => {
     const isFree = require('./utils/replacement-order').isFreeReship(data);
     const isCOD = (isPartial || !data.razorpay_payment_id) && !isFree && !require('./utils/pay-later-kind').isPayLater(data);
     const paidNow = data.amount_paise ? (data.amount_paise / 100) : null;
+    const parcels = await parcelsView(supabase, data, owns).catch((e) => { console.error('track-order parcels:', e.message); return {}; });
     const total = isPartial ? (Number(meta?.full_total) || ((paidNow || 0) + (Number(meta?.balance) || 0))) : paidNow;
 
     return {
@@ -173,6 +205,7 @@ exports.handler = async (event) => {
           tracking_url:    data.tracking_url,
           ...refundView(data),
           ...wrongCodView(data),
+          ...parcels,
         },
       }),
     };

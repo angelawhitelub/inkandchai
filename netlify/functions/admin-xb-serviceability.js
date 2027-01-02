@@ -143,12 +143,12 @@ exports.handler = async (event) => {
 
   const counts = {
     orders: orders.length, serviceable: 0, not_serviceable: 0, unknown: 0, booked: 0,
-    held: 0, held_handling: 0, held_preorder: 0, pincodes_checked: list.length,
+    held: 0, held_handling: 0, held_preorder: 0, held_split: 0, pincodes_checked: list.length,
   };
   for (const o of orders) {
     if (o.key) { const v = results.get(o.key) || { serviceable: null, reason: 'not checked' }; o.serviceable = v.serviceable; o.reason = v.reason; delete o.key; }
     if (o.booked) counts.booked += 1;
-    else if (o.held) { counts.held += 1; counts[o.held.kind === 'preorder' ? 'held_preorder' : 'held_handling'] += 1; }
+    else if (o.held) { counts.held += 1; counts[`held_${o.held.kind}`] += 1; }
     else if (o.serviceable === true) counts.serviceable += 1;
     else if (o.serviceable === false) counts.not_serviceable += 1;
     else counts.unknown += 1;

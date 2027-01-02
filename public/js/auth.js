@@ -1499,11 +1499,14 @@ window.IACClaimEvidence = {
       return;
     }
 
-    container.innerHTML = data.map(o => {
+    container.innerHTML = parcelsTogether(data).map(o => {
       const date   = new Date(o.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
       const split  = splitInfoClient(o);
-      const amount = o.amount_paise ? '₹' + (o.amount_paise / 100).toLocaleString('en-IN') : (split.of ? 'Paid' : '—');
+      const amount = o.amount_paise ? '₹' + (o.amount_paise / 100).toLocaleString('en-IN') : (split.of ? '₹0' : '—');
       const items  = Array.isArray(o.cart_items) ? o.cart_items : [];
+      // Every book of an order sent in parcels: which one is in which is the point.
+      const shown  = (split.of || split.children.length) ? items : items.slice(0, 4);
+      const parcel = parcelName(o, data);
 
       // Complete status colour map — covers every status the NimbusPost webhook can set
       const displayStatus = isNimbusInTransit(o) ? 'in_transit' : o.status;
@@ -1553,6 +1556,8 @@ window.IACClaimEvidence = {
           <div style="display:flex;justify-content:space-between;align-items:flex-start;
                       margin-bottom:1rem;flex-wrap:wrap;gap:0.5rem;">
             <div>
+              ${parcel ? `<div style="font-size:0.62rem;letter-spacing:0.16em;text-transform:uppercase;font-weight:600;
+                          color:#c9a84c;margin-bottom:0.35rem;">📦 ${parcel}</div>` : ''}
               <div style="font-size:0.6rem;letter-spacing:0.18em;text-transform:uppercase;
                           color:#a09080;margin-bottom:0.2rem;">${date}</div>
               <div style="font-size:0.65rem;color:#7a6330;letter-spacing:0.04em;
@@ -1568,11 +1573,11 @@ window.IACClaimEvidence = {
               </span>
             </div>
           </div>
-          ${items.slice(0, 4).map(i => `
+          ${shown.map(i => `
             <div style="display:flex;gap:0.9rem;align-items:center;padding:0.6rem 0;
                         border-top:1px solid rgba(201,168,76,0.08);">
               ${i.img
-                ? `<img src="${escHtmlAttr(iacImg(i.img,120))}" style="width:40px;height:58px;object-fit:cover;
+                ? `<img src="${escHtmlAttr(iacImg(i.img,120))}" loading="lazy" style="width:40px;height:58px;object-fit:cover;
                          border:1px solid rgba(201,168,76,0.12);flex-shrink:0;" alt="" />`
                 : `<div style="width:40px;height:58px;background:#141210;flex-shrink:0;
                                border:1px solid rgba(201,168,76,0.1);"></div>`}
@@ -1584,7 +1589,7 @@ window.IACClaimEvidence = {
                 </div>
               </div>
             </div>`).join('')}
-          ${items.length > 4
+          ${items.length > shown.length
             ? `<div style="font-size:0.62rem;color:#7a6330;margin-top:0.5rem;padding-top:0.5rem;
                            border-top:1px solid rgba(201,168,76,0.08);">
                  +${items.length - 4} more item${items.length - 4 > 1 ? 's' : ''}
@@ -1596,7 +1601,7 @@ window.IACClaimEvidence = {
                               font-size:0.55rem;">Deliver to</span><br/>
                  ${escHtml(o.customer_address)}
                </div>` : ''}
-          ${splitNoticeBlock(o)}
+          ${splitNoticeBlock(o, data)}
           ${addressUpdateBlock(o)}
           ${orderTrackingBlock(o)}
           ${(split.of || split.children.length) ? '' : (() => { const c = unpickedCancelBlock(o) || cancelOrderBlock(o); return c || lateCancelBlock(o) || requestCancellationBlock(o); })()}
@@ -1826,6 +1831,7 @@ window.IACClaimEvidence = {
     const m = (Array.isArray(cart) && cart[0] && cart[0]._split) || {};
     const isChild = String((order && order.source) || '').toLowerCase() === 'split' || !!m.of;
     return {
+      books: bookCount(cart),
       of: isChild ? String(m.of || '') || 'your original order' : '',
       n: Number(m.n) || 0,
       children: !isChild && Array.isArray(m.children) ? m.children.map(String) : [],
@@ -1833,15 +1839,49 @@ window.IACClaimEvidence = {
     };
   }
 
-  function splitNoticeBlock(order) {
+  const bookCount = (cart) => (Array.isArray(cart) ? cart : []).reduce((n, i) => n + Math.max(1, Number(i && i.qty) || 1), 0);
+  const orderNo = (o) => String((o && (o.razorpay_order_id || o.id)) || '');
+
+  /** The parcels of one order stand together, the first on top, whatever their dates. */
+  function parcelsTogether(orders) {
+    const have = new Set(orders.map(orderNo));
+    const first = {};
+    orders.forEach(o => splitInfoClient(o).children.forEach(id => { first[id] = orderNo(o); }));
+    return orders.filter(o => !have.has(first[orderNo(o)]))
+      .flatMap(o => [o, ...splitInfoClient(o).children.map(id => orders.find(x => orderNo(x) === id)).filter(Boolean)]);
+  }
+
+  /** "Parcel 2 of 3"; just "Parcel 2" when the first one is not in the list. */
+  function parcelName(order, all) {
     const s = splitInfoClient(order);
     if (!s.of && !s.children.length) return '';
-    const text = s.of
-      ? `📦 Parcel ${s.n || ''} of order <strong style="color:#c9a84c;">${escHtml(s.of)}</strong>, sent separately so your books reach you sooner. Already paid: nothing to pay on delivery.`
-      : `📦 Sent in ${s.children.length + 1} parcels. This one has the books above; the rest come as <strong style="color:#c9a84c;">${s.children.map(escHtml).join(', ')}</strong>, each with its own tracking. To cancel or change anything, message us on WhatsApp.`;
+    const head = s.of ? (all || []).find(x => orderNo(x) === s.of) : order;
+    const total = head ? splitInfoClient(head).children.length + 1 : 0;
+    return `Parcel ${s.of ? s.n || 2 : 1}${total ? ` of ${total}` : ''}`;
+  }
+
+  function splitNoticeBlock(order, all) {
+    const s = splitInfoClient(order);
+    if (!s.of && !s.children.length) return '';
+    const no = (ids) => `<strong style="color:#c9a84c;">${ids.map(escHtml).join(', ')}</strong>`;
+    const books = (n) => `${n} book${n === 1 ? '' : 's'}`;
+    const status = String(order.status || '').toLowerCase();
+    let text;
+    if (!s.of) {
+      const k = s.children.length, rest = bookCount(s.originalCart) - s.books;
+      text = `We are sending this order in ${k + 1} parcels. This one has the ${books(s.books)} above. The other ${rest > 0 ? books(rest) : 'books'}`
+        + ` come in ${k === 1 ? 'one more parcel' : `${k} more parcels`} (${no(s.children)}), ${k === 1 ? 'with its' : 'each with its'} own tracking and nothing to pay.`
+        + ' To cancel or change anything, message us on WhatsApp.';
+    } else if (['cancelled', 'refunded', 'refund_pending', 'refund_failed'].includes(status)) {
+      text = `${parcelName(order, all)}, order ${no([s.of])}.`;
+    } else if (['confirmed', 'paid'].includes(status) && !order.tracking_id) {
+      text = `${parcelName(order, all)}, order ${no([s.of])}. Not sent yet: we send it as soon as ${s.books === 1 ? 'the book above is' : `all ${s.books} books above are`} ready, and its tracking then appears here. Nothing to pay for this parcel.`;
+    } else {
+      text = `${parcelName(order, all)}, order ${no([s.of])}, sent separately. Nothing to pay for this parcel.`;
+    }
     return `
       <div style="margin-top:0.8rem;padding:0.7rem 0.9rem;border:1px solid rgba(201,168,76,0.18);
-                  background:rgba(201,168,76,0.05);font-size:0.66rem;color:#d8ccb8;line-height:1.6;">${text}</div>`;
+                  background:rgba(201,168,76,0.05);font-size:0.66rem;color:#f0e8d8;line-height:1.6;">${text}</div>`;
   }
 
   function isReplacementOrderClient(order) {

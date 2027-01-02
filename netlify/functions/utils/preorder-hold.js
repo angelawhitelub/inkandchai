@@ -19,6 +19,7 @@
 
 const { allReleases, isUpcoming } = require('./release-date');
 const { shipByDate, isoDay } = require('./delivery-eta');
+const { splitWait, splitMeta } = require('./order-split');
 
 /*
  * Handling time (owner, 11 Nov 2026): "orders should not be pushed to xb or np
@@ -96,6 +97,25 @@ function holdFromReleases(order, live, now = Date.now()) {
   };
 }
 
+/**
+ * Pure: a split shipment whose books are not at the shop yet (utils/order-split),
+ * or null. With a day it is booked the day before, like a pre-order, so the
+ * courier comes when the books do. Without one it waits until the owner says the
+ * books are here (admin-split-order set_wait). No `release` on the hold: that is
+ * the day customers are told, and nobody has promised them this one.
+ */
+function holdFromSplit(order, now = Date.now()) {
+  const wait = splitWait(order);
+  if (!wait || (wait !== 'open' && !tooEarly(wait, now))) return null;
+  return {
+    kind: 'split',
+    release: null,
+    titles: [...new Set(linesOf(order).map((i) => String(i.title || i.name || 'a book')))],
+    reason: wait === 'open' ? 'split shipment: its books are not here yet'
+      : `split shipment: its books are expected on ${when(wait)}, so not sent to any courier before ${when(dayBefore(wait))}`,
+  };
+}
+
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 const todayIST = (now) => new Date(now + IST_OFFSET_MS).toISOString().slice(0, 10);
 
@@ -162,7 +182,8 @@ async function allHandling(db) {
 
 /**
  * A function order → hold or null, for checking many orders on one read of the
- * books. Pre-orders first, then handling time (skipped with opts.ignoreHandling). Never throws: if the books
+ * books. Split shipments waiting for their books and pre-orders first, then
+ * handling time (skipped with opts.ignoreHandling). Never throws: if the books
  * cannot be read, both rules fall back to what checkout stamped on the order.
  */
 async function preorderChecker(db, now = Date.now(), opts = {}) {
@@ -171,14 +192,15 @@ async function preorderChecker(db, now = Date.now(), opts = {}) {
   catch (e) { console.error('[preorder-hold] books unreadable, using the dates on the orders:', e.message); }
   // ignoreHandling: the XpressBees panel push and its feed take handling-time
   // books straight away (owner, 23 Nov 2026); only pre-orders are held there.
-  if (opts.ignoreHandling) return (order) => holdFromReleases(order, live, now);
+  const notHere = (order) => holdFromSplit(order, now) || holdFromReleases(order, live, now);
+  if (opts.ignoreHandling) return notHere;
   let handling = null;
   try { handling = await allHandling(db); }
   catch (e) { console.error('[preorder-hold] handling days unreadable, using the days on the orders:', e.message); }
   // "Push anyway": orders the owner released from the handling hold
   // (utils/handling-release). Pre-orders are never released this way.
   const released = opts.released || await require('./handling-release').releasedOrders();
-  return (order) => holdFromReleases(order, live, now)
+  return (order) => notHere(order)
     || (released.has(String((order && (order.razorpay_order_id || order.id)) || '').trim().toUpperCase())
       ? null : holdFromHandling(order, handling, now));
 }
@@ -198,11 +220,15 @@ function splitHeld(orders, holdFor) {
  * True for an order whose pre-order book is still to come or came out in the last
  * `days` days. The nightly run only looks at orders placed in the last week, so a
  * pre-order placed before that is added by this (the hold above still decides
- * when it is booked).
+ * when it is booked). The same for a split shipment that waited for its books.
  */
 function recentPreorder(order, now = Date.now(), days = 7) {
+  const wait = splitWait(order);
+  if (wait && wait !== 'open' && wait >= todayIST(now - days * DAY_MS)) return true;
+  const here = Date.parse((!wait && splitMeta(order)?.ready_at) || '');
+  if (here >= now - days * DAY_MS) return true;
   const iso = linesOf(order).map((i) => String(i._release || '')).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort().pop();
   return !!iso && iso >= todayIST(now - days * DAY_MS);
 }
 
-module.exports = { recentPreorder, BOOK_DAYS_BEFORE, holdFromReleases, holdFromHandling, handoverISO, allHandling, preorderChecker, splitHeld, titleKey };
+module.exports = { recentPreorder, BOOK_DAYS_BEFORE, holdFromSplit, holdFromReleases, holdFromHandling, handoverISO, allHandling, preorderChecker, splitHeld, titleKey };

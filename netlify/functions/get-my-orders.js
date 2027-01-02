@@ -139,6 +139,16 @@ exports.handler = async (event) => {
       const seen = new Set(orders.map(o => o.id));
       for (const o of matched) if (!seen.has(o.id)) { orders.push(o); seen.add(o.id); }
     }
+    // An order the shop sends in several parcels (utils/order-split): all of
+    // them, also when only the first was linked to this account.
+    const split = require('./utils/order-split');
+    const mine = new Set(orders.map(o => o.razorpay_order_id));
+    const more = orders.flatMap(o => split.splitChildren(o)).filter(id => !mine.has(id)).slice(0, 60);
+    if (more.length) {
+      const { data, error } = await supabase.from('orders').select('*').in('razorpay_order_id', more);
+      if (error) throw error;
+      orders.push(...(data || []).filter(o => split.isSplitChild(o) && mine.has(split.splitMeta(o)?.of)));
+    }
     // Sort and cap once, for every strategy. This used to live inside the phone
     // branch, so a customer with no phone on file got an unsorted list.
     orders.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));

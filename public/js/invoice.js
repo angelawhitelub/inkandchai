@@ -13,15 +13,20 @@
   const low = (v) => String(v || '').toLowerCase();
   const qty = (i) => (Number(i.qty) > 0 ? Number(i.qty) : 1);
 
-  function cartOf(o) {
+  function linesOf(o) {
     let cart = o.cart_items;
     if (typeof cart === 'string') { try { cart = JSON.parse(cart); } catch (e) { cart = []; } }
-    cart = (Array.isArray(cart) ? cart : []).filter(Boolean);
+    return (Array.isArray(cart) ? cart : []).filter(Boolean);
+  }
+  function cartOf(o) {
+    const cart = linesOf(o);
     const split = (cart[0] && cart[0]._split) || {};
     // A split order's invoice lists everything bought: it holds the whole payment.
     return !split.of && low(o.source) !== 'split' && Array.isArray(split.original_cart) ? split.original_cart : cart;
   }
-  const partMeta = (o) => (cartOf(o).find((i) => i._payment && i._payment.mode === 'partial_cod') || {})._payment || null;
+  // Payment terms and the coupon stay on the order's own first line; the list of
+  // everything bought (original_cart) is only the books.
+  const partMeta = (o) => (linesOf(o).find((i) => i._payment && i._payment.mode === 'partial_cod') || {})._payment || null;
 
   /** What was charged, adding up line by line. Delivery and coupons are not
       stored as totals: whatever the books do not explain is one or the other. */
@@ -32,7 +37,7 @@
     // Part COD: amount_paise is only the deposit.
     const total = paise(part ? Number(part.full_total) || paid + (Number(part.balance) || 0) : paid || subtotal);
     const seen = new Set(); let coupons = 0;
-    for (const { _coupon: c } of items) {
+    for (const { _coupon: c } of linesOf(o)) {
       const off = paise(c && c.discount), key = c && (c.code || off);
       if (off > 0 && !seen.has(key)) { seen.add(key); coupons += off; }
     }

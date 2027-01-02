@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-<script src="/admin/refresh.js?v=1" data-revision="5"></script>
+<script src="/admin/refresh.js?v=1" data-revision="6"></script>
 <script>
   // Phones get the mobile admin (/admin/m/). "Desktop view" there links back
   // with ?desktop=1, which keeps this tab on the desktop admin until it closes.
@@ -943,7 +943,7 @@ html[data-theme="dark"] .region-btn.active .region-count{background:rgba(0,0,0,.
 <link rel="stylesheet" href="/admin/payment-info.css?v=1">
 <link rel="stylesheet" href="/admin/ticket-guide.css?v=1">
 <script src="/admin/ticket-guide.js?v=1" defer></script>
-<script src="/admin/workspace.js?v=5" defer></script>
+<script src="/admin/workspace.js?v=6" defer></script>
 <script src="/admin/image-viewer.js?v=1" defer></script>
 <script>
 (function () {
@@ -19285,13 +19285,15 @@ async function cancelReplacementWithRefund(rowId) {
 // ── Split shipment (admin-split-order.js) ─────────────────────────────────
 // Ship the books in stock now and the rest later: each new parcel is its own
 // order <original>-S2, -S3 ... The original keeps the payment (a COD parcel
-// still collects the whole amount); the new parcels collect nothing.
+// still collects the whole amount); the new parcels collect nothing. A new
+// parcel can wait for its books (wait): no courier books it before that.
 function splitInfo(o) {
   const items = Array.isArray(o && o.cart_items) ? o.cart_items : [];
   const m = (items[0] && items[0]._split) || {};
   const child = String((o && o.source) || '') === 'split' || !!m.of;
-  return { child, of: child ? String(m.of || '') : '', n: Number(m.n) || 0, children: !child && Array.isArray(m.children) ? m.children.map(String) : [], awb: m.parent_awb || '' };
+  return { child, of: child ? String(m.of || '') : '', n: Number(m.n) || 0, children: !child && Array.isArray(m.children) ? m.children.map(String) : [], awb: m.parent_awb || '', wait: child ? String(m.wait || '') : '' };
 }
+const splitDay = (iso) => new Date(iso + 'T00:00:00Z').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 function splitEligible(o) {
   if (!o) return false;
   const st = String(o.status || '').toLowerCase();
@@ -19300,13 +19302,21 @@ function splitEligible(o) {
   if (units < 2 || splitInfo(o).child) return false;
   if (o.source === 'replacement' || st === 'replacement_pending' || /^IC-R-/i.test(String(o.razorpay_order_id || '')) || items.some(i => i && i._replacement)) return false;
   if (['paid', 'confirmed', 'cod_pending', 'partial_cod_pending'].includes(st)) return true;
-  return ['shipped', 'pickup_scheduled', 'processing'].includes(st) && !!String(o.tracking_id || '').trim() && !o.shipment_moved_at && !o.delivered_at;
+  return ['shipped', 'pickup_scheduled', 'processing'].includes(st) && !!String(o.tracking_id || '').trim() && !o.delivered_at;
 }
 function splitBadgeHtml(o) {
   const s = splitInfo(o);
-  const style = 'display:inline-flex;align-items:center;gap:0.32rem;margin-top:4px;padding:2px 8px;font-size:0.55rem;letter-spacing:0.14em;text-transform:uppercase;background:rgba(190,140,255,0.1);border:1px solid rgba(190,140,255,0.45);color:#be8cff;font-weight:600;';
-  const link = (id) => `<a href="#" onclick="event.preventDefault(); searchOrders('${esc(id)}')" style="color:#be8cff;text-decoration:underline;">${esc(id)}</a>`;
-  if (s.child) return `<div title="Split shipment: books from ${esc(s.of)} sent as a separate parcel. Prepaid, nothing to collect — the money is on ${esc(s.of)}." style="${style}">✂️ Parcel ${s.n || ''} of ${s.of ? link(s.of) : 'another order'}</div>`;
+  const style = 'display:inline-flex;align-items:center;gap:0.32rem;margin-top:4px;padding:2px 8px;font-size:0.55rem;letter-spacing:0.14em;text-transform:uppercase;background:rgba(190,140,255,0.1);border:1px solid rgba(190,140,255,0.45);color:inherit;font-weight:600;';
+  const link = (id) => `<a href="#" onclick="event.preventDefault(); searchOrders('${esc(id)}')" style="color:inherit;text-decoration:underline;">${esc(id)}</a>`;
+  if (s.child) {
+    const open = orderIsUnshipped(o), id = esc(o.razorpay_order_id || o.id);
+    const act = (label, how, tip) => `<button onclick="setSplitWait('${id}','${how}',this)" title="${tip}" style="margin:4px 6px 0 0;background:none;border:1px solid rgba(190,140,255,.45);color:inherit;padding:0.25rem 0.6rem;font-size:0.62rem;cursor:pointer;font-family:'Manrope',sans-serif;">${label}</button>`;
+    return `<div title="Split shipment: books from ${esc(s.of)} sent as a separate parcel. Prepaid, nothing to collect — the money is on ${esc(s.of)}." style="${style}">✂️ Parcel ${s.n || ''} of ${s.of ? link(s.of) : 'another order'}</div>`
+      + (!open ? '' : s.wait
+        ? `<div style="margin-top:4px;font-size:0.68rem;line-height:1.5;color:var(--orange);">⏳ ${s.wait === 'open' ? 'Waiting for its books' : `Books expected ${splitDay(s.wait)}`}. Not booked yet.</div>`
+          + act('📚 Books are here', 'here', 'All of its books are at the shop: book it like any order') + act('📅 Change day', 'day', 'The day its books are expected now')
+        : act('⏳ Books not here yet', 'day', 'Hold this shipment until its books are at the shop'));
+  }
   if (s.children.length) return `<div title="This order was split: the books still in it ship here, the rest as ${esc(s.children.join(', '))}. This order keeps the whole payment." style="${style}">✂️ Split · ${s.children.map(link).join(' · ')}</div>`;
   return '';
 }
@@ -19315,8 +19325,8 @@ let splitModalState = null;
 function openSplitModal(orderUuid) {
   const o = allOrders.find(x => String(x.id) === String(orderUuid) || String(x.razorpay_order_id) === String(orderUuid));
   if (!o) { alert('Order not found in the current list — refresh and try again.'); return; }
-  if (!splitEligible(o)) { alert('This order cannot be split (it needs two or more books, and must not be picked up yet).'); return; }
-  splitModalState = { order: o, shipments: 1, preview: null };
+  if (!splitEligible(o)) { alert('This order cannot be split (it needs two or more books, and must not be delivered yet).'); return; }
+  splitModalState = { order: o, shipments: 1, preview: null, waits: [], sent: false, notify: true };
   renderSplitModal();
 }
 function splitQtyOf(i) { return Math.max(1, Math.floor(Number(i && (i.qty || i.quantity)) || 1)); }
@@ -19326,6 +19336,8 @@ function renderSplitModal() {
   const items = Array.isArray(o.cart_items) ? o.cart_items : [];
   const displayId = String(o.razorpay_order_id || o.id);
   const prev = [...document.querySelectorAll('.iac-split-q')].reduce((m, el) => { m[el.dataset.k] = el.value; return m; }, {});
+  splitKeepChoices();
+  const gone = !!o.shipment_moved_at;
   document.getElementById('iacSplitModal')?.remove();
   const modal = document.createElement('div');
   modal.id = 'iacSplitModal';
@@ -19359,8 +19371,23 @@ function renderSplitModal() {
       ${rows}
       ${st.shipments < 5 ? `<button onclick="splitModalState.shipments++; splitModalState.preview=null; renderSplitModal()" style="margin-top:.7rem;background:none;border:1px dashed rgba(190,140,255,.5);color:#be8cff;padding:.4rem .8rem;font-size:.58rem;letter-spacing:.14em;text-transform:uppercase;cursor:pointer;font-family:'Manrope',sans-serif;">+ Add another shipment</button>` : ''}
       ${st.shipments > 1 ? `<button onclick="splitModalState.shipments--; splitModalState.preview=null; renderSplitModal()" style="margin:.7rem 0 0 .4rem;background:none;border:1px dashed rgba(160,144,128,.4);color:#a09080;padding:.4rem .8rem;font-size:.58rem;letter-spacing:.14em;text-transform:uppercase;cursor:pointer;font-family:'Manrope',sans-serif;">− Remove last</button>` : ''}
+      ${Array.from({ length: st.shipments }, (_, s) => { const w = st.waits[s] || ''; const day = !!w && w !== 'open'; return `
+      <div style="display:flex;align-items:center;flex-wrap:wrap;gap:.5rem;margin:.7rem 0 0;color:#d8ccb8;font-size:.75rem;">
+        <label for="iacSplitWait${s}">New ${s + 2}: are its books here?</label>
+        <select id="iacSplitWait${s}" class="iac-split-wait" data-s="${s}" onchange="splitWaitChanged(${s})" style="${cell}width:auto;max-width:100%;">
+          <option value=""${w ? '' : ' selected'}>Yes, ship it like any order</option>
+          <option value="day"${day ? ' selected' : ''}>No, they are expected on…</option>
+          <option value="open"${w === 'open' ? ' selected' : ''}>No, and no day is known</option>
+        </select>
+        <input type="date" id="iacSplitDay${s}" aria-label="Day the books of new ${s + 2} are expected" value="${day && w !== 'day' ? esc(w) : ''}" style="${cell}width:auto;color-scheme:dark;${day ? '' : 'display:none;'}"/>
+        <span id="iacSplitHint${s}" style="flex-basis:100%;color:#a09080;font-size:.68rem;">${splitWaitHint(w)}</span>
+      </div>`; }).join('')}
+      ${gone ? `<label style="display:flex;align-items:flex-start;gap:.5rem;margin:.9rem 0 0;color:#e8a030;font-size:.75rem;line-height:1.5;cursor:pointer;">
+        <input type="checkbox" id="iacSplitSent"${st.sent ? ' checked' : ''} style="width:16px;height:16px;margin-top:.1rem;accent-color:#be8cff;cursor:pointer;flex-shrink:0;"/>
+        The courier already has this parcel. I confirm that only the books under “Stays” were in it.
+      </label>` : ''}
       <label style="display:flex;align-items:center;gap:.5rem;margin:.9rem 0 0;color:#a09080;font-size:.75rem;cursor:pointer;">
-        <input type="checkbox" id="iacSplitNotify" checked style="width:16px;height:16px;accent-color:#be8cff;cursor:pointer;"/>
+        <input type="checkbox" id="iacSplitNotify"${st.notify ? ' checked' : ''} style="width:16px;height:16px;accent-color:#be8cff;cursor:pointer;"/>
         Tell the customer (email + WhatsApp) that the order comes in separate parcels
       </label>
       <div id="iacSplitPreview" style="margin-top:.8rem;font-size:.72rem;color:#d8ccb8;line-height:1.6;white-space:pre-wrap;">${st.preview ? esc(st.preview) : ''}</div>
@@ -19374,6 +19401,42 @@ function renderSplitModal() {
   splitModalTotals();
 }
 function closeSplitModal() { document.getElementById('iacSplitModal')?.remove(); splitModalState = null; }
+const splitWaitHint = (w) => !w ? '' : w === 'open' ? 'No courier is booked until you press “Books are here” on it.' : 'Booked by the 9 PM run the evening before that day.';
+function splitWaitChanged(s) {
+  const how = document.getElementById(`iacSplitWait${s}`).value, day = document.getElementById(`iacSplitDay${s}`);
+  day.style.display = how === 'day' ? '' : 'none';
+  if (how === 'day') day.focus();
+  document.getElementById(`iacSplitHint${s}`).textContent = splitWaitHint(how);
+}
+/** What is chosen in the open dialog, kept when it is drawn again. */
+function splitKeepChoices() {
+  const st = splitModalState;
+  if (!st || !document.getElementById('iacSplitModal')) return;
+  st.waits = [...document.querySelectorAll('.iac-split-wait')].map((el) => el.value === 'day' ? document.getElementById(`iacSplitDay${el.dataset.s}`).value || 'day' : el.value);
+  st.sent = !!document.getElementById('iacSplitSent')?.checked;
+  st.notify = !!document.getElementById('iacSplitNotify')?.checked;
+}
+/** On a split shipment: its books are here, or are expected on another day. */
+async function setSplitWait(orderId, how, btn) {
+  let wait = '';
+  if (how === 'here') {
+    if (!confirm(`Are ALL books of ${orderId} at the shop?\n\nIt is then booked like any order, by the next 9 PM run or when you press Ship.`)) return;
+  } else {
+    const typed = prompt(`When do you expect the books of ${orderId}?\n\nType the day as YYYY-MM-DD, or leave it empty if no day is known. No courier is booked before the evening of the day before.`, '');
+    if (typed === null) return;
+    wait = typed.trim() || 'open';
+  }
+  const old = btn.innerHTML;
+  btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>';
+  try {
+    const res = await adminFetch('/.netlify/functions/admin-split-order', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ order_id: orderId, set_wait: wait }) });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(d.error || ('HTTP ' + res.status));
+    alert(`✅ ${d.order}: ${d.note}`);
+    loadOrders();
+  } catch (e) { alert('Not changed: ' + e.message); }
+  btn.disabled = false; btn.innerHTML = old;
+}
 function splitModalTotals() {
   const st = splitModalState; if (!st) return;
   const items = Array.isArray(st.order.cart_items) ? st.order.cart_items : [];
@@ -19397,9 +19460,13 @@ async function submitSplit(btn) {
   const st = splitModalState; if (!st) return;
   const msg = document.getElementById('iacSplitMsg');
   const shipments = splitCollect();
-  const confirmRun = !!st.preview && st.previewKey === JSON.stringify(shipments);
+  splitKeepChoices();
+  const undated = st.waits.indexOf('day');
+  if (undated >= 0) { if (msg) msg.textContent = `Choose the day the books of new ${undated + 2} are expected.`; return; }
+  const key = JSON.stringify([shipments, st.waits, st.sent]);
+  const confirmRun = !!st.preview && st.previewKey === key;
   if (st.preview && !confirmRun) { st.preview = null; }
-  const payload = { order_id: String(st.order.razorpay_order_id || st.order.id), shipments, notify: !!document.getElementById('iacSplitNotify')?.checked, dry_run: !confirmRun };
+  const payload = { order_id: String(st.order.razorpay_order_id || st.order.id), shipments, waits: st.waits, part_sent: st.sent, notify: st.notify, dry_run: !confirmRun };
   const old = btn.innerHTML;
   btn.disabled = true; btn.innerHTML = `<span class="spinner"></span>${confirmRun ? 'Splitting…' : 'Checking…'}`;
   if (msg) msg.textContent = '';
@@ -19413,7 +19480,7 @@ async function submitSplit(btn) {
       + (d.warnings || []).filter(w => !/cash on delivery/.test(w)).map(w => `\n⚠️ ${w}`).join('');
     if (!confirmRun) {
       st.preview = summary + (d.courier_plan ? `\n🚚 ${d.courier_plan}` : '') + `\n\nPress "Confirm split" to do it.`;
-      st.previewKey = JSON.stringify(shipments);
+      st.previewKey = key;
       renderSplitModal();
       return;
     }
@@ -20543,8 +20610,10 @@ function npPushChoice(btn, total, check) {
   // Held orders (pre-order, or extra handling time not over) are NOT ready:
   // the push holds them back. They are counted apart, and the handling ones
   // can be released from here (same "Push anyway" as Book on XpressBees).
+  // A split shipment whose books are not here yet is freed on the order itself.
   const ready = all.filter(o => !o.booked && !o.held);
-  const handling = all.filter(o => !o.booked && o.held && o.held.kind !== 'preorder');
+  const handling = all.filter(o => !o.booked && o.held && o.held.kind === 'handling');
+  const parcels = all.filter(o => !o.booked && o.held && o.held.kind === 'split');
   const preorders = all.filter(o => !o.booked && o.held && o.held.kind === 'preorder');
   const booked = all.filter(o => o.booked);
   const bad = ready.filter(o => o.serviceable === false);
@@ -20576,6 +20645,7 @@ function npPushChoice(btn, total, check) {
          ${c.unknown ? `❔ <b>${c.unknown}</b> could not be checked (no readable pincode or XpressBees did not answer)<br>` : ''}
          ${handling.length ? `⏳ <b>${handling.length}</b> held for extra handling time (not counted above)<br>` : ''}
          ${preorders.length ? `📅 <b>${preorders.length}</b> pre-order${preorders.length === 1 ? '' : 's'} held until release (cannot be pushed)<br>` : ''}
+         ${parcels.length ? `✂️ <b>${parcels.length}</b> split shipment${parcels.length === 1 ? '' : 's'} waiting for books (${parcels.slice(0, 5).map(o => esc(o.order)).join(', ')}${parcels.length > 5 ? '…' : ''}): press “Books are here” on the order when they come<br>` : ''}
          <span style="opacity:.7;font-size:.72rem">${c.pincodes_checked || 0} pincode checks from pickup ${esc(check.origin || '')}. Nothing is booked or charged by this check.</span></p>`;
   const wrap = document.createElement('div');
   wrap.id = 'npPushChoice';
@@ -20672,7 +20742,7 @@ async function runNimbusPanelPush(btn, body) {
     const s = data.summary || {};
     let message = `NimbusPost panel import complete${body.order_ids ? ' (XpressBees-unserviceable only)' : ''}:\n\n✅ Newly pushed: ${s.pushed || 0}\n⏭ Already in NimbusPost: ${s.skipped || 0}\n🚚 Left alone, booked with another courier: ${(s.booked_elsewhere || []).length}\n❌ Failed: ${s.failed || 0}`;
     if (s.booked_elsewhere?.length) message += `\n\nBooked elsewhere (not pushed):\n${s.booked_elsewhere.slice(0, 8).join('\n')}`;
-    if (s.held_preorders?.length) message += `\n\n📅 Held back (pre-order or handling time):\n${s.held_preorders.slice(0, 8).join('\n')}`;
+    if (s.held_preorders?.length) message += `\n\n📅 Held back (pre-order, handling time or books not here yet):\n${s.held_preorders.slice(0, 8).join('\n')}`;
     if (data.errors?.length) message += `\n\nFirst errors:\n${data.errors.slice(0, 5).join('\n')}`;
     message += '\n\nOpen NimbusPost → Orders to assign couriers and generate AWBs.';
     alert(message);
@@ -21628,6 +21698,7 @@ const XBB_HOLD_TEXT = {
   cancel_requested: 'Customer asked to cancel',
   preorder: 'Pre-order: publish date has not arrived',
   handling: 'Extra handling time: handover date has not arrived',
+  split: 'Split shipment: its books are not here yet (press "Books are here" on the order when they come)',
   status: 'No longer waiting to ship',
   has_awb: 'Already has an AWB',
   missing: 'Order not found',
@@ -22047,7 +22118,9 @@ async function npPushOrderToPanel(orderId, btn, forceElsewhere = false) {
 
     const s = data.summary || {};
     if (s.held_preorders?.length) {
-      alert(`📅 ${s.held_preorders[0]}\n\n` + (/handling time/.test(s.held_preorders[0])
+      alert(`📅 ${s.held_preorders[0]}\n\n` + (/split shipment/.test(s.held_preorders[0])
+        ? 'When all of its books have arrived, press "📚 Books are here" on this order, then push again.'
+        : /handling time/.test(s.held_preorders[0])
         ? 'If the book is ready sooner, clear its Handling days in the product editor, then push again.'
         : 'If the book has arrived early, change its Published date to today, then push again.'));
       return;
@@ -23512,7 +23585,7 @@ const STAFF_BUTTONS = {
   cod_block: ['codBlockOrder'],
   refund_notice: ['sendRefundNotice'],
   print_labels: ['downloadCourierLabels', 'pickupPendingReportPdf'],
-  book_couriers: ['xbShipOrder', 'npShipOrder', 'reassignAwb', 'openSplitModal'],
+  book_couriers: ['xbShipOrder', 'npShipOrder', 'reassignAwb', 'openSplitModal', 'setSplitWait'],
   add_books: ['cloneSelectedProduct', 'duplicateSelectedProduct'],
 };
 // No box opens these, so an employee never sees them (the server refuses them too).
@@ -27447,7 +27520,7 @@ function invOpenEditor(slug) {
 }
 </script>
 <script src="/admin/payment-info.js?v=2"></script>
-<script src="/js/invoice.js?v=1"></script>
+<script src="/js/invoice.js?v=2"></script>
 <script src="/admin/refund-log.js?v=1"></script>
 <script src="/admin/payment-links.js?v=2"></script>
 <script src="/admin/order-panel.js?v=12"></script>

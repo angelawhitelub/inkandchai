@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { holdFromReleases, preorderChecker, splitHeld, recentPreorder } = require('./preorder-hold');
+const { holdFromReleases, holdFromSplit, preorderChecker, splitHeld, recentPreorder } = require('./preorder-hold');
 
 const NOW = Date.parse('2026-11-06T06:00:00Z');
 const order = (...cart_items) => ({ id: 'u1', razorpay_order_id: 'IC-1', cart_items });
@@ -129,4 +129,46 @@ test('preorderChecker also holds for handling time, read once', async () => {
   assert.equal(hold.kind, 'handling');
   assert.equal(hold.release, '2026-11-15');
   assert.equal(check({ created_at: '2026-11-11T14:42:00Z', cart_items: [{ slug: 'verity' }] }), null);
+});
+
+// Owner, 2 Jan 2027: books of a split order that are still to come.
+const parcel = (split, over = {}) => ({ id: 'u2', razorpay_order_id: 'IC-1-S2', source: 'split', created_at: '2027-01-02T17:00:00Z',
+  cart_items: [{ slug: 'verity', title: 'Verity', _split: { of: 'IC-1', n: 2, ...split } }, { slug: 'dune', title: 'Dune' }], ...over });
+
+test('a split shipment waits for its books: free from the day before they are expected, in IST', () => {
+  const o = parcel({ wait: '2027-01-05' });
+  const hold = holdFromSplit(o, Date.parse('2027-01-03T18:29:00Z'));             // 3 Jan, 23:59 IST
+  assert.equal(hold.kind, 'split');
+  assert.equal(hold.release, null, 'not a day anybody promised the customer');
+  assert.deepEqual(hold.titles, ['Verity', 'Dune']);
+  assert.match(hold.reason, /expected on 5 Jan 2027.*before 4 Jan 2027/);
+  assert.equal(holdFromSplit(o, Date.parse('2027-01-03T18:31:00Z')), null);      // 4 Jan, 00:01 IST
+});
+
+test('with no day known it waits until the owner says the books are here', () => {
+  assert.match(holdFromSplit(parcel({ wait: 'open' }), Date.parse('2030-01-01T00:00:00Z')).reason, /not here yet/);
+  assert.equal(holdFromSplit(parcel({ ready_at: '2027-01-06T05:00:00Z' })), null);
+  assert.equal(holdFromSplit(parcel({})), null, 'a split shipment without a wait ships like any order');
+  assert.equal(holdFromSplit(order({ slug: 'verity', title: 'Verity', _split: { children: ['IC-1-S2'], wait: 'open' } })), null, 'the original never waits');
+});
+
+test('every courier path holds it, the XpressBees feed too, and "Push anyway" does not lift it', async () => {
+  const now = Date.parse('2027-01-03T12:00:00Z');
+  const bad = { from: () => { throw new Error('down'); } };
+  const o = parcel({ wait: 'open' });
+  for (const opts of [{}, { ignoreHandling: true }, { released: new Set(['IC-1-S2']) }]) {
+    const holdFor = await preorderChecker(bad, now, { released: new Set(), ...opts });
+    assert.equal(holdFor(o)?.kind, 'split');
+    assert.equal(holdFor(order({ slug: 'verity', title: 'Verity' })), null);
+  }
+});
+
+test('the nightly run finds a split shipment made long ago once its books are due or here', () => {
+  const now = Date.parse('2027-02-01T15:30:00Z');
+  assert.equal(recentPreorder(parcel({ wait: '2027-02-02' }), now), true);
+  assert.equal(recentPreorder(parcel({ wait: '2027-01-30' }), now), true);
+  assert.equal(recentPreorder(parcel({ ready_at: '2027-01-31T05:00:00Z' }), now), true);
+  for (const s of [{}, { wait: 'open' }, { wait: '2027-01-10' }, { ready_at: '2027-01-10T05:00:00Z' }, { wait: 'open', ready_at: '2027-01-31T05:00:00Z' }]) {
+    assert.equal(recentPreorder(parcel(s), now), false, JSON.stringify(s));
+  }
 });

@@ -26,6 +26,10 @@ test('who can be split', () => {
   assert.match(S.splitRefusal(order({ status: 'shipped' })), /cannot be split/, 'shipped without an AWB');
   assert.equal(S.splitRefusal(order({ status: 'shipped', tracking_id: '1434X' })), '');
   assert.match(S.splitRefusal(order({ status: 'shipped', tracking_id: '1434X', shipment_moved_at: 'x' })), /picked up/);
+  // Owner, 2 Jan 2027: it left with only the books that stay, and he says so.
+  assert.equal(S.splitRefusal(order({ status: 'shipped', tracking_id: '1434X', shipment_moved_at: 'x' }), { partSent: true }), '');
+  assert.match(S.splitRefusal(order({ status: 'shipped', tracking_id: '1434X', shipment_moved_at: 'x', delivered_at: 'y' }), { partSent: true }), /delivered/);
+  assert.match(S.splitRefusal(order({ status: 'cancelled' }), { partSent: true }), /cannot be split/);
   assert.match(S.splitRefusal(order({ status: 'in_transit', tracking_id: '1434X' })), /cannot be split/);
   assert.match(S.splitRefusal(order({ cart_items: [{ title: 'A', qty: 1 }] })), /two or more/);
   assert.match(S.splitRefusal(order({ source: 'replacement' })), /Replacement/);
@@ -43,6 +47,29 @@ test('planSplit moves quantities, keeps book flags, keeps order meta on the orig
   const two = S.planSplit(order(), [[{ index: 0, qty: 1 }], [{ index: 2, qty: 1 }]]);
   assert.deepEqual(two.parentCart.map((l) => [l.title, l.qty]), [['A', 1], ['B', 1]]);
   assert.equal(two.childCarts.length, 2);
+});
+
+test('coupon, gateway and country stay with the paid order although its first book moves; every parcel knows the country', () => {
+  const lines = cart();
+  Object.assign(lines[0], { _coupon: { code: 'SAVE15', discount: 250 }, _gateway: 'cashfree', _ship_country: 'AE', _ship_grams: 900, _base_price: 350 });
+  const { parentCart, childCarts } = S.planSplit(order({ cart_items: lines }), [[{ index: 0, qty: 2 }], [{ index: 1, qty: 1 }]]);
+  assert.deepEqual(parentCart.map((l) => l.title), ['C']);
+  assert.deepEqual(parentCart[0]._coupon, { code: 'SAVE15', discount: 250 });
+  assert.equal(parentCart[0]._gateway, 'cashfree');
+  assert.equal(parentCart[0]._ship_grams, 900);
+  for (const c of childCarts) {
+    assert.equal(c[0]._ship_country, 'AE');
+    for (const k of ['_coupon', '_gateway', '_ship_grams', '_payment']) assert.equal(c[0][k], undefined, k);
+  }
+  assert.equal(childCarts[0][0]._base_price, 350, 'what belongs to the book goes with the book');
+});
+
+test('what a new shipment waits for: a real day, "open", or nothing', () => {
+  const child = (wait) => ({ source: 'split', cart_items: [{ title: 'A', _split: { of: 'IC-1', wait } }] });
+  assert.equal(S.splitWait(child('2027-01-05')), '2027-01-05');
+  assert.equal(S.splitWait(child('OPEN')), 'open');
+  for (const bad of ['2027-02-30', '5 Jan', '', null, undefined, 7]) assert.equal(S.splitWait(child(bad)), '');
+  assert.equal(S.splitWait({ cart_items: [{ _split: { children: ['X'], wait: 'open' } }] }), '', 'the paid order never waits');
 });
 
 test('planSplit refuses bad selections', () => {
@@ -101,6 +128,17 @@ test('customer notice: COD original still collects, new parcels do not', async (
   assert.match(sent.wa, /IC-20261108-WQTZM-S2: A ×2/);
   assert.match(sent.email.html, /2 parcels/);
   assert.match(sent.email.html, /Pay ₹500/);
+});
+
+test('customer notice: the first parcel is on its way, the other waits for its books', async () => {
+  const sent = {};
+  const deps = { sendEmail: async (m) => { sent.html = m.html; }, whatsapp: { sendText: async (to, text) => { sent.wa = text; return { ok: true }; } }, template: '' };
+  const parent = { razorpay_order_id: 'IC-1', status: 'shipped', tracking_id: '14', shipment_moved_at: 'x', razorpay_payment_id: 'pay_1', amount_paise: 50000, customer_name: 'Asha K', customer_email: 'a@x', customer_phone: '9999999999' };
+  await T.notifyCustomer(parent, [{ title: 'C', qty: 1 }], [{ id: 'IC-1-S2', cart: [{ title: 'A', qty: 1 }], waits: true }], deps);
+  assert.match(sent.html, /Already on its way to you\. Already paid/);
+  assert.match(sent.html, /as soon as all of them are here/);
+  assert.match(sent.wa, /IC-1 \(already on its way\): C/);
+  assert.match(sent.wa, /IC-1-S2 \(sent as soon as its books are here\): A/);
 });
 
 test('routing: XpressBees serves -> queue; does not -> NimbusPost push; unknown -> owner', async () => {

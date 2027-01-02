@@ -85,7 +85,7 @@
     const payment = replacement ? 'Replacement' : route?.pending ? 'Awaiting payment'
       : ({cod:'COD', online_paid:route?.gateway || 'Online', partial:route?.gateway ? route.gateway + ' + COD' : 'Partial COD', prepaid_pending:'Awaiting payment', free:'Prepaid'})[orderPayKind(o)];
     const status = hasOpenCancelRequest(o) ? 'cancel_requested' : isDeliveryFailed(o) ? 'delivery_failed' :
-      isInTransit(o) ? 'in_transit' : o.status || 'pending';
+      isInTransit(o) ? 'in_transit' : splitInfo(o).wait && orderIsUnshipped(o) ? 'waiting_for_books' : o.status || 'pending';
     const text = status.replace(/_/g,' ').replace(/^./, c => c.toUpperCase()).replace(/\bcod\b/i, 'COD');
     const chosen = selectedOrderIds.has(key);
     const when = Date.parse(o.created_at);
