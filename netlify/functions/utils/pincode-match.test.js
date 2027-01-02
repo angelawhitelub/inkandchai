@@ -163,6 +163,26 @@ test('no question for a place we deliver under the typed pincode too, nor with o
   assert.equal((await ask2([...at('400083', 3), ...at('400079', 9)])).r.ask, false);
 });
 
+test('a place spelled differently is still found in our deliveries', async () => {
+  const at = (pin, n) => Array.from({ length: n }, (_, i) => `${pin} ${i + 1} House, Hinjewadi, Pune, Maharashtra, ${pin}`);
+  const more = { places: pm.buildPlaces(at('400083', 9)) };
+  const { r } = await ask({ street: 'E 1301, hingewadi ph 2', pincode: '400018' }, { area: 'hingewadi ph 2', verdict: 'same_city', where: 'Mumbai, Maharashtra', pincode: '400083' }, more);
+  assert.equal(r.use, '400083');
+  assert.equal(pm.fromDeliveries('E 1301, hingewadi', '400083', more.places).known, false, 'the free step wants the exact name');
+  // "Sarjapur" looks like "Saraspur", and "Ahmedabad" is everywhere: neither speaks against the question.
+  const list = (street, pin, n) => Array.from({ length: n }, (_, i) => `${pin} ${i + 1} House, ${street}, X, Y, ${pin}`);
+  const other = pm.buildPlaces([...list('Juhapuri', '560035', 20), ...['380001', '380005', '380007', '380015', '380022'].flatMap((p) => list('Ahmedabad', p, 4))]);
+  const j = await ask({ street: '6 Blue Flats, Juhapura Ahmedabad', pincode: '380001' }, { area: 'Juhapura Ahmedabad', verdict: 'same_city', where: 'Ahmedabad, Gujarat', pincode: '380055' }, { places: other });
+  assert.equal(j.r.use, '380055');
+});
+
+test('only a city is named and the AI guesses its head post office: not offered', async () => {
+  const gpo = async (p) => (p === '302001' ? [office('Jaipur G.P.O.', '302001', 'Jaipur', 'Rajasthan')] : PINS[p] || []);
+  const { r } = await ask({ street: '9 Horizon Flats, Jaipur', pincode: '382001' }, { area: 'Jaipur', verdict: 'elsewhere', where: 'Jaipur, Rajasthan', pincode: '302001' }, { officesOf: gpo });
+  assert.equal(r.ask, true);
+  assert.equal(r.use, '');
+});
+
 test('a hospital, a road or a bank named after a place is not in that place', async () => {
   const ai = { area: 'Jaipur', verdict: 'elsewhere', where: 'Jaipur, Rajasthan', pincode: '302017' };
   for (const street of ['5 Jaipur Hospital', 'Shop 4, Jaipur Delhi Highway', 'near Jaipur  Sweets', 'behind Bank of Jaipur', '8 jaipur road, opp Jaipur Hotel']) assert.equal((await ask({ street, pincode: '400018' }, ai)).r.ask, false, street);

@@ -155,14 +155,20 @@ function buildPlaces(addresses, now = Date.now()) {
   return { built_at: new Date(now).toISOString(), n: rows.length, g };
 }
 
-/** The places in a text that our deliveries know: [{ name, seen, pins: [[pincode, count], ...] }], most used first. */
-function ourPlaces(text, places) {
+/** The places in a text that our deliveries know: [{ name, seen, pins: [[pincode, count], ...] }], most used first.
+ *  loose: also spelled a little differently ("Hingewadi"). */
+function ourPlaces(text, places, loose = false) {
   const g = (places && places.g) || {};
-  return phrases(text).filter((name) => Object.prototype.hasOwnProperty.call(g, name)).map((name) => {
+  const like = (p) => { const w = p.split(' '); return Object.keys(g).filter((n) => { const m = n.split(' '); return m.length === w.length && m.every((x, i) => close(x, w[i])); }); };
+  const found = phrases(text).flatMap((p) => (Object.prototype.hasOwnProperty.call(g, p) ? [p] : loose ? like(p) : []));
+  return [...new Set(found)].map((name) => {
     const [n, ...list] = g[name].split(' ');
     return { name, seen: Number(n), words: name.split(' ').length, pins: list.map((x) => { const [p, c] = x.split(':'); return [p, Number(c)]; }) };
   });
 }
+/** The place nearly always delivered under ONE other pincode, or null. */
+const usualOf = (all, pin) => all.map((x) => ({ name: x.name, pin: x.pins[0][0], seen: x.seen, share: x.pins[0][1] / x.seen, words: x.words }))
+  .filter((o) => o.pin !== pin && o.share >= 0.9 && o.seen >= (o.words > 1 ? 5 : 8)).sort((a, b) => b.words - a.words || b.seen - a.seen)[0] || null;
 const times = (place, pin) => (place.pins.find(([p]) => p === pin) || [pin, 0])[1];
 const share = (place, pin) => times(place, pin) / place.seen;
 const SIDE = /^(east|west|north|south|new|old|greater|extension|extn|sector\w+|phase\w+|block\w+)$/;
@@ -179,9 +185,7 @@ const overruled = (x, all, pin) => all.some((y) => y.words > x.words && y.seen >
 function fromDeliveries(street, pin, places) {
   const all = ourPlaces(street, places);
   const known = all.some((x) => times(x, pin) >= 2 && share(x, pin) >= 0.25 && x.pins[0][1] / x.seen >= 0.4 && !overruled(x, all, pin));
-  const others = all.map((x) => ({ name: x.name, pin: x.pins[0][0], seen: x.seen, share: x.pins[0][1] / x.seen, words: x.words }))
-    .filter((o) => o.pin !== pin && o.share >= 0.9 && o.seen >= (o.words > 1 ? 5 : 8)).sort((a, b) => b.words - a.words || b.seen - a.seen);
-  return { known, other: others[0] || null };
+  return { known, other: usualOf(all, pin) };
 }
 
 // ── India Post ──────────────────────────────────────────────────────────────
@@ -372,7 +376,8 @@ async function confirm({ text, pin, offices, places, usual }, ai, deps = {}) {
   const where = String(ai.where || '').trim();
   if (flat(area).length < 3 || !where || !flat(text).includes(flat(area)) || onlyAName(text, area)) return null;
   // We have delivered that place under the typed pincode too: it can be right.
-  const ours = ourPlaces(area, places);
+  // (A city spread over many pincodes says nothing about a part of it.)
+  const ours = ourPlaces(area, places).filter((x) => x.pins[0][1] / x.seen >= 0.3);
   if (ours.some((x) => times(x, pin) >= 2 && share(x, pin) >= 0.05 && !overruled(x, ours, pin))) return null;
   const here = offices && offices[0];
   // The same city or district, whatever the AI calls it.
@@ -393,11 +398,12 @@ async function confirm({ text, pin, offices, places, usual }, ai, deps = {}) {
   const aiFits = !!(byPin && byPin.some((o) => (near ? !!here && sameArea(o, here) : liesIn(o, where))));
 
   // A pincode is offered when two sources agree on it, or when India Post has
-  // one single post office of that locality there.
-  const own = usual || fromDeliveries(area, pin, places).other;
+  // one single post office of that locality there. Never a city's head post
+  // office: for "Jaipur" alone that would be a guess.
+  const own = usual || usualOf(ours, pin) || usualOf(ourPlaces(area, places, true), pin);
   let use = '';
   if (own && (own.pin === aiPin || pins.has(own.pin))) use = own.pin;
-  else if (aiFits && (pins.has(aiPin) || text.includes(aiPin) || byPin.some((o) => names(text, o.n)))) use = aiPin;
+  else if (aiFits && (pins.has(aiPin) || text.includes(aiPin) || byPin.some((o) => isLocal(o) && names(text, o.n)))) use = aiPin;
   else if (pins.size === 1 && !aiFits) use = [...pins][0];
   // In the same city a question is only worth it with a confirmed pincode, and
   // for a place with several (Koramangala) not with one of its smaller ones;

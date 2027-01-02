@@ -140,7 +140,7 @@ CASHFREE_CHECKOUT = "on"
 PAY_OFFER_CARD = "on"
 # Checkout asks "Please check your pincode" when it does not fit the address (owner,
 # 2 Jan 2027; utils/pincode-match). "off" + deploy stops the question.
-PINCODE_CHECK = "off"
+PINCODE_CHECK = "on"
 # Razorpay at checkout, and orders from abroad (paid through Razorpay only). Both on
 # since 31 Dec 2026 (owner). "off" + deploy closes them; abroad also closes without Razorpay.
 RAZORPAY_CHECKOUT = "on"
