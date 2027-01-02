@@ -7,11 +7,10 @@
  * customer's real place is left only in the street line.
  *
  *   1. India Post's list for the typed pincode, or our own delivered orders
- *      (buildPlaces, rebuilt daily by address-ask), know a place in the address
- *      under this pincode -> it fits, nothing is asked. Free; about 3 in 4.
- *   2. Nothing in the address matches the pincode, or our deliveries know the
- *      place under ONE other pincode of the same district -> the AI says which
- *      place the address names and where that is.
+ *      (buildPlaces, rebuilt daily by address-ask), know a locality in the
+ *      address under this pincode -> it fits, nothing is asked. Free. The city
+ *      alone ("Ahmedabad G.P.O.") settles nothing.
+ *   2. Otherwise the AI says which place the address names and where that is.
  *   3. India Post is asked for that place by name. The customer is only asked
  *      when a source besides the AI agrees, and only a pincode that source
  *      gives is offered. (Our deliveries alone were wrong every second time:
@@ -80,6 +79,13 @@ const GENERIC = new Set((
   + 'collectorate jail water tank tanki well tree power electric electricity board substation telephone exchange godown warehouse mill mills '
   + 'rice flour oil gas agency bharat hindustan reliance jio big super supermarket mart kirana provision dairy milk booth vegetable sabzi mandi '
   + 'fish meat tea stall juice pg for girls boys gents ladies men women with and the no rural urban dehat'
+).split(' '));
+// People and gods whose names streets and colonies carry all over India.
+const COMMON = new Set((
+  'gandhi mahatma nehru jawahar shivaji ambedkar subhash netaji indira rajiv sanjay patel sardar azad shastri tilak bose tagore rabindra '
+  + 'vivekananda bhagat singh maharana pratap laxmi lakshmi saraswati durga shiva hanuman ganesh krishna rama sita radha gopal mahavir buddha guru '
+  + 'nanak gobind arjun ashok ashoka vijay vikas shanti prem anand jyoti adarsh model civil lines cantt cantonment sadar kutchery bahadur janta '
+  + 'ekta surya chandra kamla moti pratap laxman hindu muslim islamia'
 ).split(' '));
 const SPLIT = /^(sector|phase|ward|block)\d/;
 /** Does the phrase hold at least one word that can name a place? */
@@ -255,11 +261,16 @@ function names(text, place) {
   const need = c.split(' ').filter((w) => w.length > 3 && !GENERIC.has(w));
   return need.length > 0 && need.every((n) => ws.some((w) => close(w, n)));
 }
+/** Is the office named after a locality, not after its city ("Ahmedabad G.P.O.") or a name found everywhere ("Gandhi Road")? */
+function isLocal(o) {
+  const city = new Set(canon(`${o.d} ${o.s}`).split(' '));
+  return officeName(o.n).split(' ').some((w) => w.length > 3 && !GENERIC.has(w) && !COMMON.has(w) && !SPLIT.test(w) && !city.has(w));
+}
 /** 'office' | 'district' | '' : what in the address India Post lists for this pincode. */
 function fromIndiaPost(text, offices) {
   const list = offices || [];
-  if (list.some((o) => names(text, o.n))) return 'office';
-  return list.some((o) => (o.b && names(text, o.b)) || names(text, o.d)) ? 'district' : '';
+  if (list.some((o) => isLocal(o) && names(text, o.n))) return 'office';
+  return list.some((o) => names(text, o.n) || (o.b && names(text, o.b)) || names(text, o.d)) ? 'district' : '';
 }
 
 // ── The AI: which place does the address name, and where is it? ─────────────
@@ -289,6 +300,7 @@ const SCHEMA = {
 /** Phone numbers never leave with the address. */
 const noPhones = (s) => String(s || '').replace(/(?:\+?91[\s-]?|\b0)?[6-9]\d{4}[\s-]?\d{5}\b/g, ' ').replace(/\s{2,}/g, ' ').trim();
 
+/** { area, verdict, where, pincode } or null. */
 async function askAi({ text, pin, offices, usual }, deps = {}) {
   if (deps.ai) return deps.ai({ text, pin, offices, usual });
   const key = process.env.OPENAI_API_KEY;
@@ -311,6 +323,7 @@ async function askAi({ text, pin, offices, usual }, deps = {}) {
     });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) { console.warn('[pincode-match] AI', res.status, String((body.error && body.error.message) || '').slice(0, 160)); return null; }
+    if (deps.usage) deps.usage.push(body.usage);
     return JSON.parse(body.choices[0].message.content);
   } catch (e) { console.warn('[pincode-match] AI', e.name === 'TimeoutError' ? 'too slow' : e.message); return null; }
 }
@@ -350,26 +363,31 @@ async function confirm({ text, pin, offices, places, usual }, ai, deps = {}) {
   const here = offices && offices[0];
   // The same city or district, whatever the AI calls it.
   const near = ai.verdict === 'same_city' || !!(here && (liesIn(here, where) || (metro(where) >= 0 && metro(where) === metro(here.d))));
+  // "Jaipur Road, Ajmer" with a pincode of Ajmer.
+  if (!near && here && names(text, here.d)) return null;
 
   const aiPin = /^[1-9]\d{5}$/.test(ai.pincode) && ai.pincode !== pin ? ai.pincode : '';
   const short = norm(area).replace(DIRECTION, ' ').replace(/\s+/g, ' ').trim();
-  const asks = [...new Set([norm(area), short])].filter((q) => q.length >= 4 && placey(q));
+  const asks = [...new Set([norm(area), short, canon(short)])].filter((q) => q.length >= 4 && placey(q));
   const [byPin, ...byName] = await Promise.all([aiPin ? officesOf(aiPin, deps) : null, ...asks.map((q) => officesNamed(q, deps))]);
   const named = byName.flat().filter((o) => o && names(area, o.n));
   // India Post has a place of that name in the typed pincode's own district.
   if (here && named.some((o) => o.p === pin || (!near && sameArea(o, here)))) return null;
   const right = (o) => (near ? !!here && sameArea(o, here) : liesIn(o, where) || (!!aiPin && o.p.slice(0, 3) === aiPin.slice(0, 3)));
-  const pins = new Set(named.filter(right).map((o) => o.p));
+  const there = named.filter(right);
+  const pins = new Set(there.filter(isLocal).map((o) => o.p));
   const aiFits = !!(byPin && byPin.some((o) => (near ? !!here && sameArea(o, here) : liesIn(o, where))));
 
+  // A pincode is offered when two sources agree on it, or when India Post has
+  // one single post office of that locality there.
   const own = usual || fromDeliveries(area, pin, places).other;
   let use = '';
-  if (own && (own.pin === aiPin || pins.has(own.pin) || (!aiPin && !pins.size))) use = own.pin;
-  else if (aiFits && (pins.has(aiPin) || byPin.some((o) => names(text, o.n)))) use = aiPin;
+  if (own && (own.pin === aiPin || pins.has(own.pin))) use = own.pin;
+  else if (aiFits && (pins.has(aiPin) || text.includes(aiPin) || byPin.some((o) => names(text, o.n)))) use = aiPin;
   else if (pins.size === 1 && !aiFits) use = [...pins][0];
   // In the same city a question is only worth it with a confirmed pincode;
   // elsewhere, something besides the AI must put the place there.
-  if (!use && (near || (!pins.size && !aiFits))) return null;
+  if (!use && (near || (!there.length && !aiFits))) return null;
   return { kind: near ? 'same_city' : 'elsewhere', area, where, use };
 }
 
@@ -385,8 +403,7 @@ const question = async (q, pin, offices, deps) => ({
  * area, typed, typed_place, where, use, use_place }. Never throws.
  *   deps.allow: asked before the AI is (the per-visitor limit)
  *   deps.ai / officesOf / officesNamed / places / store: for tests
- *   deps.fresh: owner's test, no stored answers; deps.noAi: only the free parts;
- *   deps.deep: the AI also when the address names the right district
+ *   deps.fresh: owner's test, no stored answers; deps.noAi: only the free parts
  *   deps.trace: also say what each source said
  */
 async function checkPincode({ street, city, state, pincode } = {}, deps = {}) {
@@ -416,8 +433,7 @@ async function checkPincode({ street, city, state, pincode } = {}, deps = {}) {
     if (deps.trace) Object.assign(trace, { post, ours });
     if (post === 'office' || ours.known) return no(post === 'office' ? 'India Post lists the place' : 'delivered there before');
     const usual = ours.other && ours.other.pin.slice(0, 3) === pin.slice(0, 3) ? ours.other : null;
-    if (!usual && !deps.deep && (post || ours.region)) return no('right district');
-    if (deps.noAi) return no('needs the AI');
+    if (deps.noAi) return no(post ? 'needs the AI, right district' : 'needs the AI');
     if (!deps.fresh && !(await takeAi(deps))) return no('AI limit');
     const ai = await askAi({ text, pin, offices, usual }, deps);
     if (deps.trace) trace.ai = ai;

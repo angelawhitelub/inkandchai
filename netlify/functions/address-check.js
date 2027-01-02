@@ -11,8 +11,7 @@
  * POST { id, chose: 'use'|'change'|'keep' }   what the customer answered
  * GET  ?report=30            (owner)          questions asked, and the answers
  * POST { test: [address, ...] } (owner)       up to 25 addresses, every source
- *                                             shown; works while it is off.
- *                                             deep: 1 = the AI sees more of them
+ *                                             shown; works while it is off
  *
  * hint: Google Maps cannot match the address ("Add your house / flat number"),
  * shown with "Edit address" / "Use as entered".
@@ -110,12 +109,13 @@ async function handle(event, deps = {}) {
     const block = (deps.requireAdmin || require('./utils/admin-auth').requireAdmin)(event, CORS);
     if (block) return block;
     if (q.report) return reply(await report(Math.min(120, Math.max(1, Number(q.report) || 30)), deps));
+    const usage = [];
     const out = await Promise.all(body.test.slice(0, 25).map(async (a) => {
       const t = Date.now();
-      const r = await (deps.checkPincode || checkPincode)(parts(a) || {}, { fresh: true, trace: true, deep: !!body.deep });
+      const r = await (deps.checkPincode || checkPincode)(parts(a) || {}, { fresh: true, trace: true, model: body.model, usage });
       return { ...r, ms: Date.now() - t };
     }));
-    return reply({ on: process.env.PINCODE_CHECK === 'on', out });
+    return reply({ on: process.env.PINCODE_CHECK === 'on', out, usage });
   }
   if (event.httpMethod !== 'POST') return { statusCode: 405, headers: CORS, body: 'Method Not Allowed' };
   if (body.chose) {

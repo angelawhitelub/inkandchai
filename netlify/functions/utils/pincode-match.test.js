@@ -46,9 +46,27 @@ test('a place India Post lists for the pincode fits, and the AI is not needed', 
   assert.equal(deps.asked, 0);
   // One letter off, and old or new city names, are still the same place.
   assert.equal((await ask({ street: 'B 4, Juhapora', pincode: '380055' })).deps.asked, 0);
-  assert.equal((await ask({ street: '9 Rose Villa, MG Road, Bengaluru', pincode: '560001' })).deps.asked, 0);
-  assert.equal((await ask({ street: 'Flat 7, Greater Noida', pincode: '201301' })).deps.asked, 0);
-  assert.equal((await ask({ street: 'Plot 3, Hyderabad', pincode: '500032' })).deps.asked, 0);
+  assert.equal((await ask({ street: 'Plot 3, Gachibowli, Hyderabad', pincode: '500032' })).deps.asked, 0);
+  assert.equal(pm.names('Flat 7, Greater Noida', 'Gautam Buddha Nagar'), true);
+  assert.equal(pm.names('9 Rose Villa, Bengaluru', 'Bangalore'), true);
+});
+
+test('the city alone, or a name found everywhere, settles nothing: the AI is asked', async () => {
+  // "Gandhi Road(Ahmedabad)" and "Bangalore G.P.O." are post offices of these pincodes.
+  assert.equal((await ask({ street: '5 Blue Chawl, Gandhi Chowk, Ahmedabad', pincode: '380001' })).deps.asked, 1);
+  assert.equal((await ask({ street: '9 Rose Villa, MG Road, Bengaluru', pincode: '560001' })).deps.asked, 1);
+});
+
+test('a road named after another city', async () => {
+  const q = { street: '12 Jaipur Road, Ahmedabad', pincode: '380001' };
+  assert.equal((await ask(q, { area: 'Jaipur', verdict: 'elsewhere', where: 'Jaipur, Rajasthan', pincode: '302017' })).r.ask, false);
+});
+
+test('only a city is named: the question comes without a pincode to take', async () => {
+  const officesHere = async (q) => (q === 'gandhi nagar' || q === 'jaipur' ? [office('Jaipur G.P.O.', '302001', 'Jaipur', 'Rajasthan')] : []);
+  const { r } = await ask({ street: '9 Rose Villa, Jaipur', pincode: '382001' }, { area: 'Jaipur', verdict: 'elsewhere', where: 'Jaipur, Rajasthan', pincode: '' }, { officesNamed: officesHere });
+  assert.equal(r.ask, true);
+  assert.equal(r.use, '');
 });
 
 test('the other side of the railway line is another place', async () => {
