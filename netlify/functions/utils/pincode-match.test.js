@@ -161,6 +161,11 @@ test('no question for a place we deliver under the typed pincode too, nor with o
   assert.equal((await ask2([...at('400083', 18), ...at('400018', 1)])).r.use, '400083');
   assert.equal((await ask2([...at('400083', 18), ...at('400018', 2)])).r.ask, false);
   assert.equal((await ask2([...at('400083', 3), ...at('400079', 9)])).r.ask, false);
+  // 380001 is what people in Ahmedabad type who do not know theirs: a few such parcels prove nothing.
+  const main = (n) => pm.buildPlaces([...Array.from({ length: 12 }, (_, i) => `${i + 1} House, Juhapura, Ahmedabad, Gujarat, 380055`), ...Array.from({ length: n }, (_, i) => `${i + 50} House, Juhapura, Ahmedabad, Gujarat, 380001`)]);
+  const j = (n) => ask({ street: '6 Blue Flats, Juhapura', pincode: '380001' }, { area: 'Juhapura', verdict: 'same_city', where: 'Ahmedabad, Gujarat', pincode: '380055' }, { places: main(n) });
+  assert.equal((await j(2)).r.use, '380055');
+  assert.equal((await j(6)).r.ask, false);
 });
 
 test('a place spelled differently is still found in our deliveries', async () => {

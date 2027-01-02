@@ -2554,7 +2554,7 @@ function codConfirmChoice(opts = {}) {
 // order is placed.
 let _addrAccepted = '';
 const _addrChecks = new Map();   // address|pincode -> promise of the answer
-const ADDR_WAIT_MS = 3500;
+const ADDR_WAIT_MS = 4000;
 function addrSig(addr) { return (addr.address || '') + '|' + (addr.pincode || ''); }
 function askAddressCheck(addr) {
   const sig = addrSig(addr);

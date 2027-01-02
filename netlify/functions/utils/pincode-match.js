@@ -376,9 +376,11 @@ async function confirm({ text, pin, offices, places, usual }, ai, deps = {}) {
   const where = String(ai.where || '').trim();
   if (flat(area).length < 3 || !where || !flat(text).includes(flat(area)) || onlyAName(text, area)) return null;
   // We have delivered that place under the typed pincode too: it can be right.
-  // (A city spread over many pincodes says nothing about a part of it.)
+  // (A city spread over many pincodes says nothing about a part of it, and a
+  // city's first pincode, 380001, is what people type who do not know theirs.)
   const ours = ourPlaces(area, places).filter((x) => x.pins[0][1] / x.seen >= 0.3);
-  if (ours.some((x) => times(x, pin) >= 2 && share(x, pin) >= 0.05 && !overruled(x, ours, pin))) return null;
+  const enough = pin.endsWith('001') ? 0.25 : 0.05;
+  if (ours.some((x) => times(x, pin) >= 2 && share(x, pin) >= enough && !overruled(x, ours, pin))) return null;
   const here = offices && offices[0];
   // The same city or district, whatever the AI calls it.
   const near = ai.verdict === 'same_city' || !!(here && (liesIn(here, where) || (metro(where) >= 0 && metro(where) === metro(here.d))));
