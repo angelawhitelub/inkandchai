@@ -141,6 +141,34 @@ test('our deliveries: a known place settles it, and never decides alone', async 
   assert.equal(wide.g['hanuman tekdi'], undefined);
 });
 
+test('our deliveries: a city spread over many pincodes proves nothing, nor "Borivali" where "Borivali West" is known', () => {
+  const at = (street, pin, n) => Array.from({ length: n }, (_, i) => `${pin} ${i + 1} House, ${street}, X, Y, ${pin}`);
+  const indore = pm.buildPlaces(['452001', '452005', '452007', '452010', '452016'].flatMap((p) => at('Indore', p, 4)));
+  assert.equal(pm.fromDeliveries('3 Star Tower, Indore', '452001', indore).known, false);
+  const b = pm.buildPlaces([...at('Borivali West', '400092', 9), ...at('Borivali East', '400066', 9), ...at('Kurla Kamani', '400070', 8), ...at('Kurla Kamani', '400001', 1)]);
+  assert.equal(pm.fromDeliveries('3 Star Tower, Borivali West', '400066', b).known, false);
+  assert.equal(pm.fromDeliveries('3 Star Tower, Borivali East', '400066', b).known, true);
+  assert.equal(pm.fromDeliveries('3 Star Tower, Borivali', '400066', b).known, true);
+  // one parcel that arrived with a wrong pincode is no proof
+  assert.equal(pm.fromDeliveries('3 Star Tower, Kurla Kamani', '400001', b).known, false);
+});
+
+test('no question for a place we deliver under the typed pincode too, nor with one of its smaller pincodes', async () => {
+  const at = (pin, n) => Array.from({ length: n }, (_, i) => `${pin} ${i + 1} House, Tagore Chowk, Vikhroli East, Mumbai, Maharashtra, ${pin}`);
+  const q = { street: '3 Star Tower, Vikhroli East', city: 'Mumbai', state: 'Maharashtra', pincode: '400018' };
+  const ai = { area: 'Vikhroli East', verdict: 'same_city', where: 'Mumbai, Maharashtra', pincode: '400083' };
+  const ask2 = (list) => ask(q, ai, { places: pm.buildPlaces(list) });
+  assert.equal((await ask2([...at('400083', 18), ...at('400018', 1)])).r.use, '400083');
+  assert.equal((await ask2([...at('400083', 18), ...at('400018', 2)])).r.ask, false);
+  assert.equal((await ask2([...at('400083', 3), ...at('400079', 9)])).r.ask, false);
+});
+
+test('a hospital, a road or a bank named after a place is not in that place', async () => {
+  const ai = { area: 'Jaipur', verdict: 'elsewhere', where: 'Jaipur, Rajasthan', pincode: '302017' };
+  for (const street of ['5 Jaipur Hospital', 'Shop 4, Jaipur Delhi Highway', 'near Jaipur  Sweets', 'behind Bank of Jaipur', '8 jaipur road, opp Jaipur Hotel']) assert.equal((await ask({ street, pincode: '400018' }, ai)).r.ask, false, street);
+  for (const street of ['5 Lake View, Jaipur', 'Jaipur Hospital, Jaipur']) assert.equal((await ask({ street, pincode: '400018' }, ai)).r.ask, true, street);
+});
+
 test('answers are kept without the address; the limits and failures mean no question', async () => {
   const q = { street: 'A 14, Malviya Nagar, 9876543210', city: 'Gandhi Nagar', state: 'Gujarat', pincode: '382001' };
   const ai = { area: 'Malviya Nagar', verdict: 'elsewhere', where: 'Jaipur, Rajasthan', pincode: '302017' };

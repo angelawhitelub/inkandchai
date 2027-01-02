@@ -155,33 +155,33 @@ function buildPlaces(addresses, now = Date.now()) {
   return { built_at: new Date(now).toISOString(), n: rows.length, g };
 }
 
+/** The places in a text that our deliveries know: [{ name, seen, pins: [[pincode, count], ...] }], most used first. */
+function ourPlaces(text, places) {
+  const g = (places && places.g) || {};
+  return phrases(text).filter((name) => Object.prototype.hasOwnProperty.call(g, name)).map((name) => {
+    const [n, ...list] = g[name].split(' ');
+    return { name, seen: Number(n), words: name.split(' ').length, pins: list.map((x) => { const [p, c] = x.split(':'); return [p, Number(c)]; }) };
+  });
+}
+const times = (place, pin) => (place.pins.find(([p]) => p === pin) || [pin, 0])[1];
+const share = (place, pin) => times(place, pin) / place.seen;
+const SIDE = /^(east|west|north|south|new|old|greater|extension|extn|sector\w+|phase\w+|block\w+)$/;
+/** "Borivali" says nothing about 400066 where "Borivali West" is known and never went there. */
+const overruled = (x, all, pin) => all.some((y) => y.words > x.words && y.seen >= 5 && !times(y, pin) && ` ${y.name} `.includes(` ${x.name} `)
+  && y.name.split(' ').some((w) => SIDE.test(w) && !x.name.split(' ').includes(w)));
+
 /**
  * What our deliveries say about a street line and a pincode:
- *   known  a place in it has been delivered under this pincode
- *   region a place in it has been delivered in this pincode's region (first 3 digits)
- *   other  the place (nearly) always delivered under ONE other pincode
+ *   known  a locality in it is regularly delivered under this pincode. A city
+ *          ("Indore") is spread over many pincodes and proves nothing.
+ *   other  the place nearly always delivered under ONE other pincode
  */
 function fromDeliveries(street, pin, places) {
-  const out = { known: false, region: false, other: null };
-  const g = places && places.g;
-  if (!g) return out;
-  const reg = pin.slice(0, 3);
-  const others = [];
-  for (const name of phrases(street)) {
-    const v = Object.prototype.hasOwnProperty.call(g, name) ? g[name] : '';
-    if (!v) continue;
-    const [n, ...list] = v.split(' ');
-    const seen = Number(n);
-    let mine = 0; let inReg = 0;
-    const counts = list.map((x) => { const [p, c] = x.split(':'); if (p === pin) mine = Number(c); if (p.startsWith(reg)) inReg += Number(c); return [p, Number(c)]; });
-    if (mine && (mine / seen >= 0.15 || mine >= 3)) out.known = true;
-    if (inReg && (inReg / seen >= 0.15 || inReg >= 3)) out.region = true;
-    const [top, c] = counts[0];
-    if (!mine && top !== pin) others.push({ name, pin: top, seen, share: c / seen, words: name.split(' ').length });
-  }
-  others.sort((a, b) => b.words - a.words || b.seen - a.seen);
-  out.other = others.find((o) => o.share >= 0.9 && o.seen >= (o.words > 1 ? 5 : 8)) || null;
-  return out;
+  const all = ourPlaces(street, places);
+  const known = all.some((x) => times(x, pin) >= 2 && share(x, pin) >= 0.25 && x.pins[0][1] / x.seen >= 0.4 && !overruled(x, all, pin));
+  const others = all.map((x) => ({ name: x.name, pin: x.pins[0][0], seen: x.seen, share: x.pins[0][1] / x.seen, words: x.words }))
+    .filter((o) => o.pin !== pin && o.share >= 0.9 && o.seen >= (o.words > 1 ? 5 : 8)).sort((a, b) => b.words - a.words || b.seen - a.seen);
+  return { known, other: others[0] || null };
 }
 
 // ── India Post ──────────────────────────────────────────────────────────────
@@ -349,6 +349,17 @@ function liesIn(o, where) {
   if (state && o.s && !names(state, o.s) && !names(o.s, state)) return false;
   return names(district, o.d) || names(o.d, district) || !!(o.b && names(district, o.b));
 }
+// "Mudhol Hospital", "Jaipur Road", "Bank of Baroda": what something is called, not where it stands.
+const CALLED = new RegExp(`^[\\s.-]*(?:(?:[a-z]+ )?(?:highway|hwy|expressway)|road|rd|marg|gate|hospital|hosp|nursing|clinic|medicals?|medicos|pharmacy|chemist|bank|atm|hotel|lodge|restaurant|dhaba|biryani|sweets?|bakery|bakers|cafe|stores?|mart|traders|textiles?|garments|fashions?|jewell?ers|opticals?|electronics|tailors?|school|college|university|academy|institute|classes|transport|travels|roadlines|express|house|bhava?n|bhawan)\\b`);
+function onlyAName(text, area) {
+  const t = text.toLowerCase(); const a = area.toLowerCase();
+  let found = 0;
+  for (let i = t.indexOf(a); i >= 0; i = t.indexOf(a, i + 1)) {
+    found += 1;
+    if (!CALLED.test(t.slice(i + a.length)) && !/\b(bank|university) of\s*$/.test(t.slice(0, i))) return false;
+  }
+  return found > 0;
+}
 const sameArea = (a, b) => canon(a.d) === canon(b.d) || (metro(a.d) >= 0 && metro(a.d) === metro(b.d));
 
 /**
@@ -359,7 +370,10 @@ async function confirm({ text, pin, offices, places, usual }, ai, deps = {}) {
   if (!ai || (ai.verdict !== 'elsewhere' && ai.verdict !== 'same_city')) return null;
   const area = String(ai.area || '').trim().slice(0, 60);
   const where = String(ai.where || '').trim();
-  if (flat(area).length < 3 || !where || !flat(text).includes(flat(area))) return null;
+  if (flat(area).length < 3 || !where || !flat(text).includes(flat(area)) || onlyAName(text, area)) return null;
+  // We have delivered that place under the typed pincode too: it can be right.
+  const ours = ourPlaces(area, places);
+  if (ours.some((x) => times(x, pin) >= 2 && share(x, pin) >= 0.05 && !overruled(x, ours, pin))) return null;
   const here = offices && offices[0];
   // The same city or district, whatever the AI calls it.
   const near = ai.verdict === 'same_city' || !!(here && (liesIn(here, where) || (metro(where) >= 0 && metro(where) === metro(here.d))));
@@ -385,8 +399,11 @@ async function confirm({ text, pin, offices, places, usual }, ai, deps = {}) {
   if (own && (own.pin === aiPin || pins.has(own.pin))) use = own.pin;
   else if (aiFits && (pins.has(aiPin) || text.includes(aiPin) || byPin.some((o) => names(text, o.n)))) use = aiPin;
   else if (pins.size === 1 && !aiFits) use = [...pins][0];
-  // In the same city a question is only worth it with a confirmed pincode;
+  // In the same city a question is only worth it with a confirmed pincode, and
+  // for a place with several (Koramangala) not with one of its smaller ones;
   // elsewhere, something besides the AI must put the place there.
+  const spot = ours.filter((x) => x.seen >= 5).sort((a, b) => b.words - a.words || b.seen - a.seen)[0];
+  if (near && use && spot && share(spot, use) < 0.4) use = '';
   if (!use && (near || (!there.length && !aiFits))) return null;
   return { kind: near ? 'same_city' : 'elsewhere', area, where, use };
 }
