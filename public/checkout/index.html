@@ -2108,7 +2108,7 @@ function handlePin(val) {
   }
   msg.textContent = 'Looking up pincode…';
   msg.style.color = '#a09080';
-  _pinTimer = setTimeout(() => pinLookup(val), 500);
+  _pinTimer = setTimeout(() => pinLookup(val), 120);
 }
 /** Fills City and State from the pincode and says under the box where it is. */
 async function lookupPin(val) {

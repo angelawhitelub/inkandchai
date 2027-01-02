@@ -389,8 +389,10 @@ async function confirm({ text, pin, offices, places, usual }, ai, deps = {}) {
 
   const aiPin = /^[1-9]\d{5}$/.test(ai.pincode) && ai.pincode !== pin ? ai.pincode : '';
   const short = norm(area).replace(DIRECTION, ' ').replace(/\s+/g, ' ').trim();
-  const asks = [...new Set([norm(area), short, canon(short)])].filter((q) => q.length >= 4 && placey(q));
   const own = usual || usualOf(ours, pin) || usualOf(ourPlaces(area, places, true), pin);
+  // Our deliveries and the AI agree on the pincode: no need to wait for India Post.
+  const agreed = near && !!own && own.pin === aiPin;
+  const asks = agreed ? [] : [...new Set([norm(area), short, canon(short)])].filter((q) => q.length >= 4 && placey(q));
   const [byPin, , ...byName] = await Promise.all([aiPin ? officesOf(aiPin, deps) : null, own ? officesOf(own.pin, deps) : null, ...asks.map((q) => officesNamed(q, deps))]);
   const named = byName.flat().filter((o) => o && names(area, o.n));
   // India Post has a place of that name in the typed pincode's own district.

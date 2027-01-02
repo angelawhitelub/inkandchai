@@ -135,6 +135,9 @@ test('our deliveries: a known place settles it, and never decides alone', async 
   const two = await ask(q, { area: 'Vikhroli East', verdict: 'same_city', where: 'Mumbai, Maharashtra', pincode: '400083' }, { places });
   assert.equal(two.deps.seen.usual.pin, '400083', 'the AI is told what other parcels had');
   assert.equal(two.r.use, '400083');
+  let named = 0;
+  const quick = await ask(q, { area: 'Vikhroli East', verdict: 'same_city', where: 'Mumbai, Maharashtra', pincode: '400083' }, { places, officesNamed: async () => { named += 1; return []; } });
+  assert.deepEqual([quick.r.use, named], ['400083', 0], 'two sources agree: India Post is not asked as well');
   assert.equal((await ask(q, { area: '', verdict: 'fits', where: '', pincode: '' }, { places })).r.ask, false);
   // A place seen in many regions says nothing.
   const wide = pm.buildPlaces(['110001', '226001', '302001', '400001'].flatMap((p) => at('Hanuman Tekdi', p, 2)));
