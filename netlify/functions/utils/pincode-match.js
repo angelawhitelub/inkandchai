@@ -388,7 +388,8 @@ async function confirm({ text, pin, offices, places, usual }, ai, deps = {}) {
   const aiPin = /^[1-9]\d{5}$/.test(ai.pincode) && ai.pincode !== pin ? ai.pincode : '';
   const short = norm(area).replace(DIRECTION, ' ').replace(/\s+/g, ' ').trim();
   const asks = [...new Set([norm(area), short, canon(short)])].filter((q) => q.length >= 4 && placey(q));
-  const [byPin, ...byName] = await Promise.all([aiPin ? officesOf(aiPin, deps) : null, ...asks.map((q) => officesNamed(q, deps))]);
+  const own = usual || usualOf(ours, pin) || usualOf(ourPlaces(area, places, true), pin);
+  const [byPin, , ...byName] = await Promise.all([aiPin ? officesOf(aiPin, deps) : null, own ? officesOf(own.pin, deps) : null, ...asks.map((q) => officesNamed(q, deps))]);
   const named = byName.flat().filter((o) => o && names(area, o.n));
   // India Post has a place of that name in the typed pincode's own district.
   if (here && named.some((o) => o.p === pin || (!near && sameArea(o, here)))) return null;
@@ -400,7 +401,6 @@ async function confirm({ text, pin, offices, places, usual }, ai, deps = {}) {
   // A pincode is offered when two sources agree on it, or when India Post has
   // one single post office of that locality there. Never a city's head post
   // office: for "Jaipur" alone that would be a guess.
-  const own = usual || usualOf(ours, pin) || usualOf(ourPlaces(area, places, true), pin);
   let use = '';
   if (own && (own.pin === aiPin || pins.has(own.pin))) use = own.pin;
   else if (aiFits && (pins.has(aiPin) || text.includes(aiPin) || byPin.some((o) => isLocal(o) && names(text, o.n)))) use = aiPin;

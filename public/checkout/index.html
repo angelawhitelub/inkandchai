@@ -1951,6 +1951,13 @@ async function saveAbandonedCheckout(status = 'open', orderId = '') {
 
 // ── Pincode → City / State ─────────────────────────────────────────────────
 let _pinTimer = null;
+let _pinLookup = { val: '', job: null };
+/** One lookup per typed pincode; the button waits for it if it is still on its way. */
+function pinLookup(val) {
+  clearTimeout(_pinTimer);
+  if (_pinLookup.val !== val) _pinLookup = { val, job: lookupPin(val) };
+  return _pinLookup.job;
+}
 let _shippingRestrictionBlocked = false;
 let _shippingRestrictionText = '';
 let _shippingRestrictionSeq = 0;
@@ -2088,6 +2095,7 @@ function handlePin(val) {
   const cityCol  = document.querySelector('.ch-city-col');
   const stateCol = document.querySelector('.ch-state-col');
   clearTimeout(_pinTimer);
+  _pinLookup = { val: '', job: null };
   val = val.replace(/\D/g,'');
   clearShippingRestrictionUi();
   checkPinMismatch();
@@ -2100,7 +2108,7 @@ function handlePin(val) {
   }
   msg.textContent = 'Looking up pincode…';
   msg.style.color = '#a09080';
-  _pinTimer = setTimeout(() => lookupPin(val), 500);
+  _pinTimer = setTimeout(() => pinLookup(val), 500);
 }
 /** Fills City and State from the pincode and says under the box where it is. */
 async function lookupPin(val) {
@@ -2541,11 +2549,12 @@ function codConfirmChoice(opts = {}) {
 //   pin   the pincode does not seem to fit the place in the address (owner,
 //         2 Jan 2027): "Use 380055", "400012 is right" or change it by hand;
 //   hint  Google Maps cannot match the address (1 Dec 2026).
-// It starts while the customer is still in the form. Any failure or a slow
-// answer lets the order go ahead unchanged.
+// It starts while the customer is still in the form. Any failure lets the order
+// go ahead unchanged; an answer that comes too late for step 1 is used when the
+// order is placed.
 let _addrAccepted = '';
 const _addrChecks = new Map();   // address|pincode -> promise of the answer
-const ADDR_WAIT_MS = 4500;
+const ADDR_WAIT_MS = 3500;
 function addrSig(addr) { return (addr.address || '') + '|' + (addr.pincode || ''); }
 function askAddressCheck(addr) {
   const sig = addrSig(addr);
@@ -2578,11 +2587,10 @@ function pinKept(id, add) {
 /** "Use 380055": the box, City and State, and the old pincode out of the address line. */
 async function usePincode(q) {
   const set = (id, v) => { const el = document.getElementById(id); if (el && v) el.value = v; };
-  clearTimeout(_pinTimer);
   const [city, state] = String(q.use_place || '').split(', ');
   set('ch-pin', q.use); set('ch-city', city); set('ch-state', state);
   if (addrPins(document.getElementById('ch-addr')?.value).includes(q.typed)) keepBoxPin(q.typed);
-  await lookupPin(q.use);
+  await pinLookup(q.use);
 }
 /** The question. Resolves to 'use', 'keep' or 'change'. */
 function pincodeQuestion(q) {
@@ -2644,7 +2652,7 @@ async function addressLooksOk(addr) {
     pinKept(q.id, true);
   }
   const hint = data && data.checked ? data.hint : null;
-  if (!hint || !hint.message) { _addrAccepted = sig; return true; }
+  if (!hint || !hint.message) { if (data) _addrAccepted = sig; return true; }
   const choice = await new Promise((done) => {
     const wrap = document.createElement('div');
     wrap.setAttribute('role', 'dialog');
@@ -2771,10 +2779,24 @@ async function deliverHere() {
   busy(true);
   try {
     if (!intl) {
+      // City and State come from the pincode. Until 2 Jan 2027 a quick tap sent
+      // 1 order in 100 without them (133 in December).
+      if (!addr.city || !addr.state) {
+        await Promise.race([pinLookup(addr.pincode), new Promise((r) => setTimeout(r, 4000))]);
+        addr = read();
+        if (!addr) return;
+        if (!addr.city) { failField('ch-city', 'Please enter your city.'); return; }
+      }
+      let job = fetchCodGate(addr, 'cod', 5000);   // at the same time as the address check
       const ok = await addressLooksOk(addr);
-      if (ok === 'changed') { addr = read(); if (addr) _addrAccepted = addrSig(addr); }
-      if (!ok || !addr) return;
-      gate = await fetchCodGate(addr, 'cod', 5000);
+      if (!ok) return;
+      if (ok === 'changed') {
+        addr = read();
+        if (!addr) return;
+        _addrAccepted = addrSig(addr);
+        job = fetchCodGate(addr, 'cod', 5000);
+      }
+      gate = await job;
     }
   } finally { busy(false); }
   _codGate = { sig: codGateSig(addr), at: Date.now(), gate };
