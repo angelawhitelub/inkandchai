@@ -97,7 +97,10 @@ input:disabled{background:var(--bg2);color:var(--gold-dim);cursor:not-allowed;}
   input,textarea,select{font-size:16px!important;padding:0.7rem 0.9rem;}
   label{font-size:0.62rem;margin-bottom:0.35rem;}
 }
-.pin-msg{font-size:0.6rem;min-height:1.1em;margin-bottom:0.8rem;letter-spacing:0.04em;}
+:root{--pin-ok:#7fca8f}
+html[data-theme="light"],html.iac-light{--pin-ok:#237a3b}
+/* The place a pincode belongs to: big enough that a wrong one is noticed. */
+.pin-msg{font-size:0.86rem;line-height:1.45;min-height:1.1em;margin-bottom:0.8rem;}
 .divider-label{display:flex;align-items:center;gap:1rem;margin:1.6rem 0 1.4rem;}
 .divider-label span{font-size:0.54rem;letter-spacing:0.28em;text-transform:uppercase;color:var(--gold-dim);white-space:nowrap;}
 .divider-label::before,.divider-label::after{content:'';flex:1;height:1px;background:var(--border);}
@@ -144,16 +147,16 @@ html[data-theme="light"] .btn-partial{background:#f7efe0;border-color:rgba(138,1
 .btn-partial:hover{background:rgba(201,168,76,0.18);border-color:var(--gold);}
 html[data-theme="light"] .btn-partial:hover{background:#f1e3c9;}
 .btn-partial:disabled{opacity:0.72;cursor:not-allowed;}
-#codConfirm{position:fixed;inset:0;z-index:10050;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(0,0,0,.55)}
-#codConfirm .cc-card{position:relative;width:100%;max-width:420px;max-height:calc(100vh - 32px);overflow:auto;background:var(--bg3);color:var(--cream);border:1px solid var(--border);border-radius:18px;padding:22px 20px 18px;box-shadow:0 24px 70px rgba(0,0,0,.35);font-family:'Inter',sans-serif}
-#codConfirm .cc-title{font-size:1.15rem;font-weight:700;margin:0 28px 10px 0;line-height:1.3}
-#codConfirm .cc-lead{font-size:.95rem;line-height:1.55;margin:0 0 12px}
-#codConfirm .cc-points{list-style:none;margin:0 0 16px;padding:0;font-size:.86rem;line-height:1.5;color:var(--cream-dim)}
-#codConfirm .cc-points li{margin:0 0 6px}
-#codConfirm .cc-partial,#codConfirm .cc-cod{display:block;width:100%;min-height:50px;border-radius:999px;font-family:inherit;font-size:.95rem;font-weight:700;cursor:pointer;padding:.7rem 1rem;line-height:1.3}
-#codConfirm .cc-partial{background:var(--gold);color:var(--bg3);border:0;margin-bottom:10px}
-#codConfirm .cc-full{display:flex;flex-direction:column;align-items:center;gap:2px;width:100%;min-height:54px;border-radius:999px;font-family:inherit;font-size:.95rem;font-weight:700;cursor:pointer;padding:.65rem 1rem;line-height:1.3;background:#237a3b;color:#fff;border:0;margin-bottom:10px}
-#codConfirm .cc-full .cc-sub{font-size:.75rem;font-weight:500;opacity:.92}
+:is(#codConfirm,#pinAsk){position:fixed;inset:0;z-index:10050;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(0,0,0,.55)}
+:is(#codConfirm,#pinAsk) .cc-card{position:relative;width:100%;max-width:420px;max-height:calc(100vh - 32px);overflow:auto;background:var(--bg3);color:var(--cream);border:1px solid var(--border);border-radius:18px;padding:22px 20px 18px;box-shadow:0 24px 70px rgba(0,0,0,.35);font-family:'Inter',sans-serif}
+:is(#codConfirm,#pinAsk) .cc-title{font-size:1.15rem;font-weight:700;margin:0 28px 10px 0;line-height:1.3}
+:is(#codConfirm,#pinAsk) .cc-lead{font-size:.95rem;line-height:1.55;margin:0 0 12px}
+:is(#codConfirm,#pinAsk) .cc-points{list-style:none;margin:0 0 16px;padding:0;font-size:.86rem;line-height:1.5;color:var(--cream-dim)}
+:is(#codConfirm,#pinAsk) .cc-points li{margin:0 0 6px}
+:is(#codConfirm,#pinAsk) .cc-partial,:is(#codConfirm,#pinAsk) .cc-cod{display:block;width:100%;min-height:50px;border-radius:999px;font-family:inherit;font-size:.95rem;font-weight:700;cursor:pointer;padding:.7rem 1rem;line-height:1.3}
+:is(#codConfirm,#pinAsk) .cc-partial{background:var(--gold);color:var(--bg3);border:0;margin-bottom:10px}
+:is(#codConfirm,#pinAsk) .cc-full{display:flex;flex-direction:column;align-items:center;gap:2px;width:100%;min-height:54px;border-radius:999px;font-family:inherit;font-size:.95rem;font-weight:700;cursor:pointer;padding:.65rem 1rem;line-height:1.3;background:#237a3b;color:#fff;border:0;margin-bottom:10px}
+:is(#codConfirm,#pinAsk) .cc-full .cc-sub{font-size:.75rem;font-weight:500;opacity:.92}
 .cashback-strip{margin:.55rem 0 .2rem;padding:.6rem .8rem;border-radius:12px;background:rgba(35,122,59,.09);border:1px solid rgba(35,122,59,.3);font-size:.8rem;line-height:1.45;color:var(--cream,#2b2118);text-align:center}
 .cashback-strip strong{color:#237a3b}
 .prepaid-save{margin:.9rem 0 .6rem;text-align:center;line-height:1.4}
@@ -164,9 +167,11 @@ html:not([data-theme="light"]):not(.iac-light) :is(.ship-save,.prepaid-save) str
 .cashback-strip a{color:inherit;text-decoration:underline;white-space:nowrap}
 .my-cashback{margin:.2rem 0 .8rem;padding:.6rem .8rem;border-radius:12px;background:rgba(201,168,76,.1);border:1px dashed rgba(169,130,36,.55);font-size:.8rem;line-height:1.45}
 .my-cashback button{margin-left:.3rem;font:inherit;font-size:.75rem;font-weight:600;padding:.2rem .7rem;border-radius:999px;border:1px solid currentColor;background:transparent;color:inherit;cursor:pointer}
-#codConfirm .cc-partial.cc-second{background:transparent;color:var(--gold);border:1.5px solid var(--gold)}
-#codConfirm .cc-cod{background:transparent;color:var(--cream);border:1.5px solid var(--border);font-weight:600}
-#codConfirm .cc-close{position:absolute;top:10px;right:12px;width:34px;height:34px;border:0;background:transparent;color:var(--cream-dim);font-size:1.5rem;line-height:1;cursor:pointer;border-radius:50%}
+:is(#codConfirm,#pinAsk) .cc-partial.cc-second{background:transparent;color:var(--gold);border:1.5px solid var(--gold)}
+:is(#codConfirm,#pinAsk) .cc-cod{background:transparent;color:var(--cream);border:1.5px solid var(--border);font-weight:600}
+:is(#codConfirm,#pinAsk) .cc-close{position:absolute;top:10px;right:12px;width:34px;height:34px;border:0;background:transparent;color:var(--cream-dim);font-size:1.5rem;line-height:1;cursor:pointer;border-radius:50%}
+#pinAsk .cc-full{display:block}
+#pinAsk .cc-link{display:block;width:100%;min-height:44px;border:0;background:transparent;color:var(--cream-dim);font-family:inherit;font-size:.88rem;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
 .partial-note{font-size:0.58rem;color:var(--cream-dim);letter-spacing:0.04em;line-height:1.6;margin:-0.25rem 0 0.75rem;}
 /* Payment area (30 Oct 2026): real round radios, one type scale for the three
    pay buttons, readable notes in both themes. The #paymentBlock prefix outranks
@@ -2054,6 +2059,7 @@ function ignoreAddrPin(p) {
   checkPinMismatch();
 }
 document.getElementById('ch-addr')?.addEventListener('change', checkPinMismatch);
+['ch-addr', 'ch-city', 'ch-state'].forEach((id) => document.getElementById(id)?.addEventListener('change', () => earlyAddressCheck()));
 
 // Owner, 7 Dec 2026: pick the country from the postcode where its shape is
 // unmistakable. UK and Canadian postcodes mix letters and digits; a US ZIP+4
@@ -2094,10 +2100,18 @@ function handlePin(val) {
   }
   msg.textContent = 'Looking up pincode…';
   msg.style.color = '#a09080';
-  _pinTimer = setTimeout(async () => {
+  _pinTimer = setTimeout(() => lookupPin(val), 500);
+}
+/** Fills City and State from the pincode and says under the box where it is. */
+async function lookupPin(val) {
+    const msg = document.getElementById('pinMsg');
+    const cityCol  = document.querySelector('.ch-city-col');
+    const stateCol = document.querySelector('.ch-state-col');
     try {
       const res  = await fetch(`/.netlify/functions/pincode-lookup?pin=${val}`);
       const data = await res.json();
+      // Changed while this was on its way: the newer lookup fills the form.
+      if ((document.getElementById('ch-pin')?.value || '').replace(/\D/g, '') !== val) return;
       // India Post has no record of this PIN. Checked BEFORE `data.state`,
       // because the lookup always guesses a state from the 3-digit prefix — so
       // a PIN like 206014 came back as {city:'', state:'Uttar Pradesh',
@@ -2123,8 +2137,8 @@ function handlePin(val) {
         if (data.city) document.getElementById('ch-city').value  = data.city;
         document.getElementById('ch-state').value = data.state;
         if (data.city) {
-          msg.textContent = '✓ ' + data.city + ', ' + data.state + '  (edit)';
-          msg.style.color = '#8fa87a';
+          msg.textContent = '📍 ' + val + ' is in ' + data.city + ', ' + data.state + '  (edit)';
+          msg.style.color = 'var(--pin-ok)';
           msg.style.cursor = 'pointer';
           msg.onclick = () => {
             if (cityCol)  cityCol.style.display  = '';
@@ -2143,16 +2157,16 @@ function handlePin(val) {
           if (cityCol)  cityCol.style.display  = '';
           if (stateCol) stateCol.style.display = '';
         }
-        checkProductShippingForPin(val);
+        earlyAddressCheck();
+        await checkProductShippingForPin(val);
         return;
       }
     } catch(e){}   // lookup unreachable → nothing to warn about, order proceeds
-    checkProductShippingForPin(val);
     msg.textContent = 'Pincode not found — enter city and state manually.';
     msg.style.color = '#c97a7a';
     if (cityCol)  cityCol.style.display  = '';
     if (stateCol) stateCol.style.display = '';
-  }, 500);
+    await checkProductShippingForPin(val);
 }
 
 // ── Phone field hygiene ────────────────────────────────────────────────────
@@ -2206,16 +2220,19 @@ function failField(id, message) {
 }
 
 // ── Collect + validate address ─────────────────────────────────────────────
+// ch-addr is a textarea so customers can paste multi-line addresses from
+// Notes / Maps without losing lines below the first. Collapse line breaks
+// and runs of whitespace into single ", " separators for downstream consumers
+// (Shiprocket / NimbusPost / order emails expect a single-line string).
+function streetLine() {
+  return (document.getElementById('ch-addr')?.value.trim() || '').replace(/\s*\n+\s*/g, ', ').replace(/\s{2,}/g, ' ').replace(/(,\s*){2,}/g, ', ').replace(/^,\s*|,\s*$/g, '').trim();
+}
 function collectAddr() {
   const get = id => document.getElementById(id)?.value.trim() || '';
   const name  = get('ch-name');
   const phone = get('ch-phone');
   const email = get('ch-email');
-  // ch-addr is a textarea so customers can paste multi-line addresses from
-  // Notes / Maps without losing lines below the first. Collapse line breaks
-  // and runs of whitespace into single ", " separators for downstream consumers
-  // (Shiprocket / NimbusPost / order emails expect a single-line string).
-  const addr  = get('ch-addr').replace(/\s*\n+\s*/g, ', ').replace(/\s{2,}/g, ' ').replace(/(,\s*){2,}/g, ', ').replace(/^,\s*|,\s*$/g, '').trim();
+  const addr  = streetLine();
   const pin   = get('ch-pin').replace(/\D/g,'');
   const city  = get('ch-city');
   const state = get('ch-state');
@@ -2519,26 +2536,114 @@ function codConfirmChoice(opts = {}) {
   });
 }
 
-// ── Google address check (advisory, 1 Dec 2026) ──────────────────────────
-// Asks /address-check once per address. If Google Maps can't match it, the
-// customer sees what to add, with "Edit address" or "Use as entered". Any
-// failure or a slow answer (3 s) lets the order go ahead unchanged.
+// ── Address check before the payment step (advisory) ──────────────────────
+// /address-check answers once per address:
+//   pin   the pincode does not seem to fit the place in the address (owner,
+//         2 Jan 2027): "Use 380055", "400012 is right" or change it by hand;
+//   hint  Google Maps cannot match the address (1 Dec 2026).
+// It starts while the customer is still in the form. Any failure or a slow
+// answer lets the order go ahead unchanged.
 let _addrAccepted = '';
-async function addressLooksOk(addr) {
-  const sig = (addr.address || '') + '|' + (addr.pincode || '');
-  if (sig === _addrAccepted) return true;
-  let hint = null;
-  try {
+const _addrChecks = new Map();   // address|pincode -> promise of the answer
+const ADDR_WAIT_MS = 4500;
+function addrSig(addr) { return (addr.address || '') + '|' + (addr.pincode || ''); }
+function askAddressCheck(addr) {
+  const sig = addrSig(addr);
+  if (!_addrChecks.has(sig)) {
     const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 3000);
-    const res = await fetch('/.netlify/functions/address-check', {
+    const t = setTimeout(() => ctrl.abort(), 9000);
+    _addrChecks.set(sig, fetch('/.netlify/functions/address-check', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ address: addr.address, pincode: addr.pincode }), signal: ctrl.signal,
+      body: JSON.stringify({ address: addr.address, pincode: addr.pincode, street: addr.street, city: addr.city, state: addr.state, fit: 1 }), signal: ctrl.signal,
+    }).then((r) => r.json()).catch(() => null).finally(() => clearTimeout(t)));
+  }
+  return _addrChecks.get(sig);
+}
+function earlyAddressCheck() {
+  if (isIntl()) return;
+  const get = (id) => document.getElementById(id)?.value.trim() || '';
+  const street = streetLine(), pincode = get('ch-pin').replace(/\D/g, ''), city = get('ch-city'), state = get('ch-state');
+  if (street.length < 8 || pincode.length !== 6 || !state || checkPinMismatch()) return;
+  askAddressCheck({ address: [street, city, state, pincode].filter(Boolean).join(', '), pincode, street, city, state });
+}
+// "400012 is right": remembered on this device, so the same address is not questioned again.
+function pinKept(id, add) {
+  try {
+    const list = JSON.parse(localStorage.getItem('iac_pin_kept') || '[]');
+    if (!add) return list.includes(id);
+    localStorage.setItem('iac_pin_kept', JSON.stringify([id, ...list.filter((x) => x !== id)].slice(0, 30)));
+  } catch (e) {}
+  return false;
+}
+/** "Use 380055": the box, City and State, and the old pincode out of the address line. */
+async function usePincode(q) {
+  const set = (id, v) => { const el = document.getElementById(id); if (el && v) el.value = v; };
+  clearTimeout(_pinTimer);
+  const [city, state] = String(q.use_place || '').split(', ');
+  set('ch-pin', q.use); set('ch-city', city); set('ch-state', state);
+  if (addrPins(document.getElementById('ch-addr')?.value).includes(q.typed)) keepBoxPin(q.typed);
+  await lookupPin(q.use);
+}
+/** The question. Resolves to 'use', 'keep' or 'change'. */
+function pincodeQuestion(q) {
+  return new Promise((resolve) => {
+    document.getElementById('pinAsk')?.remove();
+    const el = (tag, cls, ...kids) => { const n = document.createElement(tag); if (cls) n.className = cls; n.append(...kids); return n; };
+    const b = (t) => el('strong', '', String(t));
+    const button = (cls, text, choice) => { const n = el('button', cls, text); n.type = 'button'; n.dataset.choice = choice; return n; };
+    const title = el('div', 'cc-title', '📍 Please check your pincode');
+    title.id = 'pinAskTitle';
+    const lead = el('p', 'cc-lead');
+    if (q.kind === 'same_city' && q.use) lead.append('Your address says ', b(q.area), '. Its pincode is usually ', b(q.use), ', but you entered ', b(q.typed), '.');
+    else {
+      lead.append('You entered ', b(q.typed), q.typed_place ? ', which is in ' : ', which India Post does not know', q.typed_place ? b(q.typed_place) : '', '. Your address says ', b(q.area),
+        q.where && !q.area.toLowerCase().includes(q.where.split(',')[0].toLowerCase()) ? ` (${q.where})` : '', '.');
+    }
+    const points = el('p', 'cc-points', 'With a wrong pincode the parcel goes to the wrong place first, or comes back to us.');
+    const card = el('div', 'cc-card', title, lead, points);
+    if (q.use) card.append(button('cc-full', `Use ${q.use}`, 'use'), button('cc-partial cc-second', `${q.typed} is right`, 'keep'), button('cc-link', 'Enter another pincode', 'change'));
+    else card.append(button('cc-full', 'Change pincode', 'change'), button('cc-partial cc-second', `${q.typed} is right`, 'keep'));
+    const x = button('cc-close', '×', 'change'); x.setAttribute('aria-label', 'Close'); card.append(x);
+    const wrap = el('div', '', card);
+    wrap.id = 'pinAsk';
+    wrap.setAttribute('role', 'dialog'); wrap.setAttribute('aria-modal', 'true'); wrap.setAttribute('aria-labelledby', 'pinAskTitle');
+    const done = (choice) => {
+      document.removeEventListener('keydown', onKey);
+      wrap.remove();
+      try {
+        fetch('/.netlify/functions/address-check', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: q.id, chose: choice }) }).catch(() => {});
+        window.dataLayer = window.dataLayer || []; window.dataLayer.push({ event: 'pincode_question', choice, kind: q.kind });
+      } catch (e) {}
+      resolve(choice);
+    };
+    const onKey = (e) => { if (e.key === 'Escape') done('change'); };
+    wrap.addEventListener('click', (e) => {
+      const c = e.target.closest('[data-choice]');
+      if (c) done(c.dataset.choice); else if (e.target === wrap) done('change');
     });
-    clearTimeout(t);
-    const data = await res.json();
-    hint = data && data.checked ? data.hint : null;
-  } catch (e) { hint = null; }
+    document.addEventListener('keydown', onKey);
+    document.body.appendChild(wrap);
+    card.querySelector('.cc-full').focus();
+  });
+}
+/** true: go on; 'changed': go on, but read the form again; false: back to the form. */
+async function addressLooksOk(addr) {
+  const sig = addrSig(addr);
+  if (sig === _addrAccepted) return true;
+  const data = await Promise.race([askAddressCheck(addr), new Promise((r) => setTimeout(() => r(null), ADDR_WAIT_MS))]);
+  const q = data && data.pin;
+  if (q && q.ask && q.typed === addr.pincode && !pinKept(q.id)) {
+    const choice = await pincodeQuestion(q);
+    if (choice === 'use') { await usePincode(q); return 'changed'; }
+    if (choice === 'change') {
+      if (_checkoutStep === 2) setCheckoutStep(1);
+      const box = document.getElementById('ch-pin');
+      if (box) { box.scrollIntoView({ block: 'center', behavior: 'smooth' }); box.focus(); box.select(); }
+      return false;
+    }
+    pinKept(q.id, true);
+  }
+  const hint = data && data.checked ? data.hint : null;
   if (!hint || !hint.message) { _addrAccepted = sig; return true; }
   const choice = await new Promise((done) => {
     const wrap = document.createElement('div');
@@ -2652,20 +2757,26 @@ function setCheckoutStep(n) {
 async function deliverHere() {
   const btn = document.getElementById('btnDeliverHere');
   if (!btn || btn.disabled || !getCart().length) return;
-  const addr = collectAddr();
-  if (!addr) return;
-  if (_shippingRestrictionBlocked) {
+  const read = () => {
+    const a = collectAddr();
+    if (!a || !_shippingRestrictionBlocked) return a;
     alert(_shippingRestrictionText || 'A product in your cart cannot be delivered to this pincode.');
-    return;
-  }
+    return null;
+  };
+  let addr = read();
+  if (!addr) return;
   const intl = addr.country && addr.country !== 'IN';
-  if (!intl && !(await addressLooksOk(addr))) return;
-  btn.disabled = true;
-  btn.classList.add('is-loading');
-  // Abroad is online payment only, nothing to ask.
-  const gate = intl ? null : await fetchCodGate(addr, 'cod', 5000);
-  btn.classList.remove('is-loading');
-  btn.disabled = false;
+  const busy = (on) => { btn.disabled = on; btn.classList.toggle('is-loading', on); };
+  let gate = null;   // abroad is online payment only, nothing to ask
+  busy(true);
+  try {
+    if (!intl) {
+      const ok = await addressLooksOk(addr);
+      if (ok === 'changed') { addr = read(); if (addr) _addrAccepted = addrSig(addr); }
+      if (!ok || !addr) return;
+      gate = await fetchCodGate(addr, 'cod', 5000);
+    }
+  } finally { busy(false); }
   _codGate = { sig: codGateSig(addr), at: Date.now(), gate };
   saveAddressLocally(addr);
   const box = document.getElementById('addrDoneText');
@@ -2897,7 +3008,10 @@ async function submitOrder(method) {
     await doRazorpay(addr);
     return;
   }
-  if (!(await addressLooksOk(addr))) return;
+  const addrOk = await addressLooksOk(addr);
+  // Changed here (normally settled in step 1): confirm the new address first.
+  if (addrOk === 'changed') { setCheckoutStep(1); return deliverHere(); }
+  if (!addrOk) return;
   let codWeak = false;
   if (method === 'cod' || method === 'partial') {
     const gate = await codRulesCheck(addr, method === 'partial' ? 'partial' : 'cod');
@@ -3962,7 +4076,7 @@ function clearAutofill() {
       const pinMsg = document.getElementById('pinMsg');
       if (pinMsg && !pinMsg.textContent) {
         pinMsg.textContent = '✓ ' + city + ', ' + state;
-        pinMsg.style.color = '#8fa87a';
+        pinMsg.style.color = 'var(--pin-ok)';
       }
     }
     if (name || address) showAutofillBanner(name);
@@ -3970,7 +4084,7 @@ function clearAutofill() {
     // handlePin(). Check the populated PIN explicitly so restricted products
     // disable every payment button as soon as checkout opens.
     const normalizedPin = String(pincode || '').replace(/\D/g, '');
-    if (normalizedPin.length === 6) checkProductShippingForPin(normalizedPin);
+    if (normalizedPin.length === 6) { checkProductShippingForPin(normalizedPin); earlyAddressCheck(); }
   }
 
   // 1. sessionStorage cache (instant — set by auth.js on main site)

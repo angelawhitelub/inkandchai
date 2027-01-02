@@ -3,12 +3,14 @@
  * GET /.netlify/functions/pincode-lookup?pin=110006
  *
  * 3-tier lookup:
- *   1. postalpincode.in  (India Post official data)
+ *   1. India Post, through postalpincode.in (kept in KV: utils/pincode-match)
  *   2. Built-in city table  (common cities — instant, no network)
  *   3. Built-in prefix table  (3-digit prefix → state, always succeeds)
  *
  * Always returns at least the state so the form is never empty.
  */
+
+const { officesOf } = require('./utils/pincode-match');
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -583,28 +585,20 @@ exports.handler = async (event) => {
   // a flaky upstream API must not stop real customers from ordering.
   let exists = null;
 
-  // ── Tier 1: postalpincode.in (most detailed, but unreliable) ──────────────
-  try {
-    const res = await fetch(`https://api.postalpincode.in/pincode/${pin}`, {
-      signal: AbortSignal.timeout(3500),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      const status = String(data?.[0]?.Status || '');
-      if (status === 'Success' && data[0].PostOffice?.length) {
-        exists = true;
-        const po = data[0].PostOffice[0];
-        const city  = po.District || po.Division || po.Block || po.Name || '';
-        const state = po.State || '';
-        if (city && state) {
-          return { statusCode: 200, headers: CORS, body: JSON.stringify({ city, state, exists: true, verified: true }) };
-        }
-      } else if (/^(error|no records? found)/i.test(status)) {
-        // India Post answered and said this PIN does not exist.
-        exists = false;
-      }
+  // ── Tier 1: India Post (kept in KV, so each pincode is asked once) ─────────
+  // The same list is what address-check compares the address with.
+  const offices = await officesOf(pin, { postTimeout: 3500 });
+  if (offices && offices.length) {
+    exists = true;
+    const po = offices[0];
+    const city = po.d || po.b || po.n;
+    if (city && po.s) {
+      return { statusCode: 200, headers: CORS, body: JSON.stringify({ city, state: po.s, exists: true, verified: true }) };
     }
-  } catch (_) { /* unreachable → exists stays null (unknown) */ }
+  } else if (offices) {
+    // India Post answered and said this PIN does not exist.
+    exists = false;
+  }   // no answer: exists stays null (unknown)
 
   // ── Tier 2: Built-in city table (instant) ─────────────────────────────────
   const builtinCity = lookupCity(pin);

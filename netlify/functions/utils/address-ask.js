@@ -103,8 +103,10 @@ async function loadModel(deps = {}, { rebuild = true } = {}) {
   let model = null;
   try { model = await store.get('model', { type: 'json' }); } catch { model = null; }
   const now = deps.now ? deps.now() : Date.now();
-  // No `pins` = built before 17 Dec 2026 (utils/cod-weak-address needs them).
-  if (rebuild && deps.db && (!model || !model.pins || now - Date.parse(model.built_at) > MODEL_MAX_AGE_MS)) {
+  // No `pins` = built before 17 Dec 2026 (utils/cod-weak-address needs them);
+  // no `places` = before 2 Jan 2027 (the same addresses make the place list
+  // utils/pincode-match reads).
+  if (rebuild && deps.db && (!model || !model.pins || !model.places || now - Date.parse(model.built_at) > MODEL_MAX_AGE_MS)) {
     try {
       const addresses = [];
       for (let from = 0; from < 200000; from += 1000) {
@@ -115,7 +117,9 @@ async function loadModel(deps = {}, { rebuild = true } = {}) {
         if (!data || data.length < 1000) break;
       }
       if (addresses.length >= 500) {
-        model = buildModel(addresses);
+        const places = require('./pincode-match').buildPlaces(addresses, now);
+        await store.setJSON('places', places, { ttl: 14 * 86400 });
+        model = { ...buildModel(addresses), places: Object.keys(places.g).length };
         await store.setJSON('model', model, { ttl: 14 * 86400 });
       }
     } catch (e) { console.warn('[address-ask] model rebuild failed:', e.message); }

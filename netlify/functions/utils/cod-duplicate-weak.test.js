@@ -137,6 +137,6 @@ test('checkout never tells the customer the address is the reason', () => {
   assert.ok(weakPart.includes('To avoid non-delivery of your order'));
   const shown = weakPart.replace("'cod_weak_address'", '').split('\n').filter((l) => !l.trim().startsWith('//')).join('\n');
   assert.ok(!/address/i.test(shown), 'customer-facing text does not mention the address');
-  const pop = html.slice(html.indexOf('function codConfirmChoice('), html.indexOf('// ── Google address check'));
+  const pop = html.slice(html.indexOf('function codConfirmChoice('), html.indexOf('// ── Address check before the payment step'));
   assert.ok(!pop.includes('house / flat number') && !pop.includes('Edit address'));
 });
